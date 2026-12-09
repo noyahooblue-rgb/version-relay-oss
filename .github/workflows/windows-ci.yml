@@ -338,20 +338,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $storeDir "DEMO-G-APP\DEMO-G-APP_V01.1Y_B44") | Out-Null
           Write-Utf8 (Join-Path $storeDir "DEMO-G-APP\DEMO-G-APP_V01.1Y_B44\demo-core.jar") "demo-jar-payload"
 
-          # Build real v0.8.6 exe from tag v0.8.6 + reuse current PR 0.9 exe + build broken exe for Scenario 5
-          git fetch --depth 1 origin tag v0.8.6
-          $wt086 = Join-Path $upgBase "src-086"
-          git worktree add --detach $wt086 v0.8.6
-          try {
-            Push-Location $wt086
-            $env:CGO_ENABLED = "0"
-            go build -trimpath -o (Join-Path $binDir "vr-086.exe") .
-            if ($LASTEXITCODE -ne 0) { throw "build v0.8.6 failed" }
-            Pop-Location
-          } finally {
-            git worktree remove --force $wt086 2>$null | Out-Null
-          }
-          Copy-Item ".\version-relay.exe" (Join-Path $binDir "vr-09.exe")
+          # Old exe = the candidate tree built with a distinct injected
+          # version, new exe = the candidate built above, plus a broken
+          # exe for Scenario 5. 基线对比在私有仓本机跑: the upgrade from
+          # the previous field release's exe needs the private
+          # repository and runs locally (quality/README.md).
+          $oldVer = "0.0.1-ci-old"
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags "-X main.Version=$oldVer" -o (Join-Path $binDir "vr-old.exe") .
+          if ($LASTEXITCODE -ne 0) { throw "build old exe failed" }
+          Copy-Item ".\version-relay.exe" (Join-Path $binDir "vr-new.exe")
+          $oldVerLine = "$(& (Join-Path $binDir "vr-old.exe") version)".Trim()
+          $newVer = "$(& (Join-Path $binDir "vr-new.exe") version)".Trim()
+          Write-Host "old exe: $oldVerLine / new exe: $newVer"
+          if ($oldVerLine -ne "version-relay $oldVer") { throw "old exe reports '$oldVerLine', want 'version-relay $oldVer'" }
+          if ($newVer -eq $oldVerLine) { throw "old and new exe report the same version '$newVer'" }
 
           $brokenSrc = Join-Path $upgBase "broken-src"
           New-Item -ItemType Directory -Force -Path $brokenSrc | Out-Null
@@ -365,7 +366,7 @@ jobs:
 
           Copy-Item ".\scripts\升级.bat" (Join-Path $appDir "升级.bat")
           Copy-Item ".\scripts\回退.bat" (Join-Path $appDir "回退.bat")
-          Copy-Item (Join-Path $binDir "vr-086.exe") (Join-Path $appDir "version-relay.exe")
+          Copy-Item (Join-Path $binDir "vr-old.exe") (Join-Path $appDir "version-relay.exe")
 
           $cfg = Join-Path $appDir "version-relay.yaml"
           $cfgText = @(
@@ -408,9 +409,9 @@ jobs:
           Remove-Item Env:VR_HEALTH_URL -ErrorAction SilentlyContinue
 
           try {
-            Write-Host "=== INSTALL REAL WINDOWS SERVICE (v0.8.6) ==="
+            Write-Host "=== INSTALL REAL WINDOWS SERVICE (old exe $oldVer) ==="
             $pw | & $exe install-service -config $cfg -account ".\VersionRelayUpgSvc" -password-stdin
-            if ($LASTEXITCODE -ne 0) { throw "install-service 0.8.6 exited $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) { throw "install-service (old exe) exited $LASTEXITCODE" }
             $h0 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
             Write-Host "INITIAL SERVICE: health=$h0 ver=$(& $exe version)"
             sc.exe query VersionRelay | Select-String "STATE"
@@ -421,14 +422,14 @@ jobs:
               "$appDir\upgrade-backup-20260101-000002", `
               "$appDir\upgrade-backup-20260101-000003" | Out-Null
 
-            Write-Host "=== SERVICE SCENARIO 1: 升级.bat default service mode (0.8.6 -> 0.9) ==="
-            Copy-Item (Join-Path $binDir "vr-09.exe") (Join-Path $appDir "version-relay.exe.new")
+            Write-Host "=== SERVICE SCENARIO 1: 升级.bat default service mode (old -> new) ==="
+            Copy-Item (Join-Path $binDir "vr-new.exe") (Join-Path $appDir "version-relay.exe.new")
             cmd.exe /c call "`"$appDir\升级.bat`""
             if ($LASTEXITCODE -ne 0) { throw "Scenario 1 升级.bat exited $LASTEXITCODE" }
-            $ver1 = (& $exe version)
+            $ver1 = "$(& $exe version)".Trim()
             $h1 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
             Write-Host "SCENARIO 1 RESULT: ver=$ver1 health=$h1"
-            if ($ver1 -notmatch "0\.9") { throw "expected 0.9 after upgrade, got $ver1" }
+            if ($ver1 -ne $newVer) { throw "expected $newVer after upgrade, got $ver1" }
             $baks = Get-ChildItem $appDir -Directory -Filter "upgrade-backup-*" | Sort-Object Name
             Write-Host "REMAINING BACKUPS ($($baks.Count)): $($baks.Name -join ', ')"
             if ($baks.Count -ne 3) { throw "expected 3 backups, got $($baks.Count)" }
@@ -441,7 +442,7 @@ jobs:
             }
             Write-Host "SCENARIO 1 WHITELIST/EXCLUSION PASS"
 
-            Write-Host "=== SERVICE SCENARIO 3: 回退.bat default service mode (0.9 -> 0.8.6, post-upgrade audit/seal warning + exe-only) ==="
+            Write-Host "=== SERVICE SCENARIO 3: 回退.bat default service mode (new -> old, post-upgrade audit/seal warning + exe-only) ==="
             Start-Sleep -Seconds 2
             [System.IO.File]::AppendAllText("$dataDir\logs\audit-2026-12-08.jsonl", "{`"ts`":`"2026-12-08T01:05:00Z`",`"action`":`"post-upgrade-audit-MUST-SURVIVE`"}`n", $utf8NoBom)
             Write-Utf8 "$dataDir\seals\post-upgrade-seal.json" '{"seal":"post-upgrade-seal-MUST-SURVIVE"}'
@@ -450,10 +451,10 @@ jobs:
             $rbOut | ForEach-Object { Write-Host $_ }
             if ($rbExit -ne 0) { throw "Scenario 3 回退.bat exited $rbExit" }
             if (($rbOut -join "`n") -notmatch "醒目警示") { throw "Scenario 3 missing post-upgrade audit/seal warning banner" }
-            $ver3 = (& $exe version)
+            $ver3 = "$(& $exe version)".Trim()
             $h3 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
             Write-Host "SCENARIO 3 RESULT: ver=$ver3 health=$h3"
-            if ($ver3 -notmatch "0\.8\.6") { throw "expected 0.8.6 after rollback, got $ver3" }
+            if ($ver3 -ne $oldVerLine) { throw "expected $oldVerLine after rollback, got $ver3" }
             if (-not (Select-String -Quiet "post-upgrade-audit-MUST-SURVIVE" "$dataDir\logs\audit-2026-12-08.jsonl")) { throw "post-upgrade audit lost!" }
             if (-not (Test-Path "$dataDir\seals\post-upgrade-seal.json")) { throw "post-upgrade seal lost in exe-only rollback!" }
             $snaps = Get-ChildItem $appDir -Directory -Filter "pre-rollback-snapshot-*"
@@ -461,7 +462,7 @@ jobs:
             if (Test-Path (Join-Path $snaps[0].FullName "data\trash")) { throw "trash leaked into pre-rollback snapshot!" }
             Write-Host "SCENARIO 3 SERVICE ROLLBACK PASS"
 
-            Write-Host "=== SERVICE SCENARIO 5: 升级.bat auto-rollback on broken exe start failure (real sc start fail -> restore 0.8.6) ==="
+            Write-Host "=== SERVICE SCENARIO 5: 升级.bat auto-rollback on broken exe start failure (real sc start fail -> restore old) ==="
             Copy-Item (Join-Path $binDir "vr-broken.exe") (Join-Path $appDir "version-relay.exe.new")
             $s5Out = (cmd.exe /c call "`"$appDir\升级.bat`"") 2>&1
             $s5Exit = $LASTEXITCODE
@@ -469,10 +470,10 @@ jobs:
             Write-Host "SCENARIO 5 EXIT=$s5Exit"
             if ($s5Exit -eq 0) { throw "Scenario 5 broken upgrade should exit non-zero" }
             if (($s5Out -join "`n") -notmatch "\[ROLLBACK\]") { throw "Scenario 5 missing [ROLLBACK] confirmation" }
-            $ver5 = (& $exe version)
+            $ver5 = "$(& $exe version)".Trim()
             $h5 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
             Write-Host "SCENARIO 5 RESULT: ver=$ver5 health=$h5"
-            if ($ver5 -notmatch "0\.8\.6") { throw "expected auto-rollback to 0.8.6, got $ver5" }
+            if ($ver5 -ne $oldVerLine) { throw "expected auto-rollback to $oldVerLine, got $ver5" }
             if (-not (Select-String -Quiet "post-upgrade-audit-MUST-SURVIVE" "$dataDir\logs\audit-2026-12-08.jsonl")) { throw "audit lost after auto-rollback!" }
             if (-not (Test-Path "$storeDir\DEMO-G-APP\DEMO-G-APP_V01.1Y_B44\demo-core.jar")) { throw "storage.root lost after auto-rollback!" }
             Write-Host "SCENARIO 5 SERVICE AUTO-ROLLBACK PASS"
