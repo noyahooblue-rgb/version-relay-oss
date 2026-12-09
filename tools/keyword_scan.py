@@ -2,9 +2,10 @@
 
 The list lives outside the checkout; its path is given in VR_GATE_KEYWORDS_FILE. One keyword per
 line, optionally ``category<TAB>keyword``; blank lines and lines starting with # are ignored.
-Matching is case-insensitive, over every tracked file (content and path). Each keyword is also
-matched in its encoded forms: percent-encoded UTF-8 (URLs), \\uXXXX and \\xXX escapes (JSON, Go,
-JS, Python strings) and HTML numeric entities. All forms of one keyword count as one hit per line.
+Matching is case-insensitive, over every tracked file (content and path). Every line (and every
+path segment) is matched as written AND after decoding: percent-encoding (also with + for a
+space), \\uXXXX and \\xXX escapes, HTML entities. Decoding is repeated until nothing changes, so
+nested and mixed encodings unfold. One keyword counts once per line, however it was spelled.
 
 Output is ``file:line: category`` only. Neither the keyword nor the matching text is printed, so
 the result can be pasted anywhere. Every path is printed with ALL keywords of the list masked.
@@ -15,11 +16,12 @@ Exit codes: 0 clean, 1 hits, 2 cannot run (no list, or the list sits inside the 
 
 from __future__ import annotations
 
+import html
 import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import unquote, unquote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -43,31 +45,68 @@ def load_keywords(path: Path) -> list[tuple[str, str]]:
     return out
 
 
-def encoded_forms(keyword: str) -> list[str]:
-    """The keyword plus the encoded spellings it takes inside URLs, string literals and HTML."""
-    forms = {keyword, quote(keyword, safe=""), quote(keyword, safe="-._~")}
-    if any(ord(c) > 127 for c in keyword):
-        def u_escape(c: str) -> str:  # BMP and surrogate pairs alike
-            b = c.encode("utf-16-be")
-            return "".join(f"\\u{int.from_bytes(b[i : i + 2], 'big'):04x}" for i in range(0, len(b), 2))
+_U_RUN = re.compile(r"(?:\\u[0-9A-Fa-f]{4})+")
+_X_RUN = re.compile(r"(?:\\x[0-9A-Fa-f]{2})+")
+MAX_DECODE_ROUNDS = 6
 
-        forms.add("".join(c if ord(c) < 128 else u_escape(c) for c in keyword))
-        forms.add("".join(u_escape(c) for c in keyword))
-        forms.add("".join(c if ord(c) < 128 else "".join(f"\\x{b:02x}" for b in c.encode()) for c in keyword))
-        forms.add("".join(c if ord(c) < 128 else f"&#{ord(c)};" for c in keyword))
-        forms.add("".join(c if ord(c) < 128 else f"&#x{ord(c):x};" for c in keyword))
-    return sorted(forms, key=len, reverse=True)
+
+def _decode_u(text: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        units = [int(h, 16) for h in re.findall(r"[0-9A-Fa-f]{4}", m.group(0))]
+        raw = b"".join(u.to_bytes(2, "big") for u in units)
+        return raw.decode("utf-16-be", errors="replace")  # surrogate pairs join here
+
+    return _U_RUN.sub(one, text)
+
+
+def _decode_x(text: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        raw = bytes(int(h, 16) for h in re.findall(r"[0-9A-Fa-f]{2}", m.group(0)))
+        return raw.decode("utf-8", errors="replace")
+
+    return _X_RUN.sub(one, text)
+
+
+def _decode_once(text: str, plus: bool) -> str:
+    text = html.unescape(text)
+    text = _decode_u(text)
+    text = _decode_x(text)
+    return unquote_plus(text, errors="replace") if plus else unquote(text, errors="replace")
+
+
+def decoded_variants(text: str) -> set[str]:
+    """``text`` as written plus every stage of decoding it, until nothing changes."""
+    out = {text}
+    for plus in (False, True):
+        cur = text
+        for _ in range(MAX_DECODE_ROUNDS):
+            nxt = _decode_once(cur, plus)
+            if nxt == cur:
+                break
+            out.add(nxt)
+            cur = nxt
+    return out
 
 
 def keyword_pattern(keyword: str) -> re.Pattern[str]:
-    return re.compile("|".join(re.escape(f) for f in encoded_forms(keyword)), re.IGNORECASE)
+    return re.compile(re.escape(keyword), re.IGNORECASE)
+
+
+def matches(text: str, pat: re.Pattern[str]) -> bool:
+    return any(pat.search(v) for v in decoded_variants(text))
 
 
 def mask_all(text: str, patterns: list[tuple[str, re.Pattern[str]]]) -> str:
-    """``text`` with every keyword of the list replaced by ***."""
-    for _cat, pat in patterns:
-        text = pat.sub("***", text)
-    return text
+    """``text`` (a path) with every keyword of the list replaced by ***. A segment that still
+    holds a keyword once decoded is replaced by *** as a whole."""
+    segments = []
+    for seg in text.split("/"):
+        for _cat, pat in patterns:
+            seg = pat.sub("***", seg)
+        if any(matches(seg, pat) for _cat, pat in patterns):
+            seg = "***"
+        segments.append(seg)
+    return "/".join(segments)
 
 
 def main(argv: list[str]) -> int:
@@ -98,7 +137,7 @@ def main(argv: list[str]) -> int:
         # Every line printed for this file uses safe_rel: the path with ALL keywords masked.
         safe_rel = mask_all(rel, patterns)
         for cat, pat in patterns:
-            if pat.search(rel):
+            if matches(rel, pat):
                 print(f"{safe_rel}: path: {cat}")
                 hits += 1
         if staged:
@@ -116,8 +155,9 @@ def main(argv: list[str]) -> int:
                 hits += 1
             continue
         for no, line in enumerate(text.splitlines(), start=1):
+            variants = decoded_variants(line)
             for cat, pat in patterns:
-                if pat.search(line):
+                if any(pat.search(v) for v in variants):
                     print(f"{safe_rel}:{no}: {cat}")
                     hits += 1
     print(f"keyword_scan: {hits} hit(s) over {len(keywords)} keyword(s)", file=sys.stderr)
