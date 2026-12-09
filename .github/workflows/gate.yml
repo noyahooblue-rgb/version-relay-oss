@@ -23,10 +23,19 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -v
       - name: Gate over the tracked tree
         run: python3 tools/gate.py .
-      # On pull_request the checkout is GitHub's synthetic test merge (authored by the account
-      # that owns the PR, not published unless merged that way): judge the PR head's history.
-      # On push, HEAD is the pushed commit.
+      # The whole checked-out history is judged. On pull_request that checkout is GitHub's
+      # synthetic test merge, authored by the PR owner's account: check_identity exempts that
+      # one commit only if GitHub committed it AND it is exactly this event's merge of base and
+      # head (see tools/check_identity.py). Event values reach the script through env only.
       - name: Commit identities are GitHub noreply addresses
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 tools/check_identity.py . --rev "${HEAD_SHA:-HEAD}"
+          EVENT_NAME: ${{ github.event_name }}
+          PR_MERGE: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 tools/check_identity.py . --pr-merge "$PR_MERGE" --pr-base "$PR_BASE" --pr-head "$PR_HEAD"
+          else
+            python3 tools/check_identity.py .
+          fi
