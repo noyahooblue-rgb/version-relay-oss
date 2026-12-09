@@ -23,5 +23,10 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -v
       - name: Gate over the tracked tree
         run: python3 tools/gate.py .
+      # On pull_request the checkout is GitHub's synthetic test merge (authored by the account
+      # that owns the PR, not published unless merged that way): judge the PR head's history.
+      # On push, HEAD is the pushed commit.
       - name: Commit identities are GitHub noreply addresses
-        run: python3 tools/check_identity.py .
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/check_identity.py . --rev "${HEAD_SHA:-HEAD}"
