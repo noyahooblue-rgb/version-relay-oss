@@ -1,0 +1,21 @@
+# rt upload answered 403 — REAL JFrog CLI 1.39.7 output,
+# recorded by TestRealCLI403GoldenReplay (C1, walkthrough
+# condition): fake Artifactory PUT -> 403
+# {"errors":[{"status":403,"message":"Forbidden"}]}, driven
+# through this package's Client (JFROG_CLI_LOG_LEVEL=ERROR, as
+# in production). The pair below is exactly what uploadOne
+# passes to uploadRejected403, thread number normalized to N.
+=== stdout ===
+{
+  "status": "failure",
+  "totals": {
+    "success": 0,
+    "failure": 1
+  }
+}
+=== error ===
+jfrog rt upload 执行失败: exit status 1（输出: [Error] [Thread N] Artifactory response: 403 Forbidden
+
+[Error] Failed uploading 1 artifacts.）
+=== src ===
+/tmp/vr-real-403/probe.txt

@@ -1,0 +1,137 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "版本管理员"}}
+<link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+{{/* §7 管理页（0.8.2 界面批次第二组，原型 v2 admin）。页面壳只要求会话（pageChrome）；
+     管理功能区与 admin.js 只在系统管理员时渲染 / 加载，版本管理员看到说明卡（§0.7，现状事实 1）。 */}}
+{{template "topbar" .}}
+<main class="container adm-page">
+  <div class="page-head">
+    <div class="tile tile-lg tile-solid adm-tile" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14a6 6 0 0 1 3.5 5.5"/></svg></div>
+    <div class="grow">
+      <h1>版本管理员</h1>
+      <p class="meta"><span>一人一账号：登录名、密码对了，还要从这个人绑定的 IP 才能登录和写操作。</span>{{if .IsAdmin}}<span id="adm-count"></span>{{end}}</p>
+    </div>
+    <div class="actions">
+      {{if .IsAdmin}}<button type="button" class="btn btn-primary" id="btn-new-user"><svg class="i" viewBox="0 0 24 24"><circle cx="10" cy="8.5" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></svg>新增版本管理员</button>{{end}}
+    </div>
+  </div>
+
+  {{if .IsAdmin}}
+  {{/* F8（§7.1）：transition_count > 0 时出现，N = transition_count；「只看这些」滚到第一个过渡账号、描边闪烁、焦点落到「配置 IP」（components.md §13）。 */}}
+  <div class="banner section" data-tone="pending" id="admin-banner" role="status" hidden>
+    <svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
+    <p class="grow"><b>仍有 <span id="admin-banner-n">0</span> 个过渡账号未清理，请尽快为其绑定 IP。</b>它们是升级前的账号，现在暂时不限 IP 也能登录；保存具体 IP 后按严格规则执行。</p>
+    <button type="button" class="btn btn-sm btn-soft" id="admin-banner-locate">只看这些</button>
+  </div>
+  {{end}}
+
+  <p class="hint-line section"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span>建议每人绑定自己电脑的固定 IP。同一个具体 IP 不能同时绑给两个人；绑网段会提示：网段内的机器都能用这个账号。</span></p>
+
+  {{if .IsAdmin}}
+  {{/* 0.8.5：配置文件白名单（upload.ip_whitelist）只读展示，每条标「来自配置文件」、无删除按钮。生效白名单 = 配置文件 ∪ 页面配置；admin.js 按 config_ips 填充，为空时隐藏。 */}}
+  <section class="card card-pad section" id="admin-cfg-ips" aria-labelledby="admin-cfg-ips-title" hidden>
+    <h2 class="t17 semibold" id="admin-cfg-ips-title">配置文件里的白名单 IP</h2>
+    <p class="muted t13" style="margin-top:6px">这些 IP 写在服务器配置文件里，始终算在白名单内，页面上不能删除；要改只能改配置文件并重启服务。页面给账号配置的 IP 保存后立即生效，和这里的 IP 合在一起算。</p>
+    <div class="ips" id="admin-cfg-ips-list" style="margin-top:10px"></div>
+  </section>
+  <section class="card atable section" id="admin-table" role="table" aria-label="账号列表">
+    <div class="arow head" role="row"><span role="columnheader">姓名</span><span role="columnheader" class="login">登录名</span><span role="columnheader">允许的 IP</span><span role="columnheader" class="c-role">角色</span><span role="columnheader">状态</span><span role="columnheader" class="c-last">最近登录（时间 · IP）</span><span role="columnheader" class="sr-only">操作</span></div>
+    <div id="admin-rows" role="rowgroup"><div class="empty"><p class="muted">正在加载…</p></div></div>
+  </section>
+
+  <section class="card card-pad section" id="admin-api-tokens" aria-labelledby="admin-tokens-title">
+    <div class="row row-wrap" style="margin-bottom:10px">
+      <div class="grow">
+        <h2 class="t17 semibold" id="admin-tokens-title">API 令牌管理（Open API v1）</h2>
+        <p class="muted t13" style="margin-top:4px">供 CI/CD 或发版平台调用 <code>/api/v1/*</code>。令牌明文仅在创建时展示一次，请按最小权限勾选权限档。</p>
+      </div>
+    </div>
+    <div class="form-grid" id="tok-create-form" style="margin-bottom:12px">
+      <label class="lf">令牌名称<span class="field"><input id="tok-name" class="sans" placeholder="如 release-pilot-bot" maxlength="64" autocomplete="off"></span></label>
+      <label class="lf">允许 IP（可选，逗号分隔）<span class="field"><input id="tok-ips" class="sans" placeholder="如 192.0.2.10,192.0.2.0/24" autocomplete="off"></span></label>
+      <label class="lf">有效期（天，默认 90，最长 365）<span class="field"><input id="tok-ttl" type="number" min="1" max="365" value="90" class="sans"></span></label>
+      <div class="lf">权限档（多选）
+        <div class="row row-wrap" style="gap:12px;margin-top:6px" id="tok-scopes">
+          <label><input type="checkbox" name="tok-scope" value="read" checked> read（只读查询）</label>
+          <label><input type="checkbox" name="tok-scope" value="ingest"> ingest（上传入库）</label>
+          <label><input type="checkbox" name="tok-scope" value="seal"> seal（封版）</label>
+          <label><input type="checkbox" name="tok-scope" value="publish"> publish（可触发推送 JFrog）</label>
+        </div>
+        <span class="note">触发推送 JFrog 需同时勾选 seal 与 publish；旧令牌升级后默认不含 publish。</span>
+      </div>
+    </div>
+    <div class="row row-wrap" style="gap:10px;margin-bottom:12px">
+      <button type="button" class="btn btn-primary btn-sm" id="btn-create-token">创建 API 令牌</button>
+      <span class="msg err" id="tok-err" role="alert" hidden></span>
+    </div>
+    <div class="banner" data-tone="uploaded" id="tok-created-box" role="status" hidden style="margin-bottom:12px">
+      <p class="grow"><b>令牌已创建（仅显示一次，请立即复制保存）：</b> <code id="tok-created-plain" class="mono"></code></p>
+    </div>
+    <div id="tok-list" class="t13 muted">正在加载令牌列表…</div>
+  </section>
+  {{else}}
+  <section class="card card-pad section" id="admin-noadmin">
+    <h2 class="t17 semibold">只有系统管理员能管理账号</h2>
+    <p class="muted t13" style="margin-top:6px">你当前是版本管理员，可以上传、封版和发布；账号的新建、改 IP、禁用等请找系统管理员。</p>
+  </section>
+  {{end}}
+
+  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 账号与 IP 绑定（§13）· 全部管理操作记入审计日志 · 紧急情况可用服务器本机命令行 user 子命令处理</footer>
+</main>
+
+{{if .IsAdmin}}
+<div class="scrim" id="user-scrim"></div>
+<section class="sheet glass glass-strong adm-sheet" id="user-sheet" role="dialog" aria-modal="false" aria-labelledby="sheet-title" aria-hidden="true">
+  <div class="grabber" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <div class="grow"><h2 id="sheet-title">新增版本管理员</h2><p class="muted t13" id="sheet-sub"></p></div>
+    <button type="button" class="btn btn-ghost btn-sm btn-icon" id="sheet-close" aria-label="关闭"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="sheet-body">
+    <div class="form-grid">
+      <label class="lf">姓名<span class="note">必填，显示在封版记录、上传人、审计里</span><span class="field"><input id="f-name" class="sans" autocomplete="off" maxlength="32"></span><span class="msg warn" id="f-name-warn" hidden></span></label>
+      <label class="lf">登录名<span class="note" id="f-login-note">创建后不能修改</span><span class="field" id="f-login-field"><input id="f-login" class="sans" autocomplete="off" spellcheck="false" maxlength="32"></span></label>
+      <label class="lf" id="f-pass-wrap">初始密码<span class="note">首次登录后请本人修改</span><span class="field"><input id="f-pass" type="password" class="sans" autocomplete="new-password"></span></label>
+      <div class="lf">角色
+        <span class="seg" id="f-role" role="radiogroup" aria-label="角色">
+          <label><input type="radio" name="f-role" value="manager">版本管理员</label>
+          <label><input type="radio" name="f-role" value="admin">系统管理员</label>
+        </span>
+        <span class="note" id="f-role-note"></span>
+      </div>
+    </div>
+    <div>
+      <div class="row row-wrap" style="margin-bottom:8px">
+        <span class="semibold t13">允许的 IP（至少一条）</span>
+        <span class="grow"></span>
+        <button type="button" class="my-ip" id="f-myip" hidden></button>
+        <button type="button" class="btn btn-sm" id="f-add-ip">再加一条</button>
+      </div>
+      <div class="ip-list" id="f-ips"></div>
+      {{/* 0.8.3 第三批 #14：编辑自己时，正在编辑的 IP 列表不再包含当前 IP 就立即出现（不等保存），admin.js 维护。 */}}
+      <div class="adm-self-warn" id="f-self-warn" role="status" hidden></div>
+      <p class="msg info" style="margin-top:6px">单条 IP 精确到一台机器；网段（如 198.51.100.0/24）表示一段地址。本期只支持 IPv4。下面的提示只帮你提前发现问题，保存时以服务器校验为准。</p>
+    </div>
+    <div id="f-rejected-wrap" hidden>
+      <div class="semibold t13" style="margin-bottom:8px">最近被拒的登录（近 7 天，IP 不在允许列表）</div>
+      <div id="f-rejected" class="ip-list"></div>
+    </div>
+    <p class="msg err" id="sheet-msg" role="alert" hidden></p>
+  </div>
+  <div class="sheet-foot">
+    <span class="grow muted t13" id="sheet-foot-note"></span>
+    <button type="button" class="btn" id="sheet-cancel">取消</button>
+    <button type="button" class="btn btn-primary" id="sheet-save">保存</button>
+  </div>
+</section>
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}", myIP: "{{.MyIP}}" };</script>
+{{end}}
+<script src="/static/app.js"></script>
+{{if .IsAdmin}}<script src="/static/admin.js"></script>{{end}}
+</body>
+</html>

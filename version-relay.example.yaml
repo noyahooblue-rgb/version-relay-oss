@@ -1,0 +1,42 @@
+# VersionRelay 主配置模板（plan §8.2）。复制为 version-relay.yaml 后按现场改。
+# 全部为占位示例，不含任何真实地址/凭据。
+server:
+  listen: ":8080"          # 监听地址与端口；与同机 Gitea(3000) 错开
+  tls_cert_file: ""        # 与 tls_key_file 同时填写则启用原生 HTTPS；默认空 = HTTP
+  tls_key_file: ""
+download:
+  max_streams: 48          # 大文件下载/打包共用并发上限（§1.2；0.8.0 起默认 48）；改后重启生效，超限时请求排队约 3 秒后返回 503（Retry-After 带 0–2 秒随机抖动）
+  write_deadline_seconds: 120  # 下载无进展写截止（0.8.0 §15）：连接连续 120 秒写不出任何字节才关闭，慢但仍在前进的下载不受影响；0 = 关闭
+space:
+  safety_margin_gb: 1      # 上传预留的磁盘安全余量（0.8.0 §14.3）：磁盘剩余 − 未落定预留 ≥ 本次大小 + 此余量才放行
+  reserve_idle_minutes: 10 # 上传预留无进展过期（0.8.0 §14.3）：连续无字节到达即释放预留并清临时文件
+storage:
+  root: "D:\\versions"     # 存储根目录（占位示例，现场改为大容量盘路径）
+  data_dir: ""             # 空 = exe 同目录 data；必须在存储根之外
+  tmp_dir: ""              # 空 = data_dir/tmp；必须与存储根同卷
+  trash_retention_days: 7
+session:
+  ttl_hours: 12            # 会话绝对有效期（可配范围 8–12）
+  idle_timeout_hours: 2    # 空闲超时：无请求超过此时长即失效
+  bind_ip: true            # 会话绑定登录 IP（NAT 地址漂移环境可关，关后风险自担）
+login:
+  max_failures: 5          # 同一 IP 对同一账号连续失败次数，达到即锁定
+  lock_minutes: 15         # 锁定时长（userunlock 可立即解除）
+  password_min_length: 10  # 密码最低位数
+upload:
+  chunk_size_mb: 8         # 分块大小（范围 1–64）
+  ip_whitelist: []         # 全局外层 IP 白名单（CIDR），空 = 不限制；强烈建议开启。各账号另有个人绑定的允许 IP（管理页「版本管理员」维护），登录/写操作先过全局、再过个人，两层都放行才通过（见配置说明）
+  session_expire_hours: 24 # 上传会话无活动过期时间
+seal:
+  manifest_file_name: "SHA256SUMS.txt"  # 封版清单文件名（Q6 定版：可配置）
+  read_limit_mb_s: 0       # 封版哈希读取限速 MB/s（0.8.0 §15 干扰防护）：0 = 不限速；仅当压测判据超标时开启（建议 60）
+jfrog:
+  cli_path: ""             # jfrog.exe 绝对路径（仅 v1，目标机 1.39.7）；空 = 在 PATH 中自动探测
+  repo_name: ""            # 一键上传目标仓库名（原 JFROG_REPO_NAME）；空 = 未启用一键上传
+  server_id: ""            # 可选：JFrog CLI 配置中的服务器 ID；空 = 用其默认配置
+  # 凭据不在本文件：运维一次性执行 jfrog rt config 写进 JFrog CLI 自身配置（§7.5），
+  # 配置后用 `version-relay.exe jfrog-ping` 自检连通性。
+# （0.7.0 起）日志无保留天数配置：日志按天切分到 <data_dir>/logs/ 下，
+# 需按运维手册周期性手工归档。旧配置里残留的 log.retention_days 会被忽略并打印一条废弃警告。
+cleanup:
+  default_keep_days: 180  # cleanup 子命令预演的默认保留天数（§8.6）

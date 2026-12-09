@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "浏览"}}
+{{if and .IsLayerDir .TypeNameValid}}<link rel="stylesheet" href="/static/publish.css">{{end}}
+{{if .IsVersionDir}}<link rel="stylesheet" href="/static/version.css">{{end}}
+{{if lt .Depth 3}}<link rel="stylesheet" href="/static/browse.css">{{end}}
+{{if .PkgBrowseEnabled}}<link rel="stylesheet" href="/static/pkgview.css">{{end}}
+</head>
+<body>
+{{/* 0.8.2 §2.1 V2/F9：只读态。类型层 sealed / sealing / abnormal 均为冻结；带 0.7.0 旧封版的版本文件夹同样冻结。
+     冻结时上传 / 新建 / 删除入口一律不渲染（隐藏，不置灰）。 */}}
+{{$frozen := or (and .LayerState (ne .LayerState "unsealed")) .LegacySealed}}
+{{/* 0.8.3 第二批 #4：类型层发布页的文件表只列层根散落文件，版本文件夹只以卡片呈现。 */}}
+{{$layerPage := and .IsLayerDir .TypeNameValid}}
+{{template "topbar" .}}
+<main class="container">
+  <section class="vr-search-wrap" aria-label="全局搜索" style="margin-bottom:14px">
+    <div style="display:flex;gap:8px;align-items:center;max-width:600px">
+      <input type="search" id="vr-global-search" class="sans" placeholder="搜索版本名、文件名或类名…" autocomplete="off" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--sep);background:var(--surface)">
+      <button type="button" id="vr-global-search-btn" class="btn btn-sm btn-soft">搜索</button>
+    </div>
+    <div id="vr-global-search-results" class="card" hidden style="margin-top:6px;padding:6px 10px"></div>
+  </section>
+  {{if and (eq .Depth 0) .LatestChains}}
+  <section class="card card-pad" id="vr-home-latest-chains" style="margin-bottom:16px">
+    <h2 class="t17 semibold" style="margin:0 0 10px">最新发布（按版本链）</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px">
+      {{range .LatestChains}}
+      {{$verRel := .VersionRel}}
+      <div class="card card-pad" style="padding:10px 12px">
+        <div class="muted t12">{{.ChainLabel}}</div>
+        <div class="semibold" style="margin:4px 0"><a href="{{.Permalink}}">{{.VersionName}}</a></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
+          <a class="btn btn-sm btn-primary" href="{{.LatestURL}}">最新版书签</a>
+          {{range .TopFiles}}<a class="t12 mono" href="/dl/{{$verRel}}/{{.}}">{{.}}</a>{{end}}
+        </div>
+      </div>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+  <nav class="crumbs" aria-label="路径">
+    <a href="/browse/">存储根</a>
+    {{range .Crumbs}}<span class="sep"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></span><a href="{{.Href}}">{{.Name}}</a>{{end}}
+  </nav>
+
+  {{if $layerPage}}
+  {{/* ================= 发布页（§1）/ 未登录发布页（§4）：第 3 级类型层 ================= */}}
+  <section class="card hero section" id="layer-hero" aria-labelledby="h-layer" data-state="{{.LayerState}}">
+    <div class="hero-main">
+      <div class="tile tile-lg tile-solid" data-tone="{{if eq .VersionName "正式版本"}}formal{{else}}feature{{end}}" aria-hidden="true">
+        <svg class="i lockmark{{if .Sealed}} is-closed{{end}}" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+      </div>
+      <div class="grow hero-id">
+        <div class="eyebrow">{{with index .Crumbs 0}}{{.Name}}{{end}} / {{with index .Crumbs 1}}{{.Name}}{{end}}</div>
+        <h1 id="h-layer">{{.VersionName}}</h1>
+        <div class="row row-wrap">
+          <span class="kind" data-tone="{{if eq .VersionName "正式版本"}}formal{{else}}feature{{end}}">{{.VersionName}}</span>
+          {{if .Sealed}}<span class="cap" id="seal-cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>
+          {{else if eq .LayerState "sealing"}}<span class="cap" id="seal-cap" data-tone="progress" tabindex="0" data-tip-title="封版中" data-tip="正在计算校验值，期间不能修改；页面可以照常浏览。"><span class="spin-dot"></span>封版中</span>
+          {{else if eq .LayerState "abnormal"}}<span class="cap" id="seal-cap" data-tone="danger" tabindex="0" data-tip-title="封版异常" data-tip="有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」，或整层解封。"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>封版异常</span>
+          {{else}}<span class="cap" id="seal-cap" data-tone="pending" tabindex="0" data-tip-title="未封版" data-tip="内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>未封版</span>{{end}}
+          {{if .LoggedIn}}<span class="cap" id="sum-cap" data-tone="idle" hidden></span>{{end}}
+        </div>
+      </div>
+      <div class="actions">
+        {{if .LoggedIn}}
+        <button type="button" class="btn btn-icon" data-copy-href="{{.SharePath}}" aria-label="复制这一层的链接" data-tip="复制这一层的链接"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg></button>
+        <a class="btn" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+        {{/* #2：上传是一个按钮（点开选文件或文件夹）；发布页的主按钮是封版 / 上传到 JFrog，所以这里用次按钮。 */}}
+        {{if eq .LayerState "unsealed"}}{{template "upload-btn" ""}}{{end}}
+        <div class="menu-wrap">
+          <button type="button" class="btn btn-icon" id="btn-more" data-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" data-tip="更多操作"><svg class="i" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg></button>
+          <div class="menu glass glass-strong" id="more-menu" role="menu" aria-label="更多操作">
+            {{if or .Sealed (eq .LayerState "abnormal")}}
+            <button type="button" role="menuitem" id="btn-verify" data-verify><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5l7 3v5c0 4.4-3 8.1-7 9-4-.9-7-4.6-7-9v-5z"/><path d="M8.8 12.2l2.3 2.3 4.2-4.4"/></svg>校验完整性</button>
+            {{end}}
+            <button type="button" role="menuitem" id="btn-history"><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 5v4h4M12 8v4.5l3 2"/></svg>历史封版记录</button>
+            <button type="button" role="menuitem" id="btn-legacy-all" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.6M4 12V6.5M4 12h5.5"/></svg><span id="legacy-all-text">解除 0.7.0 旧版封版</span></button>
+            {{if eq .LayerState "unsealed"}}
+            <hr>
+            <button type="button" role="menuitem" id="btn-mkdir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg>新建文件夹</button>
+            {{end}}
+            {{if or .Sealed (eq .LayerState "abnormal")}}
+            <hr>
+            <button type="button" role="menuitem" id="btn-unseal" class="danger"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg><span id="unseal-text">解封…</span></button>
+            {{end}}
+            <hr>
+            <button type="button" role="menuitem" id="btn-delete-layer" class="danger"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>
+          </div>
+        </div>
+        {{if eq .LayerState "unsealed"}}
+        <button type="button" class="btn btn-primary" id="btn-seal"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>封版</button>
+        {{else if eq .LayerState "sealing"}}
+        <button type="button" class="btn btn-primary" id="btn-sealing" disabled aria-busy="true"><span class="busy-ring" aria-hidden="true"></span>封版中…</button>
+        {{else if .Sealed}}
+        <button type="button" class="btn btn-primary" id="btn-jfrog"><svg class="i" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5zM12 15.5v-6m0 0l-2.5 2.5M12 9.5l2.5 2.5"/></svg><span id="btn-jfrog-text">上传到 JFrog</span></button>
+        {{end}}
+        {{else}}
+        <button type="button" class="btn" data-copy-href="{{.SharePath}}"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg>复制链接</button>
+        <a class="btn" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+        {{end}}
+      </div>
+    </div>
+
+    <dl class="hero-stats" id="hero-stats">
+      {{/* #4：版本文件夹不再进文件表，未登录页按卡片计数；登录页由 renderHero 按 layer-status 填写。 */}}
+      <div><dt>版本文件夹</dt><dd><span id="stat-folders"{{if not .LoggedIn}} data-count-of="#anon-cards .vf-card[data-name]"{{end}}>—</span> 个</dd></div>
+      {{if or .Sealed (eq .LayerState "unsealed")}}
+      {{/* 0.8.3 #7: 总文件 / 总大小 in the
+           UNSEALED state too, as the prototype has them — the
+           values come from the disk 口径 (browseData / the
+           layer-status API), renderHero keeps them fresh.
+           第二批 E：「个」常驻在数字 span 外面，兜底显示「— 个」。 */}}
+      <div><dt>总文件</dt><dd><span id="stat-files">{{if .SealStatsNA}}—{{else}}{{.SealFileCount}}{{end}}</span> 个</dd></div>
+      <div><dt>总大小</dt><dd id="stat-size" data-units>{{if .SealStatsNA}}—{{else}}{{.SealTotalSize}}{{end}}</dd></div>
+      {{end}}
+      {{if .Sealed}}
+      <div><dt>封版</dt><dd id="stat-sealed">{{if .LoggedIn}}<span class="who" id="stat-sealed-by" tabindex="0" data-tip="{{template "tm" .SealedAt}}" data-tip-title="{{.SealedBy}}">{{.SealedBy}}</span>{{else}}{{.SealedBy}}{{end}} · <span data-t="table">{{template "tm" .SealedAt}}</span></dd></div>
+      {{else}}
+      <div><dt>封版</dt><dd class="muted hero-muted" id="stat-sealed">{{if eq .LayerState "sealing"}}正在封版{{else if eq .LayerState "abnormal"}}封版异常{{else}}还没有封版{{end}}</dd></div>
+      {{end}}
+      {{if and .LoggedIn .Sealed}}
+      <details class="hero-more" id="hero-more"><summary><svg class="i i-sm chev" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg>详情</summary></details>
+      {{end}}
+    </dl>
+    {{if and .LoggedIn .Sealed}}
+    <div class="hero-detail" id="hero-detail" hidden>
+      <span>清单指纹 <b class="mono" id="hd-sha">—</b></span>
+      <span>类型层根目录散落文件 <b id="hd-root">{{.RootFileCount}}</b> 个（进清单并冻结，不上传 JFrog）</span>
+      <span>封版人 <b>{{.SealedBy}}</b> · <span data-t="table">{{template "tm" .SealedAt}}</span></span>
+    </div>
+    {{end}}
+
+    <div class="sealbar" id="seal-progress"{{if ne .LayerState "sealing"}} hidden{{end}}>
+      <span class="spin-dot" aria-hidden="true"></span>
+      <div>
+        <div><b>正在封版</b>：<span id="seal-progress-text">计算全部版本文件夹的校验值，期间本层不能修改，页面可以照常浏览</span></div>
+        <div class="prog is-indeterminate" id="seal-progress-bar" style="margin-top:6px" role="progressbar" aria-label="封版进度"><i></i></div>
+      </div>
+      <span class="muted num" id="seal-progress-num"></span>
+    </div>
+
+    {{if .LoggedIn}}
+    <ol class="steps" id="layer-steps" aria-label="发布进度">
+      <li class="step" data-step="upload" data-state="todo" tabindex="0"><span class="n">1</span><span class="txt"><span class="lbl">上传</span><br><span class="hint">把版本文件夹放进本层</span></span><span class="line"></span></li>
+      <li class="step" data-step="seal" data-state="todo" tabindex="0"><span class="n">2</span><span class="txt"><span class="lbl">封版</span><br><span class="hint">整层一份清单</span></span><span class="line"></span></li>
+      <li class="step" data-step="verify" data-state="todo" tabindex="0"><span class="n">3</span><span class="txt"><span class="lbl">开发验证</span><br><span class="hint">仅提示，不强制</span></span><span class="line"></span></li>
+      <li class="step" data-step="jfrog" data-state="todo" tabindex="0"><span class="n">4</span><span class="txt"><span class="lbl">上传 JFrog</span><br><span class="hint">封版后可用</span></span></li>
+    </ol>
+    {{/* #6：新手提示条（原型 publish #first-hint）。默认隐藏，下面的内联脚本在首屏前按 localStorage 决定是否显示，
+         关闭后记住（jfrog.js 写 vr-hint-publish-first），已关闭的人不会闪一下。 */}}
+    <div class="hint-line" id="first-hint" hidden><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span class="grow">第一次来？发布按 ① 上传 → ② 封版 → ③ 通知开发验证 → ④ 上传 JFrog 的顺序走，当前该做的那一步会亮蓝色。</span><button type="button" class="btn btn-sm btn-ghost btn-icon" id="hint-x" aria-label="关闭提示" data-tip="不再显示"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <script>(function(){try{if(!localStorage.getItem("vr-hint-publish-first")){document.getElementById("first-hint").hidden=false;}}catch(e){}})();</script>
+    <div class="hero-msgs">
+      <p id="seal-result" class="msg info" aria-live="polite"></p>
+      <p id="jfrog-result" class="msg info" aria-live="polite"></p>
+    </div>
+    {{else}}
+    {{if and .Sealed (not .SealStale) (not .SealTampered)}}
+    <div class="banner seal-note" data-tone="sealed"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p><b>已封版</b>：内容已锁定，文件与封版清单一致，可以放心下载。</p></div>
+    {{end}}
+    {{end}}
+  </section>
+  {{/* #17：匿名页的登录引导横幅已按原型删除（登录入口只在顶栏）。 */}}
+  {{end}}
+
+  {{if .IsVersionDir}}
+  {{/* ================= 版本文件夹页（§2，第 4 级）：原型 v2 version ================= */}}
+  {{if and .TypeNameValid .LayerState}}
+  <div class="banner section vf-banner" id="seal-banner" data-state="{{.LayerState}}" data-tone="{{if eq .LayerState "sealed"}}sealed{{else if eq .LayerState "sealing"}}progress{{else if eq .LayerState "abnormal"}}danger{{else}}pending{{end}}">
+    {{if eq .LayerState "sealed"}}<svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+    <p class="grow">所属类型层「{{.LayerName}}」<b>已封版</b>{{if .SealedAt}}（{{.SealedBy}} · <span data-t="table">{{template "tm" .SealedAt}}</span>）{{end}}：本层已封版，解封后才能修改；整层删除在「更多」里。</p>
+    {{else if eq .LayerState "sealing"}}<span class="spin-dot" aria-hidden="true"></span>
+    <p class="grow">所属类型层「{{.LayerName}}」<b>封版中</b>：期间不能上传、新建或删除；文件仍可浏览和下载。</p>
+    {{else if eq .LayerState "abnormal"}}<svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
+    <p class="grow">所属类型层「{{.LayerName}}」<b>封版异常</b>：内容与封版清单不一致，本层保持锁定（只读）。请到发布页用「校验完整性」核查。</p>
+    {{else}}<svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>
+    <p class="grow">所属类型层「{{.LayerName}}」<b>未封版</b>：内容还可以修改。改完到发布页封版，封版后才能上传 JFrog。</p>
+    {{end}}
+    <a class="btn btn-sm btn-soft" href="{{with index .Crumbs 2}}{{.Href}}{{end}}">去发布页<svg class="i i-sm" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg></a>
+  </div>
+  {{end}}
+  <div class="page-head vf-head section">
+    <div class="tile tile-lg" data-ft="folder" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div>
+    <div class="grow vf-id">
+      <h1>{{.VersionName}}</h1>
+      <p class="meta">
+        {{if .TypeNameValid}}<span class="kind" data-tone="{{if eq .LayerName "正式版本"}}formal{{else}}feature{{end}}">{{.LayerName}}</span>{{end}}
+        <span><span data-count-of="#entries .frow[data-name]:not([data-dir])">0</span> 个文件 · <span data-count-of="#entries .frow[data-dir]">0</span> 个文件夹</span>
+        {{if $frozen}}<span class="cap" id="ro-cap" data-tone="{{if .LegacySealed}}legacy{{else if eq .LayerState "abnormal"}}danger{{else if eq .LayerState "sealing"}}progress{{else}}sealed{{end}}" tabindex="0" data-tip="{{if .LegacySealed}}本版本带旧版封版（0.7.0），内容保持冻结{{else}}所属类型层已冻结，文件只能浏览和下载{{end}}"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>只读</span>{{end}}
+        {{if .LoggedIn}}<span class="cap" id="vf-jfrog-cap" data-tone="idle" hidden></span>{{end}}
+      </p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-icon" data-copy-href="{{.SharePath}}" aria-label="复制本页链接" data-tip="复制链接"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg></button>
+      <a class="btn" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载本目录</a>
+      {{if and .LoggedIn (not $frozen)}}
+      <button type="button" class="btn" id="btn-mkdir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg>新建文件夹</button>
+      {{template "upload-btn" "btn-primary"}}
+      {{end}}
+    </div>
+  </div>
+  {{if .LoggedIn}}<p id="seal-result" class="msg info vf-msg" aria-live="polite"></p>{{end}}
+  {{else if lt .Depth 3}}
+  {{/* ================= 浏览页第 0–2 级（§3，0.8.2 UI 第一组）：存储根 = 项目列表 / 项目 = 批次列表 / 批次 = 类型层列表 ================= */}}
+  {{$here := "存储根"}}{{range .Crumbs}}{{$here = .Name}}{{end}}
+  <div class="page-head br-head section">
+    <div class="tile tile-lg tile-solid br-tile" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div>
+    <div class="grow">
+      <h1>{{$here}}</h1>
+      {{/* #17：「本页链接可直接分享」句已按原型删除。 */}}
+      <p class="meta">
+        <span><span data-count-of="#br-cards [data-card]">0</span> 个{{if eq .Depth 0}}项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}} · <span data-count-of="#entries .frow[data-name]:not([data-dir])">0</span> 个文件</span>
+        <span id="br-recent" hidden>最近更新 <span id="br-recent-t"></span></span>
+      </p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-icon" data-copy-href="{{.SharePath}}" aria-label="复制本页链接" data-tip="复制链接"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg></button>
+      <a class="btn" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+      {{if and .LoggedIn (not $frozen)}}
+      <button type="button" class="btn" id="btn-mkdir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg>新建文件夹</button>
+      {{template "upload-btn" "btn-primary"}}
+      {{end}}
+    </div>
+  </div>
+  {{else if not $layerPage}}
+  {{/* ================= 其他层级（版本文件夹以下 / 非法类型名）：沿用现行版面 ================= */}}
+  <div class="page-head">
+    <div class="grow">
+      <h1>{{if .VersionName}}{{.VersionName}}{{else if .Path}}{{.Path}}{{else}}存储根{{end}}</h1>
+      {{/* #17：「本页链接可直接分享」句已按原型删除。 */}}
+      {{if or .IsLayerDir .Sealed}}
+      <p class="meta">
+        {{if .IsLayerDir}}<span>类型层：其下每个版本文件夹是一个发布单位</span>{{end}}
+        {{if .Sealed}}<span>封版人 {{.SealedBy}} · <span data-t="table">{{template "tm" .SealedAt}}</span></span>{{end}}
+      </p>
+      {{end}}
+    </div>
+    <div class="actions">
+      <a class="btn" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+      {{if and .LoggedIn (not $frozen)}}
+      <button type="button" class="btn" id="btn-mkdir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg>新建文件夹</button>
+      {{template "upload-btn" "btn-primary"}}
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+
+  {{if and .IsVersionDir .TypeNameValid}}
+  {{else if and (eq .LayerState "sealed") (not $layerPage)}}
+  <div class="banner section" data-tone="sealed"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p><b>本类型层已封版</b>（{{.SealedBy}} · <span data-t="table">{{template "tm" .SealedAt}}</span>）：本层下上传、覆盖、删除已被禁止，内容以类型层封版清单为准。</p></div>
+  {{else if eq .LayerState "abnormal"}}
+  <div class="banner section" data-tone="danger" id="banner-abnormal"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg><p class="grow"><b>本类型层处于封版异常状态</b>：内容与封版清单不一致，本层保持锁定并禁止上传 JFrog。请用「校验完整性」核查，或整层解封。</p>{{if and .LoggedIn $layerPage}}<button type="button" class="btn btn-sm" data-verify>校验完整性</button>{{end}}</div>
+  {{else if and (eq .LayerState "sealing") (not $layerPage)}}
+  <div class="banner section" data-tone="progress"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><p><b>本类型层正在封版中</b>：写入暂时被拒绝，请稍候。</p></div>
+  {{end}}
+  {{if .SealTampered}}
+  <div class="banner section" data-tone="danger" id="banner-seal-tampered"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg><p><b>封版清单本体与服务记录不一致，疑似被篡改</b>：目录保持封版锁定，请立即用「校验完整性」核查并联系管理员。</p></div>
+  {{else if .SealStale}}
+  <div class="banner section" data-tone="pending" id="banner-seal-stale"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><p><b>封版状态异常</b>：{{.SealStaleReason}}。</p></div>
+  {{end}}
+  {{if and .LoggedIn $layerPage}}
+  <div class="banner section" data-tone="pending" id="banner-7c" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><p class="grow"><b>有内容不在封版清单中，请校验完整性</b>：本层有封版后才加入的版本文件夹，它们不会上传到 JFrog。</p>{{if or .Sealed (eq .LayerState "abnormal")}}<button type="button" class="btn btn-sm" data-verify>校验完整性</button>{{end}}</div>
+  <div class="banner section" data-tone="legacy" id="banner-legacy" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本层有 <span id="legacy-count">0</span> 个版本文件夹带旧版封版（0.7.0）</b>：内容保持冻结，可在「更多」里一键解除。</p></div>
+  {{end}}
+  {{if .LegacySealed}}
+  <div class="banner section" data-tone="legacy"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本版本带有旧版封版（0.7.0）</b>：内容保持冻结，请到所在类型层页面用「一键解除」处理。</p>{{if and .LoggedIn .IsVersionDir}}<button type="button" id="btn-legacy-one" class="btn btn-sm">解除本版本旧封版</button>{{end}}</div>
+  {{end}}
+  {{if and .IsLayerDir (not .TypeNameValid)}}
+  <div class="banner section" data-tone="pending"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><p>该目录名不是「正式版本」或「功能版本」，不支持封版与上传 JFrog（浏览与下载不受影响）。</p></div>
+  {{end}}
+
+  {{if and .LoggedIn $layerPage}}
+  <section class="section" id="jfrog-box" aria-labelledby="h-vf">
+    {{/* 0.8.2 UI 第一组 R10：「更多 → 删除本层」先预览，被挡原因与删除结果逐项呈现在这里（与空间页同口径） */}}
+    <div id="delete-outcome" aria-live="polite"></div>
+    {{/* #3：区块头按原型——标题、说明、「复制给 JFrog 管理员」（≥2 个需先清理远端时出现）与选择栏（已选 / 全选可上传的）。 */}}
+    <div class="section-head">
+      <h2 id="h-vf">版本文件夹</h2>
+      <span class="muted" id="vf-sub">{{if .Sealed}}勾选要上传到 JFrog 的版本文件夹；系统已按远端检查结果预先勾好{{else}}封版后才能选择并上传到 JFrog{{end}}</span>
+      <span class="grow"></span>
+      <a class="t13" href="/settings/jfrog">JFrog 仓库路径设置</a>
+      <span id="sec-copy-slot"></span>
+      <div class="sel-bar" id="sel-bar"></div>
+    </div>
+    <div class="grid grid-3" id="jfrog-detail">
+      <article class="card vf-card vf-skel"><div class="skel late" style="width:55%"></div><div class="skel late" style="width:80%"></div></article>
+    </div>
+    <p class="hint-line" id="jfrog-lasttask" hidden></p>
+    <details class="detail history-fold section" id="history-fold" hidden>
+      <summary><svg class="i i-sm chev" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg><span id="history-title">历史记录（已删除的文件夹）· 0 个</span></summary>
+      <div class="hist-list" id="history-list"></div>
+    </details>
+  </section>
+  <script>window.__VR_JFROG__ = { csrf: "{{.CSRFToken}}", layer: "{{.VersionRel}}", me: "{{.DisplayName}}", user: "{{.Username}}", admin: {{if .IsAdmin}}true{{else}}false{{end}}, state: "{{.LayerState}}", sealStale: {{if .SealStale}}true{{else}}false{{end}}, sealTampered: {{if .SealTampered}}true{{else}}false{{end}}, sealedBy: "{{.SealedBy}}", sealedAt: "{{.SealedAt}}" };</script>
+  <script>window.__VR_SEAL__ = { csrf: "{{.CSRFToken}}", version: "{{.VersionRel}}", name: "{{.VersionName}}" };</script>
+  {{end}}
+
+  {{if and .LoggedIn .IsVersionDir}}
+  {{/* 「删除本版本」按钮已撤下（/ 契约附录 C 第 3 项）：删除入口统一在父级列表的行操作。
+       0.8.3 第二批 #4 起，父级（发布页）的版本文件夹只以卡片呈现，删除入口随之在卡片底部（jfrog.js）。 */}}
+  <script>window.__VR_SEAL__ = { csrf: "{{.CSRFToken}}", version: "{{.DirRel}}", name: "{{.VersionName}}" };</script>
+  {{end}}
+
+  {{if and (not .LoggedIn) $layerPage}}
+  {{/* 未登录发布页：版本文件夹卡片（只读：打开 / 打包下载 / 复制链接） */}}
+  <section class="section" aria-labelledby="h-vf-anon">
+    <div class="section-head"><h2 id="h-vf-anon">版本文件夹</h2></div>
+    <div class="grid grid-3" id="anon-cards">
+      {{range .Entries}}{{if .Dir}}
+      <article class="card vf-card" data-name="{{.Name}}">
+        <header>
+          <span class="tile tile-sm" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>
+          <div class="grow"><h3>{{.Name}}</h3><div class="meta">更新于 <span data-t="card">{{template "tm" .ModTime}}</span></div></div>
+          {{if $.Sealed}}<span class="cap" data-tone="sealed"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}
+        </header>
+        {{/* 主要文件（最大的 3 个，名称 + 大小）：0.8.3 第三批 #12 起有此块，数据原走免登录 GET /api/list 逐卡填充；0.8.4 第 3 项改用服务端 preview_files，渲染时内嵌 data-preview-files，app.js 只渲染、不再请求；文件夹没有文件时不带该属性，整块不显示。 */}}
+        <ul class="vf-files"{{if .PreviewJSON}} data-preview-files="{{.PreviewJSON}}"{{end}} aria-label="{{.Name}} 的主要文件" hidden></ul>
+        {{if and $.DiffEnabled .Diff}}
+          {{if eq .Diff.State "ready"}}
+          <a class="vf-diff-bar" data-diff-state="ready" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比上一版：无变化{{end}}</a>
+          {{else if eq .Diff.State "no_baseline"}}
+          <a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">首个版本，无基线（可在比对页选基线）</a>
+          {{else if eq .Diff.State "pending"}}
+          <div class="vf-diff-bar is-pending" data-diff-state="pending">比对中</div>
+          {{else if eq .Diff.State "failed"}}
+          <div class="vf-diff-bar is-error" data-diff-state="failed">比对失败：{{.Diff.Error}}</div>
+          {{end}}
+        {{end}}
+        <footer>
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
+          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+          {{if $.DiffEnabled}}<a class="btn btn-sm btn-ghost" href="/diff?target={{$.LayerRel}}/{{.Name}}">与…比对</a>{{end}}
+          <button type="button" class="btn btn-sm btn-ghost btn-icon push-right" data-copy-href="{{.Href}}" aria-label="复制 {{.Name}} 的链接" data-tip="复制链接"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg></button>
+        </footer>
+      </article>
+      {{end}}{{end}}
+    </div>
+  </section>
+  {{end}}
+
+  {{$hasCard := false}}{{$hasRow := false}}{{$hasLoose := false}}
+  {{range .Entries}}{{if and .Dir (or (lt $.Depth 2) (eq .Name "正式版本") (eq .Name "功能版本"))}}{{$hasCard = true}}{{else}}{{$hasRow = true}}{{end}}{{if not .Dir}}{{$hasLoose = true}}{{end}}{{end}}
+  {{/* 文件表出现与否：发布页只在有散落文件时出现（#4）；第 4 级及以下与其他第 3 级照旧；第 0–2 级有非卡片条目时出现。 */}}
+  {{$showTable := false}}
+  {{if $layerPage}}{{$showTable = $hasLoose}}{{else if ge .Depth 3}}{{$showTable = true}}{{else}}{{$showTable = $hasRow}}{{end}}
+  {{if lt .Depth 3}}
+  {{/* 目录条目以卡片呈现（原型 v2 browse：项目卡 / 批次卡内嵌类型层行 B1 / 类型卡）；散落文件留在下方「本目录文件」表。
+       卡片仍由服务端渲染（§3 现状：不改成前端拉 /api/list）；登录后 browse.js 用 POST /api/space/status 补批次数、类型层行与封版态。 */}}
+  <section class="section" aria-labelledby="h-cards">
+    <div class="section-head">
+      <h2 id="h-cards">{{if eq .Depth 0}}全部项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</h2>
+      {{if eq .Depth 1}}<span class="muted">点类型层直接进入发布页</span>{{else if eq .Depth 2}}<span class="muted">每个类型层是一个发布页：封版后整层上传到 JFrog</span>{{end}}
+      <span class="grow"></span>
+      <span class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg><input type="search" id="entry-filter" placeholder="在本页筛选名称" aria-label="在本页筛选名称"></span>
+    </div>
+    {{if .LoggedIn}}<div id="delete-outcome" aria-live="polite"></div>{{end}}
+    {{if $hasCard}}
+    <div class="grid {{if eq .Depth 2}}grid-2{{else}}grid-3{{end}} br-cards" id="br-cards" data-level="{{.Depth}}">
+      {{range .Entries}}{{if and .Dir (or (lt $.Depth 2) (eq .Name "正式版本") (eq .Name "功能版本"))}}
+      {{$rel := printf "%s%s" (or (and $.DirRel (printf "%s/" $.DirRel)) "") .Name}}
+      {{if eq $.Depth 0}}
+      <article class="card br-card br-proj lift" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
+        <header class="br-card-head">
+          <span class="tile" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>
+          <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3><p class="br-stats"><span data-stats></span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
+        </header>
+        <footer class="br-foot">
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
+          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="project" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除项目「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除项目…</button>{{end}}
+        </footer>
+      </article>
+      {{else if eq $.Depth 1}}
+      <article class="card batch-card br-card br-batch" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
+        <header>
+          <span class="tile" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>
+          <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3><p class="stats"><span data-stats></span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
+          <span class="br-new" hidden>最新</span>
+        </header>
+        {{if $.LoggedIn}}<div class="br-types" data-types-for="{{$rel}}"><div class="skel late" style="width:60%"></div></div>{{end}}
+        <footer class="br-foot">
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
+          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="batch" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除批次「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除批次…</button>{{end}}
+        </footer>
+      </article>
+      {{else}}
+      <article class="card type-card br-card br-type lift" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}" data-tone="{{if eq .Name "正式版本"}}formal{{else}}feature{{end}}">
+        <header class="br-card-head">
+          <span class="tile tile-solid" data-tone="{{if eq .Name "正式版本"}}formal{{else}}feature{{end}}" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span>
+          <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3>
+            <p class="br-stats"><span class="br-seal" data-seal-for="{{$rel}}">{{if .Sealed}}<span class="cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}</span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
+        </header>
+        {{if $.LoggedIn}}<p class="br-jf" data-jf-for="{{$rel}}" hidden></p>{{end}}
+        <footer class="br-foot">
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>进入发布页</a>
+          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
+          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="layer" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除类型层「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>{{end}}
+        </footer>
+      </article>
+      {{end}}
+      {{end}}{{end}}
+    </div>
+    {{else if not $hasRow}}
+    <div class="card empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $.LoggedIn}}点右上角「上传」或「新建文件夹」，也可以把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if $showTable}}
+  <section class="section">
+    <div class="section-head">
+      <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件 · <span data-count-of="#entries .frow[data-name]">0</span> 个{{else if .Path}}文件 · {{len .Entries}} 项{{else}}全部项目{{end}}</h2>
+      {{if $layerPage}}<span class="muted">本层根目录下的散落文件会进封版清单并冻结，但不会上传到 JFrog</span>{{end}}
+      {{if ge .Depth 3}}<span class="grow"></span>
+      <span class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg><input type="search" id="entry-filter" placeholder="在本页筛选名称" aria-label="在本页筛选名称"></span>{{end}}
+    </div>
+    <div class="card ftable" id="entries"{{if ge .Depth 4}} data-uploaders="{{.DirRel}}"{{end}}>
+      {{if ge .Depth 4}}
+      <div class="frow cols5 head"><span>名称</span><span>上传人</span><span style="text-align:right">大小</span><span>修改时间</span><span class="sr-only">操作</span></div>
+      {{else}}
+      <div class="frow head"><span>名称</span><span style="text-align:right">大小</span><span>修改时间</span><span></span></div>
+      {{end}}
+      {{/* #17：第 0–2 级（项目 / 批次 / 存储根）「本目录文件」表与发布页散落文件表不再有「上级目录」行（返回走面包屑）。 */}}
+      {{if and .ParentHref (ge .Depth 3) (not $layerPage)}}
+      <div class="frow{{if ge .Depth 4}} cols5{{end}}"><span class="name"><span class="tile tile-sm" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M9 5.5L3.5 12 9 18.5M15 5.5l5.5 6.5L15 18.5" transform="rotate(90 12 12)"/></svg></span><a href="{{.ParentHref}}">..（上级目录）</a></span>{{if ge .Depth 4}}<span></span>{{end}}<span></span><span></span><span></span></div>
+      {{end}}
+      {{range .Entries}}{{if and $layerPage .Dir}}{{else if and (lt $.Depth 3) .Dir (or (lt $.Depth 2) (eq .Name "正式版本") (eq .Name "功能版本"))}}{{else}}
+      <div class="frow{{if ge $.Depth 4}} cols5{{end}}" data-name="{{.Name}}"{{if .Dir}} data-dir="1"{{end}}>
+        <span class="name">
+          {{if .Dir}}<span class="tile tile-sm" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>{{else}}<span class="tile tile-sm" data-ft="other"><svg class="i" viewBox="0 0 24 24"><path d="M6 3.5h8L19 8.5V20a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5A1.5 1.5 0 0 1 6 3.5zM13.5 3.5v5.5H19"/></svg></span>{{end}}
+          <a href="{{.Href}}">{{.Name}}</a>
+          {{if .Sealed}}<span class="cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}
+        </span>
+        {{if ge $.Depth 4}}<span class="by" data-by>{{if not .Dir}}<span class="muted" tabindex="0" data-tip="不是通过网页上传的（例如直接拷进了存储目录），没有上传人记录">—</span>{{end}}</span>{{end}}
+        <span class="size" data-units>{{if .Dir}}—{{else}}{{.Size}}{{end}}</span>
+        <span class="time" data-t="table">{{template "tm" .ModTime}}</span>
+        <span class="ops">
+          {{if .Dir}}<a class="btn btn-soft btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>{{else}}<a class="btn btn-soft btn-sm" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>下载</a>{{end}}
+          {{if and $.LoggedIn (not $frozen)}}{{if or (not .Dir) (ge $.Depth 3)}}<button type="button" class="btn btn-del btn-sm btn-icon" data-tip="删除（移入回收区）" aria-label="删除 {{.Name}}" data-del-path="{{if $.DirRel}}{{$.DirRel}}/{{end}}{{.Name}}" data-del-name="{{.Name}}" data-del-dir="{{if .Dir}}1{{end}}"{{if and .Dir (eq $.Depth 3)}} data-del-version="1"{{end}}><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}{{end}}
+        </span>
+      </div>
+      {{end}}{{else}}
+      <div class="empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $frozen}}这个文件夹是空的。{{else if $.LoggedIn}}点右上角「上传」或把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+
+  {{if and .LoggedIn (not $frozen)}}<div class="section drop-hint"><span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span><span>可以把文件或多个文件夹直接拖到页面任意位置，上传到「{{if .Path}}{{.Path}}{{else}}存储根{{end}}」。开始前会先检查同名冲突。</span></div>{{end}}
+
+  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 浏览/下载免登录 · 上传/封版/解封/删除/JFrog 上传需登录</footer>
+</main>
+
+{{if and .LoggedIn $layerPage}}
+<div class="scrim" id="jfrog-scrim"></div>
+<section class="sheet glass glass-strong" id="jfrog-sheet" role="dialog" aria-modal="false" aria-labelledby="jsh-title" aria-hidden="true">
+  <div class="grabber" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <div class="grow"><h2 id="jsh-title" tabindex="-1">上传到 JFrog</h2><div class="t13 muted" id="jsh-sub"></div></div>
+    <span class="cap-slot" id="jsh-cap"></span>
+    <button type="button" class="btn btn-ghost btn-icon" id="jsh-x" aria-label="关闭面板（任务在后台继续）" data-tip="关闭面板，任务在后台继续"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="sheet-body" id="jsh-body" aria-live="polite"></div>
+  <div class="sheet-foot" id="jsh-foot"></div>
+</section>
+{{end}}
+
+{{if and .LoggedIn (not $frozen)}}
+<div class="dropzone" id="drop-zone" aria-hidden="true">
+  <div class="frame glass glass-strong">
+    <span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span>
+    <h2>松开，把文件放进「{{if .Path}}{{.Path}}{{else}}存储根{{end}}」</h2>
+    <p class="muted">文件夹会保留它内部的目录结构</p>
+  </div>
+</div>
+{{end}}
+{{if .LoggedIn}}
+<input type="file" id="file-input" multiple hidden>
+<input type="file" id="dir-input" webkitdirectory hidden>
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}", dir: "{{.DirRel}}", depth: {{.Depth}}, layer: "{{.LayerRel}}", layerName: "{{.LayerName}}", typeValid: {{if .TypeNameValid}}true{{else}}false{{end}}, layerState: "{{.LayerState}}", sealed: {{if .Sealed}}true{{else}}false{{end}}, frozen: {{if $frozen}}true{{else}}false{{end}} };</script>
+{{end}}
+{{if .PkgBrowseEnabled}}<script>window.__VR_PKG__ = { enabled: true };</script>{{end}}
+<script src="/static/app.js"></script>
+{{if .LoggedIn}}
+<script src="/static/sha256.js"></script>
+<script src="/static/upload.js"></script>
+<script src="/static/browse.js"></script>
+{{else if lt .Depth 3}}
+{{/* 未登录的第 0–2 级也加载 browse.js：只做页内筛选与「最新」标签（无 __VR__ 配置时脚本不接任何写操作）。
+     第 3 级未登录发布页仍只加载 app.js（§4 走查断言）。 */}}
+<script src="/static/browse.js"></script>
+{{end}}
+{{if and .LoggedIn $layerPage}}<script src="/static/jfrog.js"></script><script src="/static/seal.js"></script>{{end}}
+{{if and .LoggedIn .IsVersionDir}}<script src="/static/seal.js"></script>{{end}}
+{{if and .PkgBrowseEnabled (or .LoggedIn (ne .Depth 3))}}<script src="/static/pkgview.js"></script>{{end}}
+</body>
+</html>
+
+{{/* #2（0.8.3 第二批）：「上传」是一个按钮，点开后选「上传文件」或「上传文件夹」（原型：ONE 个按钮）。
+     两个菜单项保留原 id（btn-pick-files / btn-pick-dir），browse.js 的选择器接线不动；
+     参数是按钮的变体类（版本文件夹页 / 浏览页用 btn-primary，发布页用次按钮 ""）。
+     菜单的开合、Esc 关闭与焦点归还由 app.js 的公共 .menu-wrap 处理。 */}}
+{{define "upload-btn"}}<div class="menu-wrap upload-wrap">
+  <button type="button" class="btn {{.}}" id="btn-upload" data-menu-btn aria-haspopup="menu" aria-expanded="false" aria-controls="upload-menu"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg>上传<svg class="i i-sm" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
+  <div class="menu glass glass-strong" id="upload-menu" role="menu" aria-label="上传">
+    <button type="button" role="menuitem" id="btn-pick-files"><svg class="i" viewBox="0 0 24 24"><path d="M6 3.5h8L19 8.5V20a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5A1.5 1.5 0 0 1 6 3.5zM13.5 3.5v5.5H19"/></svg><span>上传文件<small>选一个或多个文件</small></span></button>
+    <button type="button" role="menuitem" id="btn-pick-dir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg><span>上传文件夹<small>保留文件夹内部的目录结构</small></span></button>
+  </div>
+</div>{{end}}

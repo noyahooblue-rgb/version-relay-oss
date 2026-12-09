@@ -1,0 +1,478 @@
+name: windows-ci
+
+# Real-Windows verification (M4 acceptance): the full test suite
+# (M1-M4 chains incl. junction rejection, locked-file overwrite 409,
+# seal read-only attribute) runs natively on windows-latest, then
+# the built exe is booted and smoke-tested over HTTP.
+
+# Trigger scope (0.8.2): unit tests +
+# Windows CI run on EVERY push (all branches and tags), not
+# just main — branch work is gated before it can be proposed.
+#
+# Trigger scope REVISED (2026-12-02, CI minute-saving): this is a private repo and windows-latest
+# bills at 2x, so CI now runs on pull requests only, and PRs
+# touching only docs/markdown are skipped via paths-ignore.
+# workflow_dispatch stays for manual release verification.
+# The Windows runner itself is kept on purpose: the suite
+# verifies Windows-only behavior (junctions, locked files,
+# seal read-only attribute) that a Linux runner cannot cover.
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.23"
+
+      - name: Put Git's sha256sum on PATH (seal tests verify manifests with the real tool)
+        shell: pwsh
+        run: echo "C:\Program Files\Git\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: go vet
+        shell: pwsh
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # plan-0.8.0 §9/B7 CI rule: only the wrapper package
+      # (internal/jfrog) may invoke the jfrog CLI or talk to
+      # Artifactory, and no remote-deletion path may exist anywhere.
+      # Enforced by the structured gate (internal/jfrog/gate.go) plus
+      # the repo scan tests; named here so the rule is visible in CI.
+      - name: B7 deletion gate (wrapper-only JFrog calls, no remote delete)
+        shell: pwsh
+        run: |
+          go test -count=1 -v -run "TestB7|TestGate" ./internal/jfrog/ 2>&1 | Tee-Object -FilePath gate-windows.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: go test (full suite on real Windows)
+        shell: pwsh
+        run: |
+          go test -count=1 ./... 2>&1 | Tee-Object -FilePath test-windows.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Windows-specific tests (named, verbose)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-NamedTest($Name, $Pkg) {
+            $out = go test -count=1 -v -run "^$Name$" $Pkg 2>&1
+            $out | Write-Host
+            if ($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch "--- PASS: $Name") {
+              throw "$Name ($Pkg) did not pass"
+            }
+          }
+          Invoke-NamedTest "TestResolveJunctionRejected" "./internal/store/"
+          Invoke-NamedTest "TestCompleteOverwriteLockedTargetConflict" "./internal/upload/"
+          Invoke-NamedTest "TestSealSetsReadOnlyAttribute" "./internal/seal/"
+          # Rename-with-backoff retry (atomicfile.Replace) is a
+          # Windows-behaviour guarantee (AV scan windows): name it
+          # explicitly so it provably runs on real Windows, not only
+          # inside the full-suite line above (item ④).
+          Invoke-NamedTest "TestReplaceRetriesTransient" "./internal/atomicfile/"
+          Invoke-NamedTest "TestReplaceRealFile" "./internal/atomicfile/"
+
+      - name: Hashcache invalidation stability (count=5)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Regression guard for the NTFS ChangeTime tick race
+          # (root-caused 2026-11-24): this test passed runs
+          # 45383479549 / 45385832209 and failed 45388250172 /
+          # 45392670390 on identical code, depending on whether the
+          # rewrite straddled a system-clock interval. Five
+          # consecutive passes are required, counted from the log so
+          # a renamed/skipped test cannot fake green.
+          $out = go test -count=5 -v -run "^TestCacheHitMissAndInvalidation$" ./internal/hashcache/ 2>&1
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw "TestCacheHitMissAndInvalidation failed under -count=5" }
+          $passes = ([regex]::Matches(($out -join "`n"), "--- PASS: TestCacheHitMissAndInvalidation")).Count
+          if ($passes -ne 5) { throw "expected 5 PASS lines for TestCacheHitMissAndInvalidation, got $passes" }
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-windows-log
+          path: test-windows.log
+          retention-days: 7
+
+      - name: Build exe natively
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $ver = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME -replace "^v","" } else { "0.9.0-rc4" }
+          go build -trimpath -ldflags "-X main.Version=$ver" -o version-relay.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\version-relay.exe version
+
+      - name: Exe smoke (health, browse, range download, folder zip, jfrog-ping)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $smoke = Join-Path $env:RUNNER_TEMP "vr-smoke"
+          $root = Join-Path $smoke "root"
+          $ver = Join-Path $root "DEMO-演示项目\DEMO-BATCH-001\正式版本\V1.0.0-demo"
+          New-Item -ItemType Directory -Force -Path $ver | Out-Null
+          Set-Content -Path (Join-Path $ver "app.bin") -Value "fake-app-binary" -Encoding utf8
+          Set-Content -Path (Join-Path $ver "说明.txt") -Value "虚构说明" -Encoding utf8
+          $cfg = Join-Path $smoke "version-relay.yaml"
+          @(
+            "server:"
+            "  listen: `"127.0.0.1:18741`""
+            "storage:"
+            "  root: `"$($root -replace '\\','/')`""
+            "  data_dir: `"$($smoke -replace '\\','/')/data`""
+          ) | Set-Content -Path $cfg -Encoding utf8
+          # The exe's stdout/stderr go to files so a startup failure
+          # reports its own reason in the CI log instead of vanishing.
+          $outLog = Join-Path $smoke "serve-stdout.log"
+          $errLog = Join-Path $smoke "serve-stderr.log"
+          $proc = Start-Process -FilePath ".\version-relay.exe" -ArgumentList @("serve", "-config", $cfg) -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          try {
+            # /api/health is plain text ("ok\nversion-relay <version>"),
+            # NOT JSON: check status + body, never a parsed property.
+            $ok = $false
+            $healthBody = ""
+            foreach ($i in 1..50) {
+              if ($proc.HasExited) { break }
+              try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:18741/api/health" -TimeoutSec 2 -UseBasicParsing
+                if ($resp.StatusCode -eq 200 -and $resp.Content -match "(?m)^ok\r?$") { $ok = $true; $healthBody = $resp.Content; break }
+              } catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $ok) {
+              if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; $proc.WaitForExit(5000) | Out-Null }
+              Write-Host "=== version-relay stdout ($outLog) ==="
+              if (Test-Path $outLog) { Get-Content $outLog | Write-Host }
+              Write-Host "=== version-relay stderr ($errLog) ==="
+              if (Test-Path $errLog) { Get-Content $errLog | Write-Host }
+              throw "health endpoint never came up (exe exit=$($proc.ExitCode); logs above)"
+            }
+            Write-Host "health: $healthBody"
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:18741/browse/" -UseBasicParsing
+            if ($page.StatusCode -ne 200) { throw "browse root not 200" }
+            $range = Invoke-WebRequest -Uri "http://127.0.0.1:18741/dl/%E6%B5%B7%E5%A4%96%E7%BD%91%E9%93%B6/DEMO-BATCH-001/%E6%AD%A3%E5%BC%8F%E7%89%88%E6%9C%AC/V1.0.0-demo/app.bin" -Headers @{ Range = "bytes=0-3" } -UseBasicParsing
+            if ($range.StatusCode -ne 206) { throw "range download not 206 (got $($range.StatusCode))" }
+            $zip = Invoke-WebRequest -Uri "http://127.0.0.1:18741/zip/%E6%B5%B7%E5%A4%96%E7%BD%91%E9%93%B6/DEMO-BATCH-001/%E6%AD%A3%E5%BC%8F%E7%89%88%E6%9C%AC/V1.0.0-demo" -UseBasicParsing
+            if ($zip.StatusCode -ne 200 -or $zip.Headers["Content-Type"] -notmatch "zip") { throw "folder zip failed" }
+            Write-Host "smoke: browse 200, range 206, zip ok"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+          # jfrog-ping must fail gracefully (exit 1) with no CLI configured.
+          .\version-relay.exe jfrog-ping -config $cfg
+          if ($LASTEXITCODE -ne 1) { throw "jfrog-ping without CLI should exit 1, got $LASTEXITCODE" }
+          Write-Host "smoke: jfrog-ping graceful failure ok"
+          # All checks passed. Exit explicitly 0: $LASTEXITCODE still
+          # holds 1 from the (expected) jfrog-ping failure above, and
+          # GitHub judges the step by the final exit code. Failure
+          # paths above throw, so they still exit non-zero.
+          exit 0
+
+      - name: API v1 PowerShell smoke (scripts/api-v1-smoke.ps1)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Resolve the runner's actual non-loopback IPv4 so ipbind's loopback
+          # rejection stays strictly enforced without weakening any validation.
+          $runnerIP = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+            $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' -and $_.AddressState -eq 'Preferred'
+          } | Select-Object -First 1 -ExpandProperty IPAddress)
+          if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
+          $baseUrl = "http://${runnerIP}:18743"
+          $smoke = Join-Path $env:RUNNER_TEMP "vr-apiv1-smoke"
+          if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          $root = Join-Path $smoke "root"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $cfg = Join-Path $smoke "version-relay.yaml"
+          @(
+            "server:"
+            "  listen: `"${runnerIP}:18743`""
+            "storage:"
+            "  root: `"$($root -replace '\\','/')`""
+            "  data_dir: `"$($smoke -replace '\\','/')/data`""
+          ) | Set-Content -Path $cfg -Encoding utf8
+          # Seed a local admin account bound to the runner's non-loopback IPv4 to mint a scoped API token.
+          $smokePw = "Smoke-Admin-091!"
+          $smokePw | .\version-relay.exe useradd -config $cfg --password-stdin smokeadmin
+          if ($LASTEXITCODE -ne 0) { throw "useradd failed ($LASTEXITCODE)" }
+          .\version-relay.exe user ip add -config $cfg smokeadmin $runnerIP
+          if ($LASTEXITCODE -ne 0) { throw "user ip add failed ($LASTEXITCODE)" }
+          .\version-relay.exe user role -config $cfg smokeadmin admin
+          if ($LASTEXITCODE -ne 0) { throw "user role failed ($LASTEXITCODE)" }
+          $outLog = Join-Path $smoke "serve-stdout.log"
+          $errLog = Join-Path $smoke "serve-stderr.log"
+          $proc = Start-Process -FilePath ".\version-relay.exe" -ArgumentList @("serve", "-config", $cfg) -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          try {
+            $ok = $false
+            foreach ($i in 1..50) {
+              if ($proc.HasExited) { break }
+              try {
+                $resp = Invoke-WebRequest -Uri "$baseUrl/api/health" -TimeoutSec 2 -UseBasicParsing
+                if ($resp.StatusCode -eq 200) { $ok = $true; break }
+              } catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $ok) { throw "api-v1 smoke server did not start" }
+            $sess = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+            Invoke-WebRequest -Method Post -Uri "$baseUrl/login" `
+              -Headers @{ Origin = $baseUrl } `
+              -Body @{ username = "smokeadmin"; password = $smokePw; next = "/browse/" } `
+              -WebSession $sess -UseBasicParsing | Out-Null
+            $browse = Invoke-WebRequest -Uri "$baseUrl/browse/" -WebSession $sess -UseBasicParsing
+            $m = [regex]::Match($browse.Content, 'window\.__VR__\s*=\s*\{\s*csrf:\s*"([^"]+)"')
+            if (-not $m.Success) { $m = [regex]::Match($browse.Content, 'name="csrf_token"\s+value="([^"]+)"') }
+            if (-not $m.Success) { throw "failed to extract CSRF token from /browse/" }
+            $csrf = $m.Groups[1].Value
+            $tokBody = (@{ name = "ci-smoke-bot"; scopes = @("ingest", "seal", "read"); allowed_ips = @($runnerIP); ttl_days = 1 } | ConvertTo-Json -Compress)
+            $tokResp = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/admin/tokens/create" `
+              -Headers @{ Origin = $baseUrl; "X-CSRF-Token" = $csrf } `
+              -ContentType "application/json" -Body $tokBody -WebSession $sess
+            if (-not $tokResp.plaintext) { throw "token create did not return plaintext" }
+            & .\scripts\api-v1-smoke.ps1 -VrHost $baseUrl -VrToken $tokResp.plaintext
+            if ($LASTEXITCODE -ne 0) { throw "api-v1-smoke.ps1 exited $LASTEXITCODE" }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Service install smoke (install-service, health, uninstall-service)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Self-contained layout under C:\vr-svc-smoke: the freshly
+          # created service account must be able to traverse to the exe
+          # and data, which the runner profile dir would not allow.
+          $svcBase = "C:\vr-svc-smoke"
+          if (Test-Path $svcBase) { Remove-Item -Recurse -Force $svcBase }
+          $app = Join-Path $svcBase "app"
+          $root = Join-Path $svcBase "root"
+          $ver = Join-Path $root "DEMO-演示项目\DEMO-BATCH-001\正式版本\V1.0.0-demo"
+          New-Item -ItemType Directory -Force -Path $app, $ver | Out-Null
+          Copy-Item ".\version-relay.exe" (Join-Path $app "version-relay.exe")
+          Set-Content -Path (Join-Path $ver "app.bin") -Value "fake-app-binary" -Encoding utf8
+          $cfg = Join-Path $app "version-relay.yaml"
+          @(
+            "server:"
+            "  listen: `"127.0.0.1:18742`""
+            "storage:"
+            "  root: `"C:/vr-svc-smoke/root`""
+          ) | Set-Content -Path $cfg -Encoding utf8
+          $exe = Join-Path $app "version-relay.exe"
+          # Password for the to-be-created local service account;
+          # meets the default Windows complexity policy.
+          $pw = "CiSvc!" + [guid]::NewGuid().ToString("N").Substring(0, 20)
+          try {
+            # install-service creates the account, grants
+            # SeServiceLogonRight + ACLs, registers the service,
+            # starts it and self-checks the health endpoint.
+            $pw | & $exe install-service -config $cfg -password-stdin
+            if ($LASTEXITCODE -ne 0) { throw "install-service exited $LASTEXITCODE" }
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:18742/api/health" -TimeoutSec 5 -UseBasicParsing
+            if ($resp.StatusCode -ne 200 -or $resp.Content -notmatch "(?m)^ok\r?$") { throw "service health check failed" }
+            Write-Host "service smoke: installed, running, health ok"
+            & $exe uninstall-service
+            if ($LASTEXITCODE -ne 0) { throw "uninstall-service exited $LASTEXITCODE" }
+            sc.exe query VersionRelay | Out-Null
+            if ($LASTEXITCODE -eq 0) { throw "service still registered after uninstall-service" }
+            Write-Host "service smoke: uninstall ok (service registration gone)"
+          } catch {
+            Write-Host "=== sc.exe query VersionRelay ==="
+            sc.exe query VersionRelay
+            Write-Host "=== sc.exe qc VersionRelay ==="
+            sc.exe qc VersionRelay
+            # Self-diagnosis: dump the service's own logs into the CI
+            # log BEFORE the finally block uninstalls and deletes
+            # $svcBase, so the next red run can be root-caused from
+            # this log alone instead of needing a reproduction.
+            Write-Host "=== service/access/audit logs under $svcBase ==="
+            $logFiles = Get-ChildItem -Path $svcBase -Recurse -File -Include "service-*.log", "access-*.log", "audit-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime
+            if ($logFiles) {
+              foreach ($lf in $logFiles) {
+                Write-Host "--- $($lf.FullName) (last 200 lines) ---"
+                Get-Content $lf.FullName -Tail 200 | Write-Host
+              }
+            } else {
+              Write-Host "(no service-*/access-*/audit-* logs found under $svcBase)"
+            }
+            throw
+          } finally {
+            & $exe uninstall-service 2>$null | Out-Null
+            Remove-Item -Recurse -Force $svcBase -ErrorAction SilentlyContinue
+          }
+          exit 0
+
+      - name: Upgrade & rollback real Windows Service smoke (scripts/升级.bat & scripts/回退.bat)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          function Write-Utf8($p, $s) { [System.IO.File]::WriteAllText($p, $s, $utf8NoBom) }
+
+          $upgBase = "C:\vr-upg-smoke"
+          if (Test-Path $upgBase) { Remove-Item -Recurse -Force $upgBase }
+          $binDir   = Join-Path $upgBase "bin"
+          $appDir   = Join-Path $upgBase "app"
+          $dataDir  = Join-Path $upgBase "custom-data"
+          $storeDir = Join-Path $upgBase "custom-storage"
+          $tmpDir   = Join-Path $dataDir "tmp"
+          New-Item -ItemType Directory -Force -Path $binDir, $appDir, $dataDir, $storeDir, $tmpDir | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $storeDir "DEMO-G-APP\DEMO-G-APP_V01.1Y_B44") | Out-Null
+          Write-Utf8 (Join-Path $storeDir "DEMO-G-APP\DEMO-G-APP_V01.1Y_B44\demo-core.jar") "demo-jar-payload"
+
+          # Build real v0.8.6 exe from tag v0.8.6 + reuse current PR 0.9 exe + build broken exe for Scenario 5
+          git fetch --depth 1 origin tag v0.8.6
+          $wt086 = Join-Path $upgBase "src-086"
+          git worktree add --detach $wt086 v0.8.6
+          try {
+            Push-Location $wt086
+            $env:CGO_ENABLED = "0"
+            go build -trimpath -o (Join-Path $binDir "vr-086.exe") .
+            if ($LASTEXITCODE -ne 0) { throw "build v0.8.6 failed" }
+            Pop-Location
+          } finally {
+            git worktree remove --force $wt086 2>$null | Out-Null
+          }
+          Copy-Item ".\version-relay.exe" (Join-Path $binDir "vr-09.exe")
+
+          $brokenSrc = Join-Path $upgBase "broken-src"
+          New-Item -ItemType Directory -Force -Path $brokenSrc | Out-Null
+          Write-Utf8 (Join-Path $brokenSrc "go.mod") "module broken`ngo 1.23`n"
+          Write-Utf8 (Join-Path $brokenSrc "main.go") "package main`nimport (`"fmt`"; `"os`")`nfunc main() { if len(os.Args) > 1 && os.Args[1] == `"version`" { fmt.Println(`"version-relay 0.9.9-broken`"); os.Exit(0) }; os.Exit(1) }`n"
+          Push-Location $brokenSrc
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -o (Join-Path $binDir "vr-broken.exe") .
+          if ($LASTEXITCODE -ne 0) { throw "build broken exe failed" }
+          Pop-Location
+
+          Copy-Item ".\scripts\升级.bat" (Join-Path $appDir "升级.bat")
+          Copy-Item ".\scripts\回退.bat" (Join-Path $appDir "回退.bat")
+          Copy-Item (Join-Path $binDir "vr-086.exe") (Join-Path $appDir "version-relay.exe")
+
+          $cfg = Join-Path $appDir "version-relay.yaml"
+          $cfgText = @(
+            "server:"
+            "  listen: `"127.0.0.1:18744`""
+            "storage:"
+            "  root: `"C:\\vr-upg-smoke\\custom-storage`""
+            "  data_dir: `"C:\\vr-upg-smoke\\custom-data`""
+            "  tmp_dir: `"C:\\vr-upg-smoke\\custom-data\\tmp`""
+            "  trash_retention_days: 30"
+          ) -join "`n"
+          Write-Utf8 $cfg $cfgText
+
+          New-Item -ItemType Directory -Force -Path `
+            "$dataDir\seals", "$dataDir\seal-archive", "$dataDir\jfrog-tasks", "$dataDir\jfrog-cli-home", `
+            "$dataDir\diff\snapshots", "$dataDir\diff\reports", "$dataDir\diff\blobs\ab", `
+            "$dataDir\trash\deleted-old", "$dataDir\pkgindex", "$dataDir\logs" | Out-Null
+
+          Write-Utf8 "$dataDir\api_tokens.json" '[]'
+          Write-Utf8 "$dataDir\access-policy.json" '{"schema":1,"dev_cidrs":[]}'
+          Write-Utf8 "$dataDir\jfrog-targets.json" '{"default":"demo-repo/"}'
+          Write-Utf8 "$dataDir\jfrog-rechecks.json" '{}'
+          Write-Utf8 "$dataDir\seals\v086-seal.json" '{"seal":"v086-seal"}'
+          Write-Utf8 "$dataDir\seal-archive\v086-arch.json" '{"arch":"v086-arch"}'
+          Write-Utf8 "$dataDir\jfrog-tasks\v086-task.json" '{"task":"v086-task"}'
+          Write-Utf8 "$dataDir\jfrog-cli-home\jfrog-cli.conf" '{"version":"1"}'
+          Write-Utf8 "$dataDir\diff\config.json" '{}'
+          Write-Utf8 "$dataDir\diff\state.json" '{}'
+          Write-Utf8 "$dataDir\diff\snapshots\snap1.json.gz" 'snap-index'
+          Write-Utf8 "$dataDir\diff\reports\rep1.json.gz" 'report-index'
+          Write-Utf8 "$dataDir\diff\blobs\ab\blob1.gz" 'EXCLUDED-BLOB'
+          Write-Utf8 "$dataDir\trash\deleted-old\big.bin" 'EXCLUDED-TRASH'
+          Write-Utf8 "$tmpDir\part.tmp" 'EXCLUDED-TMP'
+          Write-Utf8 "$dataDir\pkgindex\idx1.json" 'EXCLUDED-PKGINDEX'
+          Write-Utf8 "$dataDir\logs\audit-2026-12-08.jsonl" "{`"ts`":`"2026-12-08T01:00:00Z`",`"action`":`"pre-upgrade-audit`"}`n"
+
+          $exe = Join-Path $appDir "version-relay.exe"
+          $pw = "CiUpg!" + [guid]::NewGuid().ToString("N").Substring(0, 20)
+          Remove-Item Env:VR_RUN_MODE -ErrorAction SilentlyContinue
+          Remove-Item Env:VR_HEALTH_URL -ErrorAction SilentlyContinue
+
+          try {
+            Write-Host "=== INSTALL REAL WINDOWS SERVICE (v0.8.6) ==="
+            $pw | & $exe install-service -config $cfg -account ".\VersionRelayUpgSvc" -password-stdin
+            if ($LASTEXITCODE -ne 0) { throw "install-service 0.8.6 exited $LASTEXITCODE" }
+            $h0 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
+            Write-Host "INITIAL SERVICE: health=$h0 ver=$(& $exe version)"
+            sc.exe query VersionRelay | Select-String "STATE"
+
+            # Seed 3 older backups to verify keep-latest-3 pruning
+            New-Item -ItemType Directory -Force -Path `
+              "$appDir\upgrade-backup-20260101-000001", `
+              "$appDir\upgrade-backup-20260101-000002", `
+              "$appDir\upgrade-backup-20260101-000003" | Out-Null
+
+            Write-Host "=== SERVICE SCENARIO 1: 升级.bat default service mode (0.8.6 -> 0.9) ==="
+            Copy-Item (Join-Path $binDir "vr-09.exe") (Join-Path $appDir "version-relay.exe.new")
+            cmd.exe /c call "`"$appDir\升级.bat`""
+            if ($LASTEXITCODE -ne 0) { throw "Scenario 1 升级.bat exited $LASTEXITCODE" }
+            $ver1 = (& $exe version)
+            $h1 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
+            Write-Host "SCENARIO 1 RESULT: ver=$ver1 health=$h1"
+            if ($ver1 -notmatch "0\.9") { throw "expected 0.9 after upgrade, got $ver1" }
+            $baks = Get-ChildItem $appDir -Directory -Filter "upgrade-backup-*" | Sort-Object Name
+            Write-Host "REMAINING BACKUPS ($($baks.Count)): $($baks.Name -join ', ')"
+            if ($baks.Count -ne 3) { throw "expected 3 backups, got $($baks.Count)" }
+            $latestBak = ($baks | Select-Object -Last 1).FullName
+            foreach ($ex in @("data\trash", "data\tmp", "data\diff\blobs", "data\pkgindex", "data\logs")) {
+              if (Test-Path (Join-Path $latestBak $ex)) { throw "excluded $ex leaked into backup!" }
+            }
+            foreach ($inc in @("version-relay.yaml", "version-relay.exe", "backup-meta.txt", "data\access-policy.json", "data\api_tokens.json", "data\seals\v086-seal.json", "data\diff\snapshots\snap1.json.gz")) {
+              if (-not (Test-Path (Join-Path $latestBak $inc))) { throw "whitelisted $inc missing from backup!" }
+            }
+            Write-Host "SCENARIO 1 WHITELIST/EXCLUSION PASS"
+
+            Write-Host "=== SERVICE SCENARIO 3: 回退.bat default service mode (0.9 -> 0.8.6, post-upgrade audit/seal warning + exe-only) ==="
+            Start-Sleep -Seconds 2
+            [System.IO.File]::AppendAllText("$dataDir\logs\audit-2026-12-08.jsonl", "{`"ts`":`"2026-12-08T01:05:00Z`",`"action`":`"post-upgrade-audit-MUST-SURVIVE`"}`n", $utf8NoBom)
+            Write-Utf8 "$dataDir\seals\post-upgrade-seal.json" '{"seal":"post-upgrade-seal-MUST-SURVIVE"}'
+            $rbOut = ("Y`r`n`r`n" | cmd.exe /c call "`"$appDir\回退.bat`"") 2>&1
+            $rbExit = $LASTEXITCODE
+            $rbOut | ForEach-Object { Write-Host $_ }
+            if ($rbExit -ne 0) { throw "Scenario 3 回退.bat exited $rbExit" }
+            if (($rbOut -join "`n") -notmatch "醒目警示") { throw "Scenario 3 missing post-upgrade audit/seal warning banner" }
+            $ver3 = (& $exe version)
+            $h3 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
+            Write-Host "SCENARIO 3 RESULT: ver=$ver3 health=$h3"
+            if ($ver3 -notmatch "0\.8\.6") { throw "expected 0.8.6 after rollback, got $ver3" }
+            if (-not (Select-String -Quiet "post-upgrade-audit-MUST-SURVIVE" "$dataDir\logs\audit-2026-12-08.jsonl")) { throw "post-upgrade audit lost!" }
+            if (-not (Test-Path "$dataDir\seals\post-upgrade-seal.json")) { throw "post-upgrade seal lost in exe-only rollback!" }
+            $snaps = Get-ChildItem $appDir -Directory -Filter "pre-rollback-snapshot-*"
+            if ($snaps.Count -lt 1) { throw "pre-rollback-snapshot-* missing!" }
+            if (Test-Path (Join-Path $snaps[0].FullName "data\trash")) { throw "trash leaked into pre-rollback snapshot!" }
+            Write-Host "SCENARIO 3 SERVICE ROLLBACK PASS"
+
+            Write-Host "=== SERVICE SCENARIO 5: 升级.bat auto-rollback on broken exe start failure (real sc start fail -> restore 0.8.6) ==="
+            Copy-Item (Join-Path $binDir "vr-broken.exe") (Join-Path $appDir "version-relay.exe.new")
+            $s5Out = (cmd.exe /c call "`"$appDir\升级.bat`"") 2>&1
+            $s5Exit = $LASTEXITCODE
+            $s5Out | ForEach-Object { Write-Host $_ }
+            Write-Host "SCENARIO 5 EXIT=$s5Exit"
+            if ($s5Exit -eq 0) { throw "Scenario 5 broken upgrade should exit non-zero" }
+            if (($s5Out -join "`n") -notmatch "\[ROLLBACK\]") { throw "Scenario 5 missing [ROLLBACK] confirmation" }
+            $ver5 = (& $exe version)
+            $h5 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 5 -UseBasicParsing).StatusCode
+            Write-Host "SCENARIO 5 RESULT: ver=$ver5 health=$h5"
+            if ($ver5 -notmatch "0\.8\.6") { throw "expected auto-rollback to 0.8.6, got $ver5" }
+            if (-not (Select-String -Quiet "post-upgrade-audit-MUST-SURVIVE" "$dataDir\logs\audit-2026-12-08.jsonl")) { throw "audit lost after auto-rollback!" }
+            if (-not (Test-Path "$storeDir\DEMO-G-APP\DEMO-G-APP_V01.1Y_B44\demo-core.jar")) { throw "storage.root lost after auto-rollback!" }
+            Write-Host "SCENARIO 5 SERVICE AUTO-ROLLBACK PASS"
+          } finally {
+            & $exe uninstall-service 2>$null | Out-Null
+            net.exe user VersionRelayUpgSvc /delete 2>$null | Out-Null
+            Remove-Item -Recurse -Force $upgBase -ErrorAction SilentlyContinue
+          }
+          exit 0

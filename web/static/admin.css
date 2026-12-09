@@ -1,0 +1,46 @@
+
+/* ==========================================================================
+   admin.css —— 管理页（契约 §7，/admin/users）专属样式。0.8.2 界面批次第二组。
+   只在 admin.html 链入。依赖 tokens.css + app.css；账号表 .arow / .ip-row / .my-ip
+   等组件规则在公共 app.css（R13，不在这里覆盖）。全部选择器带 .adm- 前缀，
+   或限定在页面根 .adm-page / 本页 sheet .adm-sheet 之下。
+   来源：原型 v2 admin 页内样式（.users-tile / .me-tag / .trans-tag / .net-warn / .acc-sheet）。
+   ========================================================================== */
+
+/* 页头图标块：靛蓝（原型 .users-tile） */
+.adm-page .adm-tile { --_c: var(--c-uploaded); }
+
+/* 姓名列：姓名 + 「你」+ 过渡提示 + 窄屏登录名 */
+.adm-nm { display: flex; flex-direction: column; min-width: 0; }
+.adm-me { font-size: 11.5px; font-weight: 700; color: var(--ink-primary); padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--c-primary) 12%, transparent); }
+
+/* 允许的 IP 列：过渡账号「不限（过渡）」与网段警示（原型 .trans-tag / .net-warn） */
+.adm-trans { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--ink-pending);
+  padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--c-pending) 12%, transparent); cursor: help; }
+.adm-netwarn { color: var(--ink-pending); display: inline-flex; cursor: help; }
+
+/* 操作列：主动作 + 「更多」（原型：编辑 / 配置 IP / 解锁 + 更多） */
+.adm-page .arow .ops { align-items: center; gap: 4px; }
+.adm-page .arow .ops .menu { min-width: 236px; }
+
+/* 账号 sheet：原型 .acc-sheet 宽度与间距 */
+.adm-sheet { width: min(760px, calc(100vw - 48px)); }
+.adm-sheet .sheet-body { gap: 16px; padding-top: var(--sp-4); }
+.adm-sheet .lf .note { display: block; }
+.adm-sheet .ip-row .msg:empty { display: none; }
+
+/* 0.8.3 第三批 #14：编辑自己时的自锁警告（原型 admin .self-warn） */
+.adm-self-warn { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 12px; font-size: var(--fs-13); line-height: 1.55; color: var(--text-1);
+  background: color-mix(in srgb, var(--c-danger) 8%, var(--bg-card-sub)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-danger) 28%, transparent);
+  animation: fade-in var(--dur-s) var(--ease-enter); }
+.adm-self-warn[hidden] { display: none; }
+.adm-self-warn .i { color: var(--ink-danger); margin-top: 2px; flex: none; }
+.adm-self-warn b { color: var(--ink-danger); font-weight: var(--fw-semibold); }
+@media (prefers-reduced-motion: reduce) {
+  .adm-self-warn { animation: none; }
+}
+
+@media (max-width: 900px) {
+  .adm-sheet { width: calc(100vw - 24px); }
+}

@@ -1,0 +1,324 @@
+/* 0.9 Batch 3 (N9-05 / N9-06 / N9-07): Diff report & snapshot console script. */
+(function () {
+  "use strict";
+  var root = document.getElementById("diff-app");
+  if (!root) return;
+
+  var C = window.VRC || (window.VRC = {});
+  var esc = C.esc || function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]; }); };
+
+  var reportId = root.getAttribute("data-report-id") || "";
+  var canSql = root.getAttribute("data-can-sql") === "1";
+  var canManage = root.getAttribute("data-can-manage") === "1";
+  var isAdmin = root.getAttribute("data-admin") === "1";
+  var csrf = root.getAttribute("data-csrf") || "";
+  var targetParam = "";
+  try {
+    targetParam = new URLSearchParams(window.location.search).get("target") || "";
+  } catch (e) { targetParam = ""; }
+
+  if (!canSql) {
+    var sqlBtn = document.getElementById("tab-btn-sql");
+    if (sqlBtn) sqlBtn.hidden = true;
+  }
+  if (canManage) {
+    var upBox = document.getElementById("diff-upload-box");
+    if (upBox) upBox.hidden = false;
+  }
+  if (isAdmin) {
+    var admBox = document.getElementById("diff-admin-box");
+    if (admBox) admBox.hidden = false;
+  }
+
+  function postJSON(url, body) {
+    return window.fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error((d && d.error) || ("请求失败 (" + r.status + ")"));
+        return d;
+      });
+    });
+  }
+
+  // Tabs
+  var tabs = root.querySelectorAll(".diff-tab");
+  function switchTab(name) {
+    tabs.forEach(function (b) {
+      var on = b.getAttribute("data-tab") === name;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    ["files", "jars", "sql", "snapshots"].forEach(function (p) {
+      var el = document.getElementById("panel-" + p);
+      if (el) el.hidden = p !== name;
+    });
+  }
+  tabs.forEach(function (b) {
+    b.addEventListener("click", function () { switchTab(b.getAttribute("data-tab")); });
+  });
+
+  function renderSpace(sp) {
+    if (!sp) return;
+    var alertBox = document.getElementById("diff-retention-alert");
+    var alertMsg = document.getElementById("diff-retention-msg");
+    if (alertBox && alertMsg) {
+      alertBox.hidden = !sp.retention_alert;
+      alertMsg.textContent = sp.retention_alert_msg || "";
+    }
+    var stat = document.getElementById("diff-space-stat");
+    if (stat) {
+      var usedMB = (sp.used_bytes / (1024 * 1024)).toFixed(2);
+      var maxGB = (sp.max_bytes / (1024 * 1024 * 1024)).toFixed(1);
+      stat.textContent = "已用 " + usedMB + " MB / 上限 " + maxGB + " GB · 共 " + sp.snapshot_count + " 份快照（已上生产 " + sp.production_count + " 份）";
+    }
+  }
+
+  function renderLineDiff(lines) {
+    if (!lines || !lines.length) return "";
+    var html = '<div class="diff-lines">';
+    lines.forEach(function (l) {
+      var cls = l.op === "+" ? " is-add" : (l.op === "-" ? " is-del" : "");
+      html += '<div class="diff-line' + cls + '">' + esc(l.op + " " + l.text) + "</div>";
+    });
+    return html + "</div>";
+  }
+
+  function renderFileSection(title, badgeCls, badgeText, list) {
+    var html = '<div class="card diff-group-card"><div class="diff-group-head"><h3>' + esc(title) + '（' + list.length + '）</h3><span class="diff-badge ' + badgeCls + '">' + esc(badgeText) + '</span></div>';
+    if (!list.length) {
+      return html + '<p class="muted t13">无此类变更</p></div>';
+    }
+    list.forEach(function (f) {
+      var note = f.is_container ? ' <span class="diff-badge src">容器</span>' : "";
+      html += '<div class="diff-file-item"><div class="diff-file-row"><span class="diff-file-path">' + esc(f.path) + "</span>" + note + "</div>" + renderLineDiff(f.line_diff) + "</div>";
+    });
+    return html + "</div>";
+  }
+
+  function renderReport(rep, sqlAllowed) {
+    var card = document.getElementById("diff-summary-card");
+    if (card) card.hidden = false;
+    var pair = document.getElementById("diff-pair-title");
+    if (pair) pair.textContent = rep.old_snapshot.version_name + " → " + rep.new_snapshot.version_name;
+    var kindLbl = document.getElementById("diff-kind-label");
+    if (kindLbl) {
+      kindLbl.textContent = rep.kind === "formal_vs_feature" ? "正式版对比最新功能版（仅提示）" : (rep.kind === "manual" ? "手动比对报告" : "链上自动比对报告");
+    }
+    var added = rep.added || [], modified = rep.modified || [], deleted = rep.deleted || [];
+    var sqls = rep.sql_changes || [];
+    var kpis = '<span class="diff-kpi is-add">新增 ' + added.length + '</span>' +
+      '<span class="diff-kpi is-mod">修改 ' + modified.length + '</span>' +
+      '<span class="diff-kpi is-del">删除 ' + deleted.length + '</span>';
+    if (sqlAllowed) {
+      kpis += '<span class="diff-kpi' + (sqls.length > 0 ? " is-sql-hot" : "") + '">SQL 变化 ' + sqls.length + ' 条</span>';
+    }
+    document.getElementById("diff-kpis").innerHTML = kpis;
+    document.getElementById("diff-conclusion").textContent = rep.summary_text || "";
+
+    document.getElementById("diff-files-body").innerHTML =
+      renderFileSection("新增文件", "add", "新增", added) +
+      renderFileSection("修改文件", "mod", "修改", modified) +
+      renderFileSection("删除文件", "del", "删除", deleted);
+
+    // Third-party jars
+    var jars = rep.third_party_jars || [];
+    var jEl = document.getElementById("diff-jars-body");
+    if (!jars.length) {
+      jEl.innerHTML = '<div class="empty"><h3>无第三方 JAR 变更</h3></div>';
+    } else {
+      var jh = '<table class="diff-table"><thead><tr><th>变化</th><th>JAR 名称</th><th>包内路径</th></tr></thead><tbody>';
+      jars.forEach(function (j) {
+        var b = j.change_type === "added" ? '<span class="diff-badge add">新增</span>' :
+          (j.change_type === "deleted" ? '<span class="diff-badge del">删除</span>' : '<span class="diff-badge mod">内容变化</span>');
+        jh += "<tr><td>" + b + '</td><td class="mono">' + esc(j.name) + '</td><td class="mono">' + esc(j.path) + "</td></tr>";
+      });
+      jEl.innerHTML = jh + "</tbody></table>";
+    }
+
+    // SQL changes
+    var sEl = document.getElementById("diff-sql-body");
+    if (!sqlAllowed) {
+      sEl.innerHTML = '<div class="empty"><h3>无权限查看 SQL 变更清单</h3></div>';
+    } else if (!sqls.length) {
+      sEl.innerHTML = '<div class="empty"><h3>无 SQL 变更</h3><p>已自动忽略仅改缩进或大小写的差异。</p></div>';
+    } else {
+      var srcNames = { sql_file: ".sql 文件", mapper_xml: "Mapper XML", class_const: "Class 常量池" };
+      var sh = '<table class="diff-table"><thead><tr><th>类型</th><th>来源</th><th>位置</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
+      sqls.forEach(function (c) {
+        var tb = c.change_type === "added" ? '<span class="diff-badge add">新增</span>' :
+          (c.change_type === "deleted" ? '<span class="diff-badge del">删除</span>' : '<span class="diff-badge mod">修改</span>');
+        sh += "<tr><td>" + tb + '</td><td><span class="diff-badge src">' + esc(srcNames[c.source_kind] || c.source_kind) + '</span></td>' +
+          '<td class="mono">' + esc(c.location) + "</td>" +
+          '<td>' + (c.before ? '<pre class="diff-sql-pre is-before">' + esc(c.before) + "</pre>" : "—") + "</td>" +
+          '<td>' + (c.after ? '<pre class="diff-sql-pre is-after">' + esc(c.after) + "</pre>" : "—") + "</td></tr>";
+      });
+      sEl.innerHTML = sh + "</tbody></table>";
+    }
+  }
+
+  function loadReport(id) {
+    if (!id) return;
+    C.getJSON("/api/diff/report?id=" + encodeURIComponent(id))
+      .then(function (d) {
+        renderSpace(d.space);
+        renderReport(d.report, d.can_sql);
+      })
+      .catch(function (err) {
+        document.getElementById("diff-files-body").innerHTML = '<div class="card empty"><h3>加载失败</h3><p>' + esc(err.message) + "</p></div>";
+      });
+  }
+
+  function loadSnapshots() {
+    C.getJSON("/api/diff/snapshots")
+      .then(function (d) {
+        renderSpace(d.space);
+        var snaps = d.snapshots || [];
+        var selOld = document.getElementById("sel-old-snap");
+        var selNew = document.getElementById("sel-new-snap");
+        var manualMsg = document.getElementById("diff-manual-msg");
+        var cmpBtn = document.getElementById("btn-run-compare");
+        if (selOld && selNew) {
+          if (!snaps.length) {
+            var emptyOpt = '<option value="">暂无可用快照（请先封版或上传旧包）</option>';
+            selOld.innerHTML = emptyOpt;
+            selNew.innerHTML = emptyOpt;
+            if (cmpBtn) cmpBtn.disabled = true;
+            if (manualMsg) manualMsg.textContent = "当前尚无快照，请先对类型层执行封版，或在下方上传旧包建立基线快照。";
+          } else {
+            var opts = snaps.map(function (s) {
+              var ctx = s.batch ? ("（" + s.batch + (s.layer_type ? " / " + s.layer_type : "") + "）") : "";
+              var label = (s.version_name || s.version_rel || "未命名版本") + ctx + (s.unrecognized ? " [未识别版本]" : "") + (s.production ? " [已上生产]" : "");
+              return '<option value="' + esc(s.id) + '">' + esc(label) + "</option>";
+            }).join("");
+            selOld.innerHTML = opts;
+            selNew.innerHTML = opts;
+            if (cmpBtn) cmpBtn.disabled = snaps.length < 2;
+            if (snaps.length < 2 && manualMsg) {
+              manualMsg.textContent = "当前仅有 1 份快照，请再封版一个版本或上传旧包后再发起比对。";
+            } else if (manualMsg && !manualMsg.textContent) {
+              manualMsg.textContent = "";
+            }
+            if (snaps.length >= 2) {
+              var newIdx = 0;
+              if (targetParam) {
+                for (var ti = 0; ti < snaps.length; ti++) {
+                  if (snaps[ti].version_rel === targetParam || snaps[ti].version_name === targetParam) {
+                    newIdx = ti;
+                    break;
+                  }
+                }
+              }
+              selNew.selectedIndex = newIdx;
+              var oldIdx = newIdx === 0 ? 1 : 0;
+              for (var oi = 0; oi < snaps.length; oi++) {
+                if (oi !== newIdx && snaps[oi].sub_version && snaps[oi].sub_version === snaps[newIdx].sub_version) {
+                  oldIdx = oi;
+                  break;
+                }
+              }
+              selOld.selectedIndex = oldIdx;
+            }
+          }
+        }
+        if (targetParam && !reportId) {
+          switchTab("snapshots");
+        }
+        var listEl = document.getElementById("diff-snapshots-list");
+        if (!snaps.length) {
+          listEl.innerHTML = '<div class="empty"><h3>暂无快照</h3><p>封版版本层或上传旧包基线后会自动生成快照。</p></div>';
+          return;
+        }
+        var h = '<table class="diff-table"><thead><tr><th>版本名</th><th>链 / 类型</th><th>文件数</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+        snaps.forEach(function (s) {
+          var st = s.production ? '<span class="diff-badge prod">已上生产</span>' : '<span class="muted">普通</span>';
+          var unrec = s.unrecognized ? ' <span class="diff-badge del">未识别版本</span>' : "";
+          var act = canManage ? ('<button type="button" class="btn btn-sm" data-prod-id="' + esc(s.id) + '" data-prod-next="' + (s.production ? "0" : "1") + '">' + (s.production ? "撤销已上生产" : "标为已上生产") + "</button>") : "—";
+          h += '<tr><td class="mono">' + esc(s.version_name) + unrec + "</td><td>" + esc(s.chain_key || s.layer_type || "—") + "</td><td>" + s.file_count + "</td><td>" + st + "</td><td>" + act + "</td></tr>";
+        });
+        listEl.innerHTML = h + "</tbody></table>";
+        listEl.querySelectorAll("[data-prod-id]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            postJSON("/api/diff/production", {
+              snapshot_id: btn.getAttribute("data-prod-id"),
+              production: btn.getAttribute("data-prod-next") === "1"
+            }).then(loadSnapshots).catch(function (e) { alert(e.message); });
+          });
+        });
+      });
+  }
+
+  var btnCmp = document.getElementById("btn-run-compare");
+  if (btnCmp) {
+    btnCmp.addEventListener("click", function () {
+      var oldId = document.getElementById("sel-old-snap").value;
+      var newId = document.getElementById("sel-new-snap").value;
+      var msg = document.getElementById("diff-manual-msg");
+      msg.textContent = "正在比对…";
+      postJSON("/api/diff/compare", { old_id: oldId, new_id: newId })
+        .then(function (d) {
+          msg.textContent = "比对完成";
+          reportId = d.report_id;
+          window.history.replaceState(null, "", "/diff/" + encodeURIComponent(reportId));
+          renderReport(d.report, canSql);
+          switchTab("files");
+        })
+        .catch(function (e) { msg.textContent = e.message; });
+    });
+  }
+
+  var btnUp = document.getElementById("btn-upload-base");
+  if (btnUp) {
+    btnUp.addEventListener("click", function () {
+      var rel = document.getElementById("inp-base-rel").value.trim();
+      var fi = document.getElementById("inp-base-file").files[0];
+      var msg = document.getElementById("diff-upload-msg");
+      if (!rel || !fi) { msg.textContent = "请填写版本路径并选择 ZIP 文件"; return; }
+      var fd = new FormData();
+      fd.append("version_rel", rel);
+      fd.append("file", fi);
+      msg.textContent = "正在上传并建快照…";
+      window.fetch("/api/diff/baseline-upload", { method: "POST", headers: { "X-CSRF-Token": csrf }, body: fd })
+        .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "上传失败"); return d; }); })
+        .then(function () { msg.textContent = "基线快照已创建"; loadSnapshots(); })
+        .catch(function (e) { msg.textContent = e.message; });
+    });
+  }
+
+  if (isAdmin) {
+    postJSON("/api/admin/diff/config/get", {}).then(function (d) {
+      if (d.config) {
+        document.getElementById("inp-cfg-pattern").value = d.config.version_pattern || "";
+        document.getElementById("inp-cfg-prefixes").value = (d.config.own_jar_prefixes || []).join(", ");
+        document.getElementById("inp-cfg-maxgb").value = Math.max(1, Math.round((d.config.max_space_bytes || 5368709120) / (1024 * 1024 * 1024)));
+      }
+      renderSpace(d.space);
+    }).catch(function () {});
+
+    var btnSave = document.getElementById("btn-save-diff-cfg");
+    if (btnSave) {
+      btnSave.addEventListener("click", function () {
+        var msg = document.getElementById("diff-cfg-msg");
+        var prefixes = document.getElementById("inp-cfg-prefixes").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        var maxGB = parseInt(document.getElementById("inp-cfg-maxgb").value, 10) || 5;
+        postJSON("/api/admin/diff/config/set", {
+          version_pattern: document.getElementById("inp-cfg-pattern").value.trim(),
+          own_jar_prefixes: prefixes,
+          max_space_bytes: maxGB * 1024 * 1024 * 1024
+        }).then(function (d) {
+          msg.textContent = "比对规则已保存";
+          renderSpace(d.space);
+        }).catch(function (e) { msg.textContent = e.message; });
+      });
+    }
+  }
+
+  loadSnapshots();
+  if (reportId) {
+    loadReport(reportId);
+  } else {
+    switchTab("snapshots");
+  }
+})();

@@ -1,0 +1,29 @@
+[
+  {
+    "path": "vrtest/V1.0/f0001.txt",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "5f1d74fbe35efb95b3950066fb8cc3577dbc075a",
+    "md5": "366d7dbc82007f04197dc85d929b5183"
+  },
+  {
+    "path": "vrtest/V1.0/f0002.txt",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "ef0baed3ae1e7680cee673950583e2312f30ca66",
+    "md5": "6fd02abe811aff2383e6e92ee1cc4d1e"
+  },
+  {
+    "path": "vrtest/V1.0/f0003.txt",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "21d3929bb26515cc1c0b0d85845c4e5af54e3b60",
+    "md5": "dc695cfae5474a9c0282da98c7733e7b"
+  }
+]

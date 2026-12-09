@@ -1,0 +1,16 @@
+/* ==========================================================================
+   space.css —— 空间页（契约 §5）专属样式
+   0.8.2 界面批次第 3 页落地；公共部分先行批从 app.css 原样移出（规则与顺序不变）。
+   只在 space.html 加载。可多选卡片、拦截原因清单、逐项结果卡、确认框待删清单、
+   操作栏让位属公共部分，留在 app.css。
+   ========================================================================== */
+.layer-sub { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; flex-wrap: wrap; }
+.layer-sub .cap { height: 20px; font-size: var(--fs-12); padding: 0 8px; }
+/* 类型行底色是 --bg-card-sub：胶囊底改为以卡片白为基的淡色，danger 文字在浅色下 4.43:1 → ≥ 4.5:1 */
+.layer-sub .cap { background: color-mix(in srgb, var(--_c) 11%, var(--bg-card)); }
+.layer-sub .jf { font-size: var(--fs-12); color: var(--text-2); }
+
+/* 浮动操作栏里的清理摘要 */
+.cleanup-sum { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-13); min-width: 0; }
+.cleanup-sum b { font-size: var(--fs-15); color: var(--text-1); font-weight: var(--fw-semibold); }
+.cleanup-sum .readout { color: var(--text-2); }

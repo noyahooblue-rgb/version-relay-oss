@@ -1,2 +1,12 @@
+# Shell scripts must keep LF line endings on every checkout,
+# Windows included: bash cannot execute CRLF scripts, and the M4
+# gate test (script_gate_test.go) parses upload_version.sh
+# line-wise. The harness's Python stub gets the same treatment.
 *.sh text eol=lf
+scripts/tests/*.py text eol=lf
+# Golden recordings are compared/parsed byte- and line-wise by
+# tests (e.g. parse403Golden matches "=== x ===" marker lines);
+# a CRLF checkout silently breaks them (CI). Pin LF.
+**/testdata/*.golden.* text eol=lf
+# The pre-commit hook is a shell script.
 .githooks/* text eol=lf

@@ -1,0 +1,131 @@
+name: quality-gates
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  frontend-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "20" }
+      - run: npm install --no-save eslint@9
+      - run: npx eslint "web/static/**/*.js"
+  acceptance-hash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cd acceptance && sha256sum -c SHA256SUMS
+  browser-smoke:
+    name: browser-smoke (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ref: "HEAD", label: "candidate", baseline: "false" }
+          # v0.8.6 baseline: record-only, never counts red
+          - { ref: "v0.8.6", label: "v0.8.6-baseline", baseline: "true" }
+    continue-on-error: ${{ matrix.baseline == 'true' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version: "1.23" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "20" }
+      - name: build target ref
+        run: |
+          git worktree add /tmp/target "${{ matrix.ref == 'HEAD' && github.sha || matrix.ref }}"
+          cd /tmp/target && CGO_ENABLED=0 go build -trimpath -o /tmp/version-relay .
+          /tmp/version-relay version || true
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
+      - name: start server + smoke
+        run: |
+          IP=$(hostname -I | awk '{print $1}')
+          mkdir -p /tmp/vr-root /tmp/vr-data
+          for v in B44.01 B44.02; do d="/tmp/vr-root/DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_$v"; mkdir -p "$d"; python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('com/demo/App.class','x'); z.close()" "$d/demo.jar"; done
+          #two batches of same-subversion formal releases + same-batch Y/O/M
+          d1="/tmp/vr-root/DEMO-PROJ/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43"
+          mkdir -p "$d1"
+          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('com/demo/OldService.class','v1'); z.writestr('sql/init.sql','SELECT 1;'); z.close()" "$d1/demo.jar"
+          d2y="/tmp/vr-root/DEMO-PROJ/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1Y_B44"
+          d2o="/tmp/vr-root/DEMO-PROJ/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1O_B44"
+          d2m="/tmp/vr-root/DEMO-PROJ/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1M_B44"
+          mkdir -p "$d2y" "$d2o" "$d2m"
+          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('com/demo/App.class','v2'); z.writestr('com/demo/NewService.class','v2'); z.writestr('sql/init.sql','SELECT 2;'); z.close()" "$d2y/demo.jar"
+          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('com/demo/OnlyO.class','o'); z.close()" "$d2o/demo-o.jar"
+          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('com/demo/OnlyM.class','m'); z.close()" "$d2m/demo-m.jar"
+          cat > /tmp/version-relay.yaml <<EOF
+          server:
+            listen: "${IP}:18099"
+          storage:
+            root: "/tmp/vr-root"
+            data_dir: "/tmp/vr-data"
+          EOF
+          SMOKE_PASS="smoke-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')Aa1!"
+          echo "::add-mask::$SMOKE_PASS"
+          echo "SMOKE_PASS=$SMOKE_PASS" >> "$GITHUB_ENV"
+          printf '%s\n' "$SMOKE_PASS" | /tmp/version-relay useradd -config /tmp/version-relay.yaml --password-stdin smokeadmin || true
+          /tmp/version-relay user role -config /tmp/version-relay.yaml smokeadmin admin || true
+          /tmp/version-relay user ip add -config /tmp/version-relay.yaml smokeadmin "$IP" || true
+          /tmp/version-relay serve -config /tmp/version-relay.yaml > /tmp/vr.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf "http://${IP}:18099/api/health" && break; sleep 1; done
+          echo "BASE=http://${IP}:18099" >> "$GITHUB_ENV"
+      - name: G-A smoke ${{ matrix.label }}
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" SMOKE_OUT="smoke-artifacts-${{ matrix.label }}" node quality/browser-smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: smoke-screenshots-${{ matrix.label }}
+          path: smoke-artifacts-${{ matrix.label }}/
+          retention-days: 7
+  artifactory-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version: "1.23" }
+      - name: G-B speed v0.8.6 vs candidate
+        env: { TARGET_REF: "${{ github.sha }}" }
+        run: bash quality/artifactory-speed.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: artifactory-speed-record
+          path: speed-artifacts/
+          retention-days: 7
+
+  package-check:
+    # G-H: release zip manifest + real `version` subcommand check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version: "1.23" }
+      - name: G-H self-test (rc2-style incomplete zip must be red)
+        run: |
+          mkdir -p /tmp/bad && echo x > /tmp/bad/version-relay.exe
+          (cd /tmp/bad && zip -qr /tmp/bad.zip .)
+          if bash quality/package-check.sh /tmp/bad.zip v0.9.0-rc2; then echo "G-H FAIL: bad zip passed"; exit 1; fi
+          echo "G-H self-test ok: incomplete zip rejected"
+      - name: G-H build & verify version injection (real `version` subcommand)
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then TAG="v0.9.0-rc4"; fi
+          VER="${TAG#v}"
+          mkdir -p /tmp/pkg-stage/docs /tmp/pkg-stage/ops /tmp/pkg-stage/scripts
+          cp version-relay.example.yaml /tmp/pkg-stage/
+          cp scripts/升级.bat /tmp/pkg-stage/scripts/
+          echo "ok" > /tmp/pkg-stage/docs/README.txt
+          echo "ok" > /tmp/pkg-stage/ops/README.txt
+          CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VER}" -o /tmp/vr-host-bin .
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VER}" -o /tmp/pkg-stage/version-relay.exe .
+          (cd /tmp/pkg-stage && sha256sum version-relay.exe > SHA256SUMS && zip -qr "/tmp/version-relay-${TAG}.zip" .)
+          bash quality/package-check.sh "/tmp/version-relay-${TAG}.zip" "${TAG}" --bin /tmp/vr-host-bin

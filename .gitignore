@@ -1,2 +1,11 @@
+# Build outputs and local runtime state — never committed.
+/version-relay
+/version-relay.exe
+/dist/
+/data/
+version-relay.yaml
+*.log
+
+# Python bytecode from the gate tools.
 __pycache__/
 *.pyc

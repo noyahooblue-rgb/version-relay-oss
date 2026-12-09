@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "登录"}}
+</head>
+<body>
+<main class="container" style="display:grid;place-items:center;min-height:100vh;padding-top:24px">
+  <section class="card card-pad glass glass-strong login-card" style="width:min(420px,100%)">
+    <div class="row login-head" style="margin-bottom:6px">
+      <span class="brand-mark" style="width:34px;height:34px;border-radius:10px"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 20.5h15"/></svg></span>
+      <h1 class="t22 semibold">版本中转站</h1>
+    </div>
+    <h2 class="t17 semibold" style="text-align:center">登录</h2>
+    <p class="muted t13 login-sub" style="margin:6px 0 16px">浏览与下载无需登录；上传、封版等写操作需要登录。一人一账号，登录还要求来源 IP 在你账号的允许列表里。</p>
+    {{if .Error}}<p class="msg err" style="margin-bottom:12px"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13m0 3.5v.01"/></svg><span>{{.Error}}</span></p>{{end}}
+    <form method="post" action="/login" style="display:flex;flex-direction:column;gap:14px">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <label class="lf">登录名<span class="field"><input type="text" name="username" class="sans" autocomplete="username" required autofocus></span></label>
+      <label class="lf">密码<span class="field{{if .Error}} shake{{end}}"><input type="password" name="password" class="sans" autocomplete="current-password" required></span></label>
+      <button type="submit" class="btn btn-primary" style="width:100%">登录</button>
+    </form>
+    <p class="muted t13" style="margin-top:16px"><a href="/browse/">← 先去浏览（免登录）</a></p>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

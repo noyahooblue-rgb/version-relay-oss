@@ -1,0 +1,460 @@
+package web
+
+// N9-05 (comparison snapshots & file-level diff), N9-06 (SQL change list),
+// and N9-07 (version card diff summaries) HTTP handlers and post-seal async hook.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"version-relay/internal/access"
+	"version-relay/internal/diffstore"
+)
+
+func (s *Server) canReadFeature(r *http.Request, feature string) bool {
+	if s.accessPolicy == nil {
+		return false
+	}
+	_, loggedIn := s.currentSession(r)
+	dec := s.accessPolicy.EvaluateRead(feature, loggedIn, clientIP(r))
+	return dec.Allowed
+}
+
+// triggerSealedLayerDiffs launches asynchronous snapshot capture + chain/feature
+// comparison for every version folder inside a newly sealed type layer (N9-05/06/07).
+// Runs in a background goroutine so sealing latency is not extended (N9-05 ③).
+func (s *Server) triggerSealedLayerDiffs(layerRel string) {
+	if s.diffs == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
+		return
+	}
+	abs, fi, _, err := s.resolveRel(layerRel)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		return
+	}
+	var folders []string
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			folders = append(folders, e.Name())
+		}
+	}
+	if len(folders) == 0 {
+		return
+	}
+
+	// Immediately mark each folder's card as "pending" ("比对中") before spawning async work.
+	layerRel = strings.Trim(strings.ReplaceAll(layerRel, "\\", "/"), "/")
+	for _, name := range folders {
+		verRel := layerRel + "/" + name
+		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
+			VersionRel:  verRel,
+			VersionName: name,
+			State:       "pending",
+			SummaryText: "比对中",
+		})
+	}
+
+	go func() {
+		for _, name := range folders {
+			verRel := layerRel + "/" + name
+			verAbs := filepath.Join(abs, name)
+			s.captureAndDiffVersionFolder(verRel, verAbs)
+		}
+	}()
+}
+
+// captureAndDiffVersionFolder captures a snapshot for one version folder and
+// runs automatic chain comparison (plus formal-vs-last-feature comparison when
+// applicable), updating its N9-07 card summary.
+func (s *Server) captureAndDiffVersionFolder(verRel, verAbs string) {
+	_, _, _, verName := diffstore.ParseLayerFromVersionRel(verRel)
+	snap, err := s.diffs.CaptureFolder(verRel, verAbs, "seal")
+	if err != nil {
+		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
+			VersionRel:  verRel,
+			VersionName: verName,
+			State:       "failed",
+			Error:       s.sanitizePublic(err.Error()),
+		})
+		return
+	}
+
+	cs := &diffstore.CardSummary{
+		VersionRel:   verRel,
+		VersionName:  verName,
+		SnapshotID:   snap.Meta.ID,
+		Unrecognized: snap.Meta.Unrecognized,
+		State:        "no_baseline",
+	}
+
+	if prev, ok := s.diffs.FindPreviousInChain(snap.Meta); ok {
+		rep, cerr := s.diffs.Compare(prev.ID, snap.Meta.ID, "chain")
+		if cerr != nil {
+			cs.State = "failed"
+			cs.Error = s.sanitizePublic(cerr.Error())
+		} else {
+			cs.State = "ready"
+			cs.ReportID = rep.ID
+			cs.BaselineID = prev.ID
+			cs.BaselineName = prev.VersionName
+			cs.AddedCount = len(rep.Added)
+			cs.ModifiedCount = len(rep.Modified)
+			cs.DeletedCount = len(rep.Deleted)
+			cs.SQLChangeCount = len(rep.SQLChanges)
+			cs.SummaryText = rep.SummaryText
+		}
+	}
+
+	// For 正式版本, also compare against the latest 功能版本 in the same batch (informational only).
+	if feat, ok := s.diffs.FindLastFeatureInBatch(snap.Meta); ok {
+		if frep, ferr := s.diffs.Compare(feat.ID, snap.Meta.ID, "formal_vs_feature"); ferr == nil {
+			cs.FeatureCompareReportID = frep.ID
+			cs.FeatureCompareSummary = fmt.Sprintf("对比最新功能版（%s）：新增 %d、修改 %d、删除 %d 个文件；SQL 变化 %d 条",
+				feat.VersionName, len(frep.Added), len(frep.Modified), len(frep.Deleted), len(frep.SQLChanges))
+		}
+	}
+
+	_ = s.diffs.SetCardSummary(cs)
+	s.refreshSearchIndex(true)
+}
+
+// handleDiffPage serves GET /diff and GET /diff/{id} (HTML diff report & snapshot console).
+func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
+	reportID := strings.TrimSpace(r.PathValue("id"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeatureDiff, "diff/"+reportID, true); !ok {
+		return
+	}
+	ch := s.chrome(r)
+	data := struct {
+		pageChrome
+		ReportID       string
+		CanViewSQL     bool
+		CanManageDiff  bool
+	}{
+		pageChrome:    ch,
+		ReportID:      reportID,
+		CanViewSQL:    s.canReadFeature(r, access.FeatureSQLList),
+		CanManageDiff: ch.LoggedIn,
+	}
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, "diff.html", data); err != nil {
+		writePlainError(w, http.StatusInternalServerError, "渲染比对页面失败: "+s.sanitizePublic(err.Error()))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+// handleDiffReportAPI serves GET /api/diff/report?id=<reportID>.
+func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeatureDiff, "diff-report/"+id, false); !ok {
+		return
+	}
+	rep, err := s.diffs.LoadReport(id)
+	if err != nil {
+		if errors.Is(err, diffstore.ErrReportNotFound) {
+			writeJSONError(w, http.StatusNotFound, "未找到对应的比对报告")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+		return
+	}
+	canSQL := s.canReadFeature(r, access.FeatureSQLList)
+	if !canSQL {
+		cp := *rep
+		cp.SQLChanges = nil
+		rep = &cp
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"report":      rep,
+		"can_sql":     canSQL,
+		"sql_count":   len(rep.SQLChanges),
+		"space":       s.diffs.SpaceSummary(),
+	})
+}
+
+// handleDiffSQLAPI serves GET /api/diff/sql?id=<reportID> (guarded specifically by FeatureSQLList).
+func (s *Server) handleDiffSQLAPI(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeatureSQLList, "diff-sql/"+id, false); !ok {
+		return
+	}
+	rep, err := s.diffs.LoadReport(id)
+	if err != nil {
+		if errors.Is(err, diffstore.ErrReportNotFound) {
+			writeJSONError(w, http.StatusNotFound, "未找到对应的比对报告")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"report_id":   rep.ID,
+		"old_version": rep.OldSnapshot.VersionName,
+		"new_version": rep.NewSnapshot.VersionName,
+		"total":       len(rep.SQLChanges),
+		"sql_changes": rep.SQLChanges,
+	})
+}
+
+// handleDiffCardsAPI serves GET /api/diff/cards?layer=<layerRel> (N9-07 version card summaries).
+func (s *Server) handleDiffCardsAPI(w http.ResponseWriter, r *http.Request) {
+	layer := strings.TrimSpace(r.URL.Query().Get("layer"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeatureDiff, "diff-cards/"+layer, false); !ok {
+		return
+	}
+	cards := s.diffs.ListCardsInLayer(layer)
+	canSQL := s.canReadFeature(r, access.FeatureSQLList)
+	if !canSQL {
+		for k, cs := range cards {
+			cp := *cs
+			if cp.State == "ready" {
+				cp.SummaryText = fmt.Sprintf("比上一版：新增 %d、修改 %d、删除 %d 个文件",
+					cp.AddedCount, cp.ModifiedCount, cp.DeletedCount)
+			}
+			cp.SQLChangeCount = 0
+			cards[k] = &cp
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"layer":   layer,
+		"can_sql": canSQL,
+		"cards":   cards,
+	})
+}
+
+// handleDiffSnapshotsAPI serves GET /api/diff/snapshots[?chain=...].
+func (s *Server) handleDiffSnapshotsAPI(w http.ResponseWriter, r *http.Request) {
+	chain := strings.TrimSpace(r.URL.Query().Get("chain"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeatureDiff, "diff-snapshots", false); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"snapshots": s.diffs.ListSnapshots(chain),
+		"space":     s.diffs.SpaceSummary(),
+	})
+}
+
+// handleDiffCompare serves POST /api/diff/compare (manual comparison of any two snapshots).
+func (s *Server) handleDiffCompare(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
+		writeJSONError(w, http.StatusForbidden, "版本比对功能已由系统管理员关闭")
+		return
+	}
+	var req struct {
+		OldID string `json:"old_id"`
+		NewID string `json:"new_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	req.OldID = strings.TrimSpace(req.OldID)
+	req.NewID = strings.TrimSpace(req.NewID)
+	if req.OldID == "" || req.NewID == "" || req.OldID == req.NewID {
+		writeJSONError(w, http.StatusBadRequest, "请选择两份不同的快照进行比对")
+		return
+	}
+	rep, err := s.diffs.Compare(req.OldID, req.NewID, "manual")
+	if err != nil {
+		if errors.Is(err, diffstore.ErrSnapshotNotFound) {
+			writeJSONError(w, http.StatusNotFound, "所选快照不存在")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+		return
+	}
+	s.auditOp(ac.User, clientIP(r), "手动比对", rep.NewSnapshot.VersionName,
+		fmt.Sprintf("基准=%s 报告=%s", rep.OldSnapshot.VersionName, rep.ID))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"report_id": rep.ID,
+		"report":    rep,
+	})
+}
+
+// handleDiffBaseline serves POST /api/diff/baseline (select/update chain baseline & re-compare).
+func (s *Server) handleDiffBaseline(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
+		writeJSONError(w, http.StatusForbidden, "版本比对功能已由系统管理员关闭")
+		return
+	}
+	var req struct {
+		ChainKey   string `json:"chain_key"`
+		BaselineID string `json:"baseline_id"`
+		TargetID   string `json:"target_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	if req.ChainKey != "" {
+		if err := s.diffs.SetChainBaseline(req.ChainKey, req.BaselineID); err != nil {
+			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
+			return
+		}
+	}
+	var rep *diffstore.Report
+	if req.BaselineID != "" && req.TargetID != "" && req.BaselineID != req.TargetID {
+		r2, err := s.diffs.Compare(req.BaselineID, req.TargetID, "chain")
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
+			return
+		}
+		rep = r2
+		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
+			VersionRel:     rep.NewSnapshot.VersionRel,
+			VersionName:    rep.NewSnapshot.VersionName,
+			State:          "ready",
+			SnapshotID:     rep.NewSnapshot.ID,
+			Unrecognized:   rep.NewSnapshot.Unrecognized,
+			ReportID:       rep.ID,
+			BaselineID:     rep.OldSnapshot.ID,
+			BaselineName:   rep.OldSnapshot.VersionName,
+			AddedCount:     len(rep.Added),
+			ModifiedCount:  len(rep.Modified),
+			DeletedCount:   len(rep.Deleted),
+			SQLChangeCount: len(rep.SQLChanges),
+			SummaryText:    rep.SummaryText,
+		})
+	}
+	s.auditOp(ac.User, clientIP(r), "设置比对基线", req.ChainKey, "baseline="+req.BaselineID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"report": rep,
+	})
+}
+
+// handleDiffProduction serves POST /api/diff/production (mark/unmark "已上生产" + audit).
+func (s *Server) handleDiffProduction(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		SnapshotID string `json:"snapshot_id"`
+		Production bool   `json:"production"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	meta, err := s.diffs.SetProduction(strings.TrimSpace(req.SnapshotID), req.Production, ac.User)
+	if err != nil {
+		if errors.Is(err, diffstore.ErrSnapshotNotFound) {
+			writeJSONError(w, http.StatusNotFound, "所选快照不存在")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+		return
+	}
+	action := "撤销已上生产"
+	if req.Production {
+		action = "标记已上生产"
+	}
+	s.auditOp(ac.User, clientIP(r), action, meta.VersionRel, "snapshot="+meta.ID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"snapshot": meta,
+		"space":    s.diffs.SpaceSummary(),
+	})
+}
+
+// handleDiffBaselineUpload serves POST /api/diff/baseline-upload (upload an old zip package
+// solely to create a baseline snapshot without modifying live version storage).
+func (s *Server) handleDiffBaselineUpload(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
+		writeJSONError(w, http.StatusForbidden, "版本比对功能已由系统管理员关闭")
+		return
+	}
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "上传表单解析失败")
+		return
+	}
+	versionRel := strings.TrimSpace(r.FormValue("version_rel"))
+	if versionRel == "" || strings.Contains(versionRel, "..") {
+		writeJSONError(w, http.StatusBadRequest, "请填写合法的基线版本路径")
+		return
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请选择要上传的旧包 ZIP 文件")
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, (128<<20)+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "读取上传文件失败")
+		return
+	}
+	if len(raw) > 128<<20 {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "基线包超过单次上传上限（128 MB）")
+		return
+	}
+	snap, err := s.diffs.CaptureBaselineZip(versionRel, raw)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
+		return
+	}
+	s.auditOp(ac.User, clientIP(r), "上传基线快照", snap.Meta.VersionRel, "snapshot="+snap.Meta.ID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"snapshot": snap.Meta,
+		"space":    s.diffs.SpaceSummary(),
+	})
+}
+
+// handleAdminDiffConfigGet serves POST /api/admin/diff/config/get (sysadmin only).
+func (s *Server) handleAdminDiffConfigGet(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.guardAdmin(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config": s.diffs.Config(),
+		"space":  s.diffs.SpaceSummary(),
+	})
+}
+
+// handleAdminDiffConfigSet serves POST /api/admin/diff/config/set (sysadmin only).
+func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardAdmin(w, r)
+	if !ok {
+		return
+	}
+	var cfg diffstore.Config
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&cfg); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	if err := s.diffs.SaveConfig(cfg); err != nil {
+		writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
+		return
+	}
+	_, _ = s.diffs.EnforceRetention()
+	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
+		fmt.Sprintf("prefixes=%s max_bytes=%d", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config": s.diffs.Config(),
+		"space":  s.diffs.SpaceSummary(),
+	})
+}

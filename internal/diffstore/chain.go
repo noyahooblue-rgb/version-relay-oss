@@ -1,0 +1,159 @@
+package diffstore
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+const (
+	// DefaultVersionPattern parses fictional/standard names like DEMO-G-APP_V01.1Y_B44.10
+	// into named groups: region, app, ver, build. Version names are parsed only, never rejected.
+	DefaultVersionPattern = `^(?P<region>[A-Za-z0-9]+)-(?P<app>[A-Za-z0-9_-]+)_V(?P<ver>[0-9A-Za-z.]+)_B(?P<build>[0-9]+(?:\.[0-9]+)?)$`
+
+	// DefaultMaxSpaceBytes is the 5 GiB snapshot retention cap (N9-05).
+	DefaultMaxSpaceBytes int64 = 5 << 30
+)
+
+// Config holds configurable N9-05 version parsing, self-developed jar prefixes,
+// and snapshot space cap settings.
+type Config struct {
+	VersionPattern string   `json:"version_pattern"`
+	OwnJarPrefixes []string `json:"own_jar_prefixes"`
+	MaxSpaceBytes  int64    `json:"max_space_bytes"`
+}
+
+// DefaultConfig returns N9-05 default settings (G3 compliant: demo- prefix).
+func DefaultConfig() Config {
+	return Config{
+		VersionPattern: DefaultVersionPattern,
+		OwnJarPrefixes: []string{"demo-"},
+		MaxSpaceBytes:  DefaultMaxSpaceBytes,
+	}
+}
+
+// Validate checks config fields before saving.
+func (c Config) Validate() error {
+	pat := strings.TrimSpace(c.VersionPattern)
+	if pat == "" {
+		return fmt.Errorf("版本解析规则不能为空")
+	}
+	if _, err := regexp.Compile(pat); err != nil {
+		return fmt.Errorf("版本解析正则无效: %v", err)
+	}
+	if c.MaxSpaceBytes < 1<<20 {
+		return fmt.Errorf("快照空间上限不能小于 1 MB")
+	}
+	return nil
+}
+
+// ParsedVersion holds parsed metadata for a version folder name.
+// Unmatched names set Unrecognized=true and are NEVER rejected.
+type ParsedVersion struct {
+	Region       string
+	App          string
+	Ver          string
+	SubVersion   string // trailing subversion letter from Ver, e.g. "Y" / "O" / "M"
+	Build        string
+	Unrecognized bool
+}
+
+// extractSubVersion extracts the trailing uppercase ASCII letter from a version
+// segment (e.g. "01.1Y" -> "Y", "01.1O" -> "O", "01.1M" -> "M").
+func extractSubVersion(ver string) string {
+	v := strings.TrimSpace(ver)
+	if v == "" {
+		return ""
+	}
+	last := v[len(v)-1]
+	if last >= 'a' && last <= 'z' {
+		last = last - 'a' + 'A'
+	}
+	if last >= 'A' && last <= 'Z' {
+		return string(last)
+	}
+	return ""
+}
+
+// ParseVersionName applies pattern to a version folder name.
+func ParseVersionName(pattern, name string) ParsedVersion {
+	re, err := regexp.Compile(strings.TrimSpace(pattern))
+	if err != nil {
+		return ParsedVersion{Unrecognized: true}
+	}
+	m := re.FindStringSubmatch(strings.TrimSpace(name))
+	if m == nil {
+		return ParsedVersion{Unrecognized: true}
+	}
+	pv := ParsedVersion{}
+	for i, gn := range re.SubexpNames() {
+		if i == 0 || gn == "" || i >= len(m) {
+			continue
+		}
+		switch gn {
+		case "region":
+			pv.Region = m[i]
+		case "app":
+			pv.App = m[i]
+		case "ver":
+			pv.Ver = m[i]
+		case "build":
+			pv.Build = m[i]
+		}
+	}
+	if pv.Region == "" {
+		pv.Region = "DEFAULT"
+	}
+	pv.SubVersion = extractSubVersion(pv.Ver)
+	return pv
+}
+
+// ParseLayerFromVersionRel extracts (project, batch, layerType, versionName) from
+// a relative version folder path like "DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.10".
+func ParseLayerFromVersionRel(rel string) (project, batch, layerType, versionName string) {
+	rel = strings.Trim(strings.ReplaceAll(rel, "\\", "/"), "/")
+	parts := strings.Split(rel, "/")
+	if len(parts) >= 4 {
+		return parts[0], parts[1], parts[2], parts[3]
+	}
+	if len(parts) > 0 {
+		versionName = parts[len(parts)-1]
+	}
+	if len(parts) >= 2 {
+		layerType = parts[len(parts)-2]
+	}
+	if len(parts) >= 3 {
+		batch = parts[len(parts)-3]
+	}
+	return project, batch, layerType, versionName
+}
+
+// MakeChainKey builds the N9-05 / v1.6 chain identifier:
+//   - Formal releases ("正式版本") group across batches by project + layerType + region + app + subVersion.
+//   - Feature releases ("功能版本") and others stay isolated within the same batch + region + app + subVersion.
+// Subversions (Y/O/M) are always separated so distinct subversions never compare against each other.
+func MakeChainKey(project, batch, layerType, region, app, subVersion string) string {
+	if region == "" {
+		return ""
+	}
+	if layerType == "正式版本" {
+		return strings.Join([]string{project, layerType, region, app, subVersion}, "|")
+	}
+	return strings.Join([]string{project, batch, layerType, region, app, subVersion}, "|")
+}
+
+// IsOwnJar reports whether a jar filename matches any configured self-developed prefix.
+func (c Config) IsOwnJar(jarName string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(jarName, "\\", "/")))
+	if !strings.HasSuffix(base, ".jar") {
+		return false
+	}
+	for _, p := range c.OwnJarPrefixes {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p != "" && strings.HasPrefix(base, p) {
+			return true
+		}
+	}
+	return false
+}

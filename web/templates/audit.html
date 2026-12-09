@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "审计日志"}}
+<link rel="stylesheet" href="/static/audit.css">
+</head>
+<body>
+{{/* §8 审计页（0.8.2 界面批次第一组）。页面壳与 /admin/users 同模式：只要求会话（数据 = pageChrome），
+     数据接口 POST /api/admin/audit/list 为系统管理员；非系统管理员照常拿到壳，只见说明，不加载 audit.js。 */}}
+{{template "topbar" .}}
+<main class="container">
+  <div class="page-head">
+    <div>
+      <h1>审计日志</h1>
+      <p class="meta"><span>系统管理员只读查看。默认显示最近 7 天，单次最长查 90 天，每页 100 条，最新的在前；查看本身也会记一条「审计查看」。</span></p>
+    </div>
+  </div>
+
+  {{if .IsAdmin}}
+  <form class="card card-pad section aud-filter" id="aud-form" role="search" aria-label="筛选审计日志" novalidate>
+    <div class="aud-range">
+      <span class="aud-label" id="aud-range-l">时间范围</span>
+      <div class="seg" role="radiogroup" aria-labelledby="aud-range-l">
+        <label><input type="radio" name="aud-quick" value="1">最近 24 小时</label>
+        <label><input type="radio" name="aud-quick" value="7" checked>最近 7 天</label>
+        <label><input type="radio" name="aud-quick" value="30">最近 30 天</label>
+        <label><input type="radio" name="aud-quick" value="90">最近 90 天</label>
+        <label><input type="radio" name="aud-quick" value="custom">自定义</label>
+      </div>
+    </div>
+    <div class="aud-grid">
+      <label class="lf">开始时间<span class="field"><input type="datetime-local" id="aud-from" class="sans" step="1"></span></label>
+      <label class="lf">结束时间<span class="note">留空 = 现在</span><span class="field"><input type="datetime-local" id="aud-to" class="sans" step="1"></span></label>
+      <label class="lf">操作人<span class="note">登录名或姓名，包含即可</span><span class="field"><input id="aud-user" class="sans" autocomplete="off" spellcheck="false"></span></label>
+      <label class="lf">动作<span class="note">包含即可，如「删除」</span><span class="field"><input id="aud-action" class="sans" autocomplete="off" spellcheck="false"></span></label>
+      <label class="lf">对象<span class="note">路径关键词</span><span class="field"><input id="aud-object" class="sans" autocomplete="off" spellcheck="false"></span></label>
+    </div>
+    <div class="row row-wrap aud-acts">
+      {{/* C.say 会整体改写 className，所以「撑开」的 grow 放在外层 */}}
+      <div class="grow aud-msgbox"><p class="msg info" id="aud-msg" aria-live="polite"></p></div>
+      <button type="button" class="btn btn-ghost" id="aud-reset">重置</button>
+      <button type="submit" class="btn btn-primary" id="aud-go"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg>查询</button>
+    </div>
+  </form>
+
+  <section class="section" aria-labelledby="h-aud">
+    <div class="section-head"><h2 id="h-aud">记录</h2><span class="muted" id="aud-sum" aria-live="polite"></span></div>
+    <div class="card aud-table" id="aud-table" role="table" aria-label="审计日志" aria-describedby="aud-sum">
+      <div class="aud-row head" role="row"><span role="columnheader">时间</span><span role="columnheader">操作人</span><span role="columnheader">来源 IP</span><span role="columnheader">动作</span><span role="columnheader">对象</span><span role="columnheader">结果</span></div>
+      <div id="aud-rows" role="rowgroup"><div class="empty"><p class="muted">正在加载…</p></div></div>
+    </div>
+    <nav class="aud-pager" id="aud-pager" aria-label="分页" hidden>
+      <button type="button" class="btn btn-sm" id="aud-prev"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 5.5l-7 6.5 7 6.5"/></svg>上一页</button>
+      <span class="muted num" id="aud-page"></span>
+      <button type="button" class="btn btn-sm" id="aud-next">下一页<svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></button>
+    </nav>
+  </section>
+  {{else}}
+  <section class="card card-pad section" id="aud-noadmin">
+    <h2 class="t17 semibold">只有系统管理员可以查看审计日志</h2>
+    <p class="muted t13" style="margin-top:6px">你当前是版本管理员。需要查某次操作的记录时，请找系统管理员。</p>
+  </section>
+  {{end}}
+
+  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 审计日志（§8，只读）· 日志文件按天存放，查看不会改动日志</footer>
+</main>
+{{/* §0.6 未完成上传胶囊：同空间页，加载 upload.js 复用同一驱动（本页没有 file-input / drop-zone，队列与拖放不会出现）。 */}}
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}} };</script>
+<script src="/static/app.js"></script>
+<script src="/static/sha256.js"></script>
+<script src="/static/upload.js"></script>
+{{if .IsAdmin}}<script src="/static/audit.js"></script>{{end}}
+</body>
+</html>

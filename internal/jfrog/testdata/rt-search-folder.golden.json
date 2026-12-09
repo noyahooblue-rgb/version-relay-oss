@@ -1,0 +1,44 @@
+[
+  {
+    "path": "vrtest/V1.0/f0401.txt",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "fe34776d844a894c984f66792cf284bd0e4453fb",
+    "md5": "a2bef53693249d0eb0565ea3afa8348e"
+  },
+  {
+    "path": "vrtest/V1.0/sub",
+    "type": "folder",
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "path": "vrtest/V1.0/sub/h1.bin",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "468e06247178bcab9403515f4541ed03af904dc1",
+    "md5": "bfb7b28da420decb59ccf2b6d4e56058"
+  },
+  {
+    "path": "vrtest/V1.0/sub/h2.bin",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "168c497de8d6bfde80ae83511e8769c764a6a1d9",
+    "md5": "8502595736fa56d564a0dc687ff0db87"
+  },
+  {
+    "path": "vrtest/V1.0/sub/h3.bin",
+    "type": "file",
+    "size": 1234,
+    "created": "2026-01-01T00:00:00.000Z",
+    "modified": "2026-01-01T00:00:00.000Z",
+    "sha1": "c65316c1bc4e7d861d6e91a846e87ec363b61c56",
+    "md5": "6332a977fd24e23beea23747c9be9e15"
+  }
+]

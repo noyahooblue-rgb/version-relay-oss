@@ -1,0 +1,43 @@
+# upload_version.sh 配置样例 —— 复制为同目录 upload_version.conf 后按现场改。
+# 全部为占位示例，不含任何真实地址/批次/凭据。
+# 优先级：环境变量 > 本文件 > 脚本内置默认。
+
+# VersionRelay（版本中转站）服务地址（必填）
+RELAY_BASE=http://192.0.2.10:8080
+
+# 远程一级目录名（业务线/项目层，必填），按现场改
+REMOTE_ROOT=DEMO-演示项目
+
+# 本地文件基目录：本地目录按中转站存储根结构镜像，版本文件位于
+# <基目录>/<REMOTE_ROOT>/<批次号>/<类型>/<版本文件夹>/ 下
+# ——这是脚本读取本地文件的根，与中转站服务端的存储根是两台机器上的
+# 两份目录，按本机实际目录改。
+LOCAL_BASE_DIR=/data/versions
+
+# JFrog Artifactory 地址与目标仓库名（必填）
+JFROG_URL=http://192.0.2.20:8081/artifactory
+JFROG_REPO_NAME=example-repo
+
+# 版本类型（正式版本 / 功能版本）不在这里配：0.8.0 起 --kind 是必填
+# 命令行参数，缺省即报错退出，例如：
+#   scripts/upload_version.sh --kind 正式版本 <批次号>
+#   scripts/upload_version.sh --kind 功能版本 --only V1.2.0A,V1.2.0B <批次号>
+
+# JFrog 目标上级目录模板（只作比对用，0.8.0 目标同源口径）：
+# 实际目标以 VersionRelay 服务端展开结果为准；下面模板由脚本本地展开后
+# 与服务端逐字比对，不一致即退出码 8 中止——配错只会让脚本拒绝运行，
+# 不会传错地方。逐文件目标 = <展开前缀>/<版本文件夹名>/<相对路径>。
+# 模板可用占位符 {批次}、{类型}（类型 = 本次 --kind）；{版本号} 会被
+# 专门拒绝（版本文件夹名自动作为目标路径最后一层）。
+# JFROG_TARGET_BASE 默认就是「<JFROG_REPO_NAME>/」，一般不用写；
+# 网页「JFrog 仓库路径」若改过模板，这里必须同步改成一致：
+#JFROG_TARGET_BASE=example-repo/
+# 含占位符示例：按批次分目录
+#JFROG_TARGET_BASE=example-repo/{批次}/
+# 正式版本 / 功能版本覆盖模板（可选，留空 = 用 JFROG_TARGET_BASE）
+#JFROG_TARGET_FORMAL=example-repo/{批次}/{类型}/
+#JFROG_TARGET_FUNC=
+
+# 注意：JFROG_USER / JFROG_API_KEY 不要写在这里，只通过环境变量传入：
+# export JFROG_USER=<专用上传账号>
+# export JFROG_API_KEY=<该账号的 API Key>
