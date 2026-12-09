@@ -1,7 +1,8 @@
 """Every commit's author and committer must use a GitHub noreply address.
 
 python3 tools/check_identity.py [ROOT] [--rev REV]   check the history reachable from REV (HEAD)
-python3 tools/check_identity.py --email ADDRESS      check one address (used by the hook)
+python3 tools/check_identity.py --current            author and committer git will use now (hook)
+python3 tools/check_identity.py --email ADDRESS      check one address
 Exit 0 clean, 1 offending commits/address. Offending addresses are not printed, only the commits.
 """
 
@@ -36,7 +37,32 @@ def bad_commits(root: Path, rev: str) -> list[str]:
     return bad
 
 
+_IDENT_EMAIL = re.compile(r"<([^>]*)>")
+
+
+def current_emails(cwd: Path | None = None) -> list[str]:
+    """The author and committer addresses git will actually record (config AND environment)."""
+    out = []
+    for var in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        ident = subprocess.run(
+            ["git", "var", var], check=True, capture_output=True, text=True, cwd=cwd
+        ).stdout
+        m = _IDENT_EMAIL.search(ident)
+        out.append(m.group(1) if m else "")
+    return out
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--current"]:
+        try:
+            emails = current_emails()
+        except (OSError, subprocess.CalledProcessError):
+            print("identity: cannot determine the identity git will use", file=sys.stderr)
+            return 1
+        if all(is_noreply(e) for e in emails):
+            return 0
+        print("identity: author and committer must be GitHub noreply addresses", file=sys.stderr)
+        return 1
     if argv[:1] == ["--email"]:
         email = argv[1] if len(argv) > 1 else ""
         if is_noreply(email):

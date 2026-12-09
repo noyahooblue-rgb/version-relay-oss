@@ -21,7 +21,8 @@ Rules
   R-ENC     text that is not UTF-8 (decoded anyway and judged by every rule)
   R-GATE    suppression markers or ignore files of scanning tools
 
-Usage: python3 tools/gate.py [ROOT]      exit 0 clean, 1 findings
+Usage: python3 tools/gate.py [--staged] [ROOT]      exit 0 clean, 1 findings
+       --staged judges the index (what is being committed) instead of the work tree
 """
 
 from __future__ import annotations
@@ -120,12 +121,27 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 # --- reading ----------------------------------------------------------------------------------
 
 
+def _lf(text: str) -> str:
+    """One line ending for every rule: a Windows (CRLF) or old Mac (CR) checkout scans the same."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_for_scan(path: Path) -> tuple[str | None, str | None, bool]:
-    """(text, encoding note, is_binary). A file is never skipped silently."""
+    """(text, encoding note, is_binary) of a file in the work tree."""
     try:
         raw = path.read_bytes()
     except OSError as exc:
         return None, f"cannot read: {exc.__class__.__name__}", False
+    return decode_for_scan(raw)
+
+
+def decode_for_scan(raw: bytes) -> tuple[str | None, str | None, bool]:
+    """(text, encoding note, is_binary). A file is never skipped silently."""
+    text, note, binary = _decode(raw)
+    return (_lf(text) if text is not None else None), note, binary
+
+
+def _decode(raw: bytes) -> tuple[str | None, str | None, bool]:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -151,6 +167,29 @@ def read_for_scan(path: Path) -> tuple[str | None, str | None, bool]:
         return raw.decode("gb18030"), "not UTF-8 (decoded as GB18030)", False
     except UnicodeDecodeError:
         return None, None, True
+
+
+def staged_blobs(root: Path, rels: list[str]) -> dict[str, bytes]:
+    """The index (staged) content of ``rels``: what the next commit will contain."""
+    if not rels:
+        return {}
+    proc = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        input="".join(f":{rel}\n" for rel in rels).encode("utf-8", "surrogateescape"),
+        check=True,
+        capture_output=True,
+    )
+    out, pos, blobs = proc.stdout, 0, {}
+    for rel in rels:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].split()
+        pos = end + 1
+        if len(header) < 3 or header[1] != b"blob":
+            continue  # a submodule or something that is not a file
+        size = int(header[2])
+        blobs[rel] = out[pos : pos + size]
+        pos += size + 1
+    return blobs
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -230,7 +269,7 @@ def _workflow_findings(text: str, rel: str) -> list[Finding]:
         _, _, version = ref.partition("@")
         if not _SHA.match(version):
             add(m.start(), "action not pinned to a full commit")
-    is_composite = Path(rel).name in ("action.yml", "action.yaml")
+    is_composite = Path(rel).name.lower() in ("action.yml", "action.yaml")
     if not is_composite:
         top = _WF_PERMS_TOP.search(text)
         if top is None or not re.search(r"^[ \t]+contents[ \t]*:[ \t]*read\b", top.group(1), re.M):
@@ -251,7 +290,8 @@ def _workflow_findings(text: str, rel: str) -> list[Finding]:
 
 
 def _is_workflow(rel: str) -> bool:
-    return rel.startswith(".github/") and rel.endswith((".yml", ".yaml"))
+    low = rel.lower()
+    return low.startswith(".github/") and low.endswith((".yml", ".yaml"))
 
 
 def scan_text(text: str, rel: str) -> list[Finding]:
@@ -268,16 +308,25 @@ def scan_text(text: str, rel: str) -> list[Finding]:
     return found
 
 
-def scan_tree(root: Path) -> list[Finding]:
+def scan_tree(root: Path, *, staged: bool = False) -> list[Finding]:
+    """Judge every tracked file. ``staged``: read the index instead of the work tree, i.e.
+    exactly what the commit being made will contain (used by the pre-commit hook)."""
     root = root.resolve()
     found: list[Finding] = []
-    for rel in tracked_files(root):
+    rels = tracked_files(root)
+    blobs = staged_blobs(root, rels) if staged else {}
+    for rel in rels:
         path = root / rel
         if Path(rel).name in _IGNORE_FILES:
             found.append(Finding("R-GATE", rel, 0, "ignore file of a scanning tool"))
-        if not path.is_file():
+        if staged:
+            if rel not in blobs:
+                continue
+            text, note, binary = decode_for_scan(blobs[rel])
+        elif not path.is_file():
             continue  # deleted in the work tree but still in the index: the commit decides
-        text, note, binary = read_for_scan(path)
+        else:
+            text, note, binary = read_for_scan(path)
         if binary:
             found.append(Finding("R-BIN", rel, 0, "binary file"))
             continue
@@ -289,8 +338,10 @@ def scan_tree(root: Path) -> list[Finding]:
 
 
 def main(argv: list[str]) -> int:
-    root = Path(argv[0]) if argv else Path(".")
-    findings = scan_tree(root)
+    staged = "--staged" in argv
+    args = [a for a in argv if a != "--staged"]
+    root = Path(args[0]) if args else Path(".")
+    findings = scan_tree(root, staged=staged)
     for f in findings:
         print(f"[{f.rule}] {f.path}:{f.line}: {f.detail}")
     if findings:

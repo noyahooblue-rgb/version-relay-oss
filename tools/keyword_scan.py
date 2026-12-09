@@ -5,7 +5,8 @@ line, optionally ``category<TAB>keyword``; blank lines and lines starting with #
 Matching is case-insensitive, over every tracked file (content and path).
 
 Output is ``file:line: category`` only. Neither the keyword nor the matching text is printed, so
-the result can be pasted anywhere. A hit in a file path is shown with the matching part masked.
+the result can be pasted anywhere. Every path is printed with ALL keywords of the list masked.
+``--staged`` reads the index (what is being committed) instead of the work tree.
 
 Exit codes: 0 clean, 1 hits, 2 cannot run (no list, or the list sits inside the repository).
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gate import read_for_scan, tracked_files  # noqa: E402
+from gate import decode_for_scan, read_for_scan, staged_blobs, tracked_files  # noqa: E402
 
 ENV = "VR_GATE_KEYWORDS_FILE"
 
@@ -39,8 +40,17 @@ def load_keywords(path: Path) -> list[tuple[str, str]]:
     return out
 
 
+def mask_all(text: str, patterns: list[tuple[str, re.Pattern[str]]]) -> str:
+    """``text`` with every keyword of the list replaced by ***."""
+    for _cat, pat in patterns:
+        text = pat.sub("***", text)
+    return text
+
+
 def main(argv: list[str]) -> int:
-    root = (Path(argv[0]) if argv else Path(".")).resolve()
+    staged = "--staged" in argv
+    args = [a for a in argv if a != "--staged"]
+    root = (Path(args[0]) if args else Path(".")).resolve()
     value = os.environ.get(ENV, "")
     if not value:
         print(f"keyword_scan: {ENV} is not set; refusing to report 'clean'", file=sys.stderr)
@@ -58,25 +68,34 @@ def main(argv: list[str]) -> int:
         print("keyword_scan: the keyword list is empty; refusing to report 'clean'", file=sys.stderr)
         return 2
     patterns = [(cat, re.compile(re.escape(kw), re.IGNORECASE)) for cat, kw in keywords]
+    rels = tracked_files(root)
+    blobs = staged_blobs(root, rels) if staged else {}
     hits = 0
-    for rel in tracked_files(root):
+    for rel in rels:
+        # Every line printed for this file uses safe_rel: the path with ALL keywords masked.
+        safe_rel = mask_all(rel, patterns)
         for cat, pat in patterns:
             if pat.search(rel):
-                print(f"{pat.sub('***', rel)}: path: {cat}")
+                print(f"{safe_rel}: path: {cat}")
                 hits += 1
-        path = root / rel
-        if not path.is_file():
-            continue
-        text, _note, binary = read_for_scan(path)
+        if staged:
+            if rel not in blobs:
+                continue
+            text, _note, binary = decode_for_scan(blobs[rel])
+        else:
+            path = root / rel
+            if not path.is_file():
+                continue
+            text, _note, binary = read_for_scan(path)
         if text is None:
             if binary:
-                print(f"{rel}: binary file not scanned by keyword: review by hand")
+                print(f"{safe_rel}: binary file not scanned by keyword: review by hand")
                 hits += 1
             continue
         for no, line in enumerate(text.splitlines(), start=1):
             for cat, pat in patterns:
                 if pat.search(line):
-                    print(f"{rel}:{no}: {cat}")
+                    print(f"{safe_rel}:{no}: {cat}")
                     hits += 1
     print(f"keyword_scan: {hits} hit(s) over {len(keywords)} keyword(s)", file=sys.stderr)
     return 1 if hits else 0
