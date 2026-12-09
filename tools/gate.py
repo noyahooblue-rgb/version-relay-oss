@@ -10,8 +10,8 @@ Findings print rule, file and line, never the matched text: CI logs of a public 
 public.
 
 Rules
-  R2-IP     IPv4 literal outside 127.0.0.0/8, 0.0.0.0 and the RFC 5737 documentation ranges;
-            IPv6 unique-local addresses
+  R2-IP     IPv4 literal outside 127.0.0.0/8, 0.0.0.0, the RFC 5737 documentation ranges, the
+            RFC 2544 benchmarking range, 255.255.255.255 and 224.0.0.0/24; IPv6 unique-local
   R4-CRED   token and key shapes, private key headers, credentials inside URLs
   R4-EMAIL  addresses other than GitHub noreply and reserved example domains
   R9-CI     workflow and composite-action rules: no secrets in any spelling, no
@@ -48,9 +48,22 @@ class Finding:
 
 _IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _IPV6_ULA = re.compile(r"(?<![0-9A-Za-z:])(f[cd][0-9a-f]{2}:[0-9a-f:]*:[0-9a-f:]*)", re.IGNORECASE)
+# Loopback, unspecified, the RFC 5737 documentation ranges, the RFC 2544 benchmarking range
+# (198.18.0.0/15: reserved for tests, never assigned to a real network; the only reserved range
+# large enough for test fixtures that need /16 networks), the limited broadcast address and the
+# local network control multicast block (both are protocol constants, not hosts).
 _ALLOWED_V4 = tuple(
     ipaddress.ip_network(n)
-    for n in ("127.0.0.0/8", "0.0.0.0/32", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+    for n in (
+        "127.0.0.0/8",
+        "0.0.0.0/32",
+        "192.0.2.0/24",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "198.18.0.0/15",
+        "255.255.255.255/32",
+        "224.0.0.0/24",
+    )
 )
 
 _CRED = re.compile(

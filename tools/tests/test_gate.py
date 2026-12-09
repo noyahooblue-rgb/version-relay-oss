@@ -96,6 +96,15 @@ class IpRules(TreeCase):
         self.put("a.go", f'"{DOC_IP}" "{loop}" "{any_}"\n')
         self.assertEqual(self.rules(), set())
 
+    def test_benchmarking_range_and_protocol_constants_are_allowed(self) -> None:
+        bench = [DOT.join(["198", "18", "0", "0"]) + "/15", DOT.join(["198", "19", "7", "9"])]
+        consts = [DOT.join(["255"] * 4), DOT.join(["224", "0", "0", "1"])]
+        self.put("a.go", " ".join(bench + consts) + "\n")
+        self.assertEqual(self.rules(), set())
+        outside = [DOT.join(["198", "20", "0", "1"]), DOT.join(["224", "0", "1", "1"])]
+        self.put("b.go", " ".join(outside) + "\n")
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R2-IP"]), 2)
+
     def test_no_hiding_places(self) -> None:
         for i, text in enumerate(
             [
