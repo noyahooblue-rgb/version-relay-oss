@@ -424,6 +424,80 @@ class KeywordScanEncodedForms(unittest.TestCase):
         self.assertIn("dl/***/app.bin.txt: path: system", out.stdout)
 
 
+class KeywordScanDecodesEachLine(unittest.TestCase):
+    """Each line is scanned as written AND after percent-, \\uXXXX-, \\xXX- and HTML-entity
+    decoding (repeated, so nested or mixed encodings unfold). Spellings that no fixed list of
+    encoded forms can anticipate must still hit."""
+
+    WORD = "虚构公司"
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        self.kw = base / "keywords.txt"
+        self.kw.write_text(f"system\t{self.WORD}\norg\tAcme Corp\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _scan(self, rel: str, text: str) -> subprocess.CompletedProcess[str]:
+        p = self.repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", rel], check=True)
+        env = dict(os.environ, VR_GATE_KEYWORDS_FILE=str(self.kw))
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "keyword_scan.py"), str(self.repo)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def _assert_hit(self, spelled: str, category: str) -> None:
+        out = self._scan("a.txt", f"x\nurl={spelled}\n")
+        self.assertEqual(out.returncode, 1, f"{spelled!r}: {out.stdout}{out.stderr}")
+        self.assertIn(f"a.txt:2: {category}", out.stdout)
+        self.assertNotIn(spelled.lower(), (out.stdout + out.stderr).lower())
+
+    def test_partly_percent_encoded(self) -> None:
+        from urllib.parse import quote
+
+        self._assert_hit("虚" + quote("构公") + "司", "system")
+
+    def test_percent_encoded_ascii_letters(self) -> None:
+        self._assert_hit("%41cme%20Corp", "org")
+        self._assert_hit("%41%63%6D%65%20%43%6F%72%70", "org")
+
+    def test_plus_for_space_in_a_query_string(self) -> None:
+        self._assert_hit("Acme+Corp", "org")
+
+    def test_u_escaped_ascii_letters(self) -> None:
+        self._assert_hit("\\u0041cme \\u0043orp", "org")
+
+    def test_entities_with_leading_zeros_and_mixed_forms(self) -> None:
+        self._assert_hit("&#0034394;&#x00006784;公司", "system")
+        self._assert_hit("&#x865A;\\u6784%E5%85%AC&#21496;", "system")
+
+    def test_nested_encodings_unfold(self) -> None:
+        from urllib.parse import quote
+
+        self._assert_hit(quote(quote(self.WORD)), "system")  # %25E8%2599...
+        self._assert_hit(quote("&#34394;&#26500;公司"), "system")  # an entity, percent-encoded
+
+    def test_a_decoded_path_is_masked_too(self) -> None:
+        out = self._scan("dl/%41cme%20Corp/readme.txt", "nothing\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("dl/***/readme.txt: path: org", out.stdout)
+        self.assertNotIn("%41cme", out.stdout)
+
+    def test_clean_encoded_text_stays_clean(self) -> None:
+        out = self._scan("a.txt", "%E6%AD%A3%E5%BC%8F &#x6b63; \\u5f0f a+b %41%42\n")
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+
 class Identity(unittest.TestCase):
     def test_noreply_rules(self) -> None:
         ok = ["123+someone@users.noreply.github.com", "noreply@github.com"]
