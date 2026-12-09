@@ -295,6 +295,35 @@ class KeywordScan(unittest.TestCase):
         self.assertNotIn("AcmeCorp", text)
         self.assertNotIn("acmecorp", text.lower().replace("dir/", ""))
 
+    def test_no_output_line_ever_contains_a_keyword(self) -> None:
+        kw = self.kw.parent / "two.txt"
+        kw.write_text("sys\tAlphaProj\nteam\tBetaTeam\n", encoding="utf-8")
+        self._track("docs/AlphaProj/BetaTeam-notes.md", "intro\nsee alphaproj and betateam\n")
+        self._track("AlphaProj/blob.md", "x\n")
+        blob = self.repo / "AlphaProj" / "img.bin"
+        blob.write_bytes(b"\x00\x01\x02")
+        subprocess.run(["git", "-C", str(self.repo), "add", "AlphaProj/img.bin"], check=True)
+        out = self._run(kw)
+        self.assertEqual(out.returncode, 1)
+        text = (out.stdout + out.stderr).lower()
+        self.assertNotIn("alphaproj", text)
+        self.assertNotIn("betateam", text)
+        self.assertIn("docs/***/***-notes.md:2: sys", out.stdout)
+        self.assertIn("binary", text)
+
+    def test_staged_mode_reads_the_index(self) -> None:
+        self._track("a.md", "acmecorp here\n")
+        (self.repo / "a.md").write_text("clean now\n", encoding="utf-8")
+        env = dict(os.environ, VR_GATE_KEYWORDS_FILE=str(self.kw))
+        out = subprocess.run(
+            [sys.executable, str(TOOLS / "keyword_scan.py"), "--staged", str(self.repo)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("a.md:1: org", out.stdout)
+
     def test_clean_tree_passes(self) -> None:
         self._track("a.go", "nothing here\n")
         self.assertEqual(self._run(self.kw).returncode, 0)
@@ -335,6 +364,141 @@ class Identity(unittest.TestCase):
             run("add", "b")
             run("-c", "user.name=D", "-c", "user.email=d@" + "corp-mail.cn", "commit", "-qm", "b")
             self.assertEqual(len(check_identity.bad_commits(root, "HEAD")), 1)
+
+
+class LineEndings(TreeCase):
+    """P1-OSS1: a Windows checkout (CRLF) must give exactly the same verdicts."""
+
+    def test_a_hardened_crlf_workflow_is_clean(self) -> None:
+        self.put(".github/workflows/w.yml", good_workflow().replace("\n", "\r\n").encode())
+        self.assertEqual(self.rules(), set())
+
+    def test_crlf_and_old_mac_line_endings_still_find_everything(self) -> None:
+        bad = good_workflow(f"      - run: echo ${{{{ {SECRETS}.X }}}}\n").replace(
+            "ubuntu-latest", SELF_HOSTED
+        )
+        self.put(".github/workflows/a.yml", bad.replace("\n", "\r\n").encode())
+        self.put(".github/workflows/b.yml", bad.replace("\n", "\r").encode())
+        self.put("c.go", f"x\r\ny\r\nz := \"{PRIV_IP}\"\r\n".encode())
+        found = self.findings()
+        self.assertEqual(len([f for f in found if f.path == ".github/workflows/a.yml"]), 2)
+        self.assertEqual(len([f for f in found if f.path == ".github/workflows/b.yml"]), 2)
+        self.assertEqual([(f.rule, f.line) for f in found if f.path == "c.go"], [("R2-IP", 3)])
+
+    def test_permissions_block_is_recognised_with_crlf(self) -> None:
+        text = good_workflow().replace("permissions:\n  contents: read\n", "")
+        self.put(".github/workflows/w.yml", text.replace("\n", "\r\n").encode())
+        self.assertIn("R9-CI", self.rules())
+
+    def test_the_whole_suite_passes_on_a_crlf_checkout_of_this_repository(self) -> None:
+        if os.environ.get("VR_GATE_CRLF_CHILD"):
+            self.skipTest("already inside the CRLF copy")
+        src = TOOLS.parent
+        if not (src / ".git").exists():
+            self.skipTest("not a git checkout")
+        files = subprocess.run(
+            ["git", "-C", str(src), "ls-files", "-z"], check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        for rel in [f for f in files if f]:
+            data = (src / rel).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            self.put(rel, data)
+        env = dict(os.environ, VR_GATE_CRLF_CHILD="1")
+        out = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", str(self.root / "tools" / "tests")],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=self.root,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(gate.scan_tree(self.root), [])
+
+    def test_workflow_extensions_are_case_insensitive(self) -> None:
+        text = good_workflow(f"      - run: echo ${{{{ {SECRETS}.X }}}}\n")
+        self.put(".github/workflows/w.YML", text)
+        self.put(".github/workflows/v.Yaml", text)
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R9-CI"]), 2)
+
+
+class StagedContent(TreeCase):
+    """P1-OSS3: the hook judges what is being committed, not the work tree."""
+
+    def test_gate_staged_reads_the_index_not_the_work_tree(self) -> None:
+        self.put("app.go", f'host := "{PRIV_IP}"\n')
+        (self.root / "app.go").write_text(f'host := "{DOC_IP}"\n', encoding="utf-8")
+        self.assertEqual({f.rule for f in gate.scan_tree(self.root, staged=True)}, {"R2-IP"})
+        self.assertEqual(gate.scan_tree(self.root), [])  # the work tree alone looks clean
+
+    def test_a_clean_index_with_a_dirty_work_tree_passes_staged(self) -> None:
+        self.put("app.go", f'host := "{DOC_IP}"\n')
+        (self.root / "app.go").write_text(f'host := "{PRIV_IP}"\n', encoding="utf-8")
+        self.assertEqual(gate.scan_tree(self.root, staged=True), [])
+
+    def test_a_staged_file_deleted_from_the_work_tree_is_still_judged(self) -> None:
+        self.put("gone.go", f'x := "{PRIV_IP}"\n')
+        (self.root / "gone.go").unlink()
+        self.assertEqual({f.rule for f in gate.scan_tree(self.root, staged=True)}, {"R2-IP"})
+
+    def test_the_hook_blocks_a_partially_staged_leak(self) -> None:
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in ("gate.py", "keyword_scan.py", "check_identity.py"):
+            (tools / name).write_bytes((TOOLS / name).read_bytes())
+        hooks = self.root / ".githooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        hook.write_bytes((TOOLS.parent / ".githooks" / "pre-commit").read_bytes())
+        hook.chmod(0o755)
+        self._git("add", "tools", ".githooks")
+        self._git("config", "core.hooksPath", ".githooks")
+        self._git("config", "user.name", "D")
+        self._git("config", "user.email", "1+d@users.noreply.github.com")
+        self.put("app.go", f'host := "{PRIV_IP}"\n')
+        (self.root / "app.go").write_text(f'host := "{DOC_IP}"\n', encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "VR_GATE_KEYWORDS_FILE"}
+        out = subprocess.run(
+            ["git", "-C", str(self.root), "commit", "-qm", "x"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn(PRIV_IP, out.stdout + out.stderr)
+
+    def test_the_hook_checks_the_identity_git_will_actually_use(self) -> None:
+        hook = (TOOLS.parent / ".githooks" / "pre-commit").read_text(encoding="utf-8")
+        self.assertIn("--staged", hook)
+        self.assertIn("--current", hook)
+        self.assertNotIn("config user.email", hook)
+
+
+class IdentityOverrides(unittest.TestCase):
+    """P2-OSS1: GIT_AUTHOR_EMAIL / GIT_COMMITTER_EMAIL override user.email."""
+
+    def _run(self, **env_over: str) -> int:
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "-C", td, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", td, "config", "user.name", "D"], check=True)
+            subprocess.run(
+                ["git", "-C", td, "config", "user.email", "1+d@users.noreply.github.com"], check=True
+            )
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(env_over)
+            return subprocess.run(
+                [sys.executable, str(TOOLS / "check_identity.py"), "--current"],
+                cwd=td,
+                env=env,
+                capture_output=True,
+            ).returncode
+
+    def test_config_only_is_fine(self) -> None:
+        self.assertEqual(self._run(), 0)
+
+    def test_an_author_override_is_caught(self) -> None:
+        self.assertEqual(self._run(GIT_AUTHOR_EMAIL="d@" + "corp-mail.cn"), 1)
+
+    def test_a_committer_override_is_caught(self) -> None:
+        self.assertEqual(self._run(GIT_COMMITTER_EMAIL="d@" + "corp-mail.cn"), 1)
 
 
 class ThisRepository(unittest.TestCase):
