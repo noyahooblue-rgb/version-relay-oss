@@ -1,0 +1,340 @@
+"""Adversarial tests for tools/gate.py, tools/keyword_scan.py and tools/check_identity.py.
+
+Every sample that would trip the gate is assembled at run time, so this file itself stays clean
+under the gate it tests. There is no exemption mechanism to rely on.
+
+Run: python3 -m unittest discover -s tools/tests -v
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+
+import check_identity  # noqa: E402
+import gate  # noqa: E402
+import keyword_scan  # noqa: E402
+
+DOT = "."
+PRIV_IP = DOT.join(["10", "20", "30", "40"])
+PUB_IP = DOT.join(["22", "10", "30", "5"])
+DOC_IP = DOT.join(["192", "0", "2", "10"])
+SECRETS = "sec" + "rets"
+PRT = "pull_request" + "_target"
+SELF_HOSTED = "self" + "-hosted"
+MARK_GITLEAKS = "gitleaks" + ":allow"
+MARK_OLD = "gate" + ":allow-rule-def"
+PAT = "ghp" + "_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+AKCP = "AK" + "Cp" + "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Jh1"
+PRIVKEY = "-----BEGIN " + "RSA PRIVATE KEY-----"
+SHA = "34e114876b0b11c390a56381ad16ebd13914f8d5"
+
+
+def good_workflow(body: str = "") -> str:
+    return (
+        "name: ci\n"
+        "on: [push, pull_request]\n"
+        "permissions:\n"
+        "  contents: read\n"
+        "jobs:\n"
+        "  a:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        f"      - uses: actions/checkout@{SHA}\n"
+        "      - run: echo ok\n" + body
+    )
+
+
+class TreeCase(unittest.TestCase):
+    """A throwaway git repository; the gate judges what is tracked (what would be published)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self._git("init", "-q")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _git(self, *args: str) -> None:
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def put(self, rel: str, data: str | bytes, *, track: bool = True) -> None:
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, bytes):
+            p.write_bytes(data)
+        else:
+            p.write_text(data, encoding="utf-8")
+        if track:
+            self._git("add", "-f", rel)
+
+    def rules(self) -> set[str]:
+        return {f.rule for f in gate.scan_tree(self.root)}
+
+    def findings(self) -> list[gate.Finding]:
+        return gate.scan_tree(self.root)
+
+
+class IpRules(TreeCase):
+    def test_private_and_public_addresses_are_findings(self) -> None:
+        self.put("a.go", f'var a = "{PRIV_IP}"\n')
+        self.put("b.md", f"see {PUB_IP} for details\n")
+        found = self.findings()
+        self.assertEqual(sorted((f.rule, f.path) for f in found), [("R2-IP", "a.go"), ("R2-IP", "b.md")])
+
+    def test_documentation_loopback_and_unspecified_are_allowed(self) -> None:
+        loop = DOT.join(["127", "0", "0", "1"])
+        any_ = DOT.join(["0", "0", "0", "0"])
+        self.put("a.go", f'"{DOC_IP}" "{loop}" "{any_}"\n')
+        self.assertEqual(self.rules(), set())
+
+    def test_no_hiding_places(self) -> None:
+        for i, text in enumerate(
+            [
+                f"v{PRIV_IP}",  # looks like a version
+                f"version {PRIV_IP}",
+                f"{PRIV_IP}.",  # end of a sentence
+                f"::ffff:{PRIV_IP}",  # IPv4-mapped IPv6
+                f"{PRIV_IP}/16",  # a range
+                f"// comment {PRIV_IP}",
+                f"x{PRIV_IP}y",
+            ]
+        ):
+            self.put(f"f{i}.go", text + "\n")
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R2-IP"]), 7)
+
+    def test_a_unique_local_ipv6_address_is_a_finding(self) -> None:
+        self.put("a.go", '"fd12' + ':3456:789a::1"\n')
+        self.assertIn("R2-IP", self.rules())
+
+    def test_findings_never_echo_the_matched_value(self) -> None:
+        self.put("a.go", f'"{PRIV_IP}" "{PAT}"\n')
+        out = subprocess.run(
+            [sys.executable, str(TOOLS / "gate.py"), str(self.root)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(out.returncode, 1)
+        self.assertNotIn(PRIV_IP, out.stdout + out.stderr)
+        self.assertNotIn(PAT, out.stdout + out.stderr)
+        self.assertIn("a.go:1", out.stdout + out.stderr)
+
+
+class CredentialRules(TreeCase):
+    def test_tokens_and_keys(self) -> None:
+        self.put("a.go", f'k := "{PAT}"\n')
+        self.put("b.go", f'k := "{AKCP}"\n')
+        self.put("c.pem.txt", PRIVKEY + "\n")
+        self.put("d.sh", "curl https://" + "u" + ":" + "pw12345" + "@example.com/x\n")
+        self.assertEqual({f.path for f in self.findings() if f.rule == "R4-CRED"}, {"a.go", "b.go", "c.pem.txt", "d.sh"})
+
+    def test_email_addresses_other_than_noreply_and_examples(self) -> None:
+        real = "someone" + "@" + "corp-mail" + ".cn"
+        self.put("a.md", f"contact {real}\n")
+        self.put(
+            "b.md",
+            "1+x@users.noreply.github.com noreply@github.com a@example.com b@demo.invalid c@x.test\n",
+        )
+        self.assertEqual({f.path for f in self.findings() if f.rule == "R4-EMAIL"}, {"a.md"})
+
+
+class ExemptionMarkers(TreeCase):
+    def test_suppression_markers_of_any_tool_are_findings_and_do_not_suppress(self) -> None:
+        self.put("a.go", f'k := "{PAT}" // {MARK_GITLEAKS}\n')
+        self.put("b.go", f'x := "{PRIV_IP}" // {MARK_OLD}\n')
+        found = self.findings()
+        self.assertTrue({"R-GATE", "R4-CRED", "R2-IP"} <= {f.rule for f in found})
+
+    def test_an_ignore_file_for_gitleaks_is_a_finding(self) -> None:
+        self.put(".gitleaksignore", "abc\n")
+        self.assertIn("R-GATE", self.rules())
+
+    def test_the_gate_scans_itself_and_its_tests(self) -> None:
+        self.put("tools/gate.py", f'X = "{PRIV_IP}"\n')
+        self.put("tools/tests/test_gate.py", f'X = "{PRIV_IP}"\n')
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R2-IP"]), 2)
+
+    def test_no_directory_is_exempt(self) -> None:
+        for rel in ("build/a.go", "dist/a.go", "vendor/a.go", "node_modules/a.js", "testdata/a.txt"):
+            self.put(rel, f'"{PRIV_IP}"\n')
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R2-IP"]), 5)
+
+    def test_untracked_files_are_not_published_and_not_judged(self) -> None:
+        self.put("local.yaml", f'"{PRIV_IP}"\n', track=False)
+        self.assertEqual(self.rules(), set())
+
+
+class EncodingAndBinary(TreeCase):
+    def test_gbk_text_is_scanned_and_reported(self) -> None:
+        self.put("a.go", f"// 说明\nvar a = \"{PRIV_IP}\"\n".encode("gb18030"))
+        self.assertTrue({"R-ENC", "R2-IP"} <= self.rules())
+
+    def test_utf16_workflow_is_scanned_and_reported(self) -> None:
+        text = good_workflow().replace("ubuntu-latest", SELF_HOSTED)
+        self.put(".github/workflows/x.yml", text.encode("utf-16"))
+        self.assertTrue({"R-ENC", "R9-CI"} <= self.rules())
+
+    def test_binary_files_are_findings(self) -> None:
+        self.put("evidence/shot.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+        self.put("blob.bin", b"\xff\xfe\xfd\x00\x01")
+        self.assertEqual({f.path for f in self.findings() if f.rule == "R-BIN"}, {"evidence/shot.png", "blob.bin"})
+
+    def test_plain_utf8_with_bom_is_fine(self) -> None:
+        self.put("a.md", "说明\n".encode("utf-8-sig"))
+        self.assertEqual(self.rules(), set())
+
+
+class WorkflowRules(TreeCase):
+    def _wf(self, text: str) -> set[str]:
+        self.put(".github/workflows/w.yml", text)
+        return {f.detail for f in self.findings() if f.rule == "R9-CI"}
+
+    def test_a_hardened_workflow_is_clean(self) -> None:
+        self.put(".github/workflows/w.yml", good_workflow())
+        self.assertEqual(self.rules(), set())
+
+    def test_secrets_in_any_spelling(self) -> None:
+        for i, expr in enumerate(
+            [
+                "${{ " + SECRETS + ".X }}",
+                "${{" + SECRETS.upper() + "['X']}}",
+                "${{ toJSON(" + SECRETS + ") }}",
+                "${{ format('{0}',\n  " + SECRETS + ".X) }}",
+                "# ${{ " + SECRETS + ".X }}",
+            ]
+        ):
+            self.put(f".github/workflows/w{i}.yml", good_workflow(f"      - run: echo {expr}\n"))
+        self.put(".github/workflows/k.yml", good_workflow(f"    {SECRETS}: inherit\n"))
+        self.assertEqual(len([f for f in self.findings() if f.rule == "R9-CI"]), 6)
+
+    def test_fork_exposed_triggers_and_runners(self) -> None:
+        self.assertTrue(self._wf(good_workflow().replace("[push, pull_request]", f"[{PRT}]")))
+        self.put(".github/workflows/w.yml", good_workflow().replace("ubuntu-latest", SELF_HOSTED))
+        self.assertIn("R9-CI", self.rules())
+        self.put(".github/workflows/w.yml", good_workflow().replace("[push, pull_request]", "[workflow_run]"))
+        self.assertIn("R9-CI", self.rules())
+
+    def test_permissions_must_be_read_only_and_explicit(self) -> None:
+        self.assertTrue(self._wf(good_workflow().replace("permissions:\n  contents: read\n", "")))
+        self.assertTrue(self._wf(good_workflow().replace("contents: read", "contents: write")))
+        self.assertTrue(self._wf(good_workflow() + "    permissions: write-all\n"))
+
+    def test_actions_must_be_pinned_to_a_commit(self) -> None:
+        self.assertTrue(self._wf(good_workflow().replace(f"@{SHA}", "@v4")))
+        self.assertTrue(self._wf(good_workflow().replace(f"@{SHA}", "@main")))
+        self.assertTrue(self._wf(good_workflow("      - uses: docker://alpine:3\n")))
+        self.assertFalse(self._wf(good_workflow("      - uses: ./.github/actions/local\n")))
+
+    def test_artifacts_are_kept_at_most_seven_days(self) -> None:
+        up = f"      - uses: actions/upload-artifact@{SHA}\n        with:\n          name: x\n          path: out/\n"
+        self.assertTrue(self._wf(good_workflow(up)))  # no retention-days at all
+        self.assertTrue(self._wf(good_workflow(up + "          retention-days: 90\n")))
+        self.assertFalse(self._wf(good_workflow(up + "          retention-days: 7\n")))
+
+    def test_composite_actions_are_workflows_too(self) -> None:
+        self.put(".github/actions/x/action.yml", "runs:\n  using: composite\n  steps:\n    - run: echo ${{ " + SECRETS + ".X }}\n      shell: bash\n")
+        self.assertIn("R9-CI", self.rules())
+
+
+class KeywordScan(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        self.kw = base / "keywords.txt"
+        self.kw.write_text("# comment\norg\tAcmeCorp\nperson\tDEMO-PERSON\nfoo\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _track(self, rel: str, text: str) -> None:
+        p = self.repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", rel], check=True)
+
+    def _run(self, kw: Path | None) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        env.pop("VR_GATE_KEYWORDS_FILE", None)
+        if kw is not None:
+            env["VR_GATE_KEYWORDS_FILE"] = str(kw)
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "keyword_scan.py"), str(self.repo)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_reports_file_line_and_category_only(self) -> None:
+        self._track("a.go", "x\n// acmecorp internal\n")
+        self._track("dir/AcmeCorp-notes.md", "nothing\n")
+        out = self._run(self.kw)
+        self.assertEqual(out.returncode, 1)
+        text = out.stdout + out.stderr
+        self.assertIn("a.go:2: org", text)
+        self.assertIn("dir/", text)  # a hit in the path itself
+        self.assertNotIn("AcmeCorp", text)
+        self.assertNotIn("acmecorp", text.lower().replace("dir/", ""))
+
+    def test_clean_tree_passes(self) -> None:
+        self._track("a.go", "nothing here\n")
+        self.assertEqual(self._run(self.kw).returncode, 0)
+
+    def test_without_the_variable_it_refuses_instead_of_passing(self) -> None:
+        self._track("a.go", "x\n")
+        self.assertEqual(self._run(None).returncode, 2)
+
+    def test_a_keyword_file_inside_the_repository_is_refused(self) -> None:
+        inside = self.repo / "kw.txt"
+        inside.write_text("foo\n", encoding="utf-8")
+        self._track("a.go", "x\n")
+        self.assertEqual(self._run(inside).returncode, 2)
+
+    def test_the_scanner_has_no_keywords_of_its_own(self) -> None:
+        self.assertEqual(keyword_scan.load_keywords(self.kw)[0], ("org", "acmecorp"))
+
+
+class Identity(unittest.TestCase):
+    def test_noreply_rules(self) -> None:
+        ok = ["123+someone@users.noreply.github.com", "noreply@github.com"]
+        bad = ["someone@users.noreply.github.com" + ".evil", "x@example.com", "", "a@b"]
+        for e in ok:
+            self.assertTrue(check_identity.is_noreply(e), e)
+        for e in bad:
+            self.assertFalse(check_identity.is_noreply(e), e)
+
+    def test_history_with_a_personal_address_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            run = lambda *a: subprocess.run(["git", "-C", td, *a], check=True, capture_output=True)  # noqa: E731
+            run("init", "-q")
+            (root / "a").write_text("x", encoding="utf-8")
+            run("add", "a")
+            run("-c", "user.name=D", "-c", "user.email=1+d@users.noreply.github.com", "commit", "-qm", "a")
+            self.assertEqual(check_identity.bad_commits(root, "HEAD"), [])
+            (root / "b").write_text("y", encoding="utf-8")
+            run("add", "b")
+            run("-c", "user.name=D", "-c", "user.email=d@" + "corp-mail.cn", "commit", "-qm", "b")
+            self.assertEqual(len(check_identity.bad_commits(root, "HEAD")), 1)
+
+
+class ThisRepository(unittest.TestCase):
+    def test_the_repository_itself_is_clean(self) -> None:
+        root = TOOLS.parent
+        if not (root / ".git").exists():
+            self.skipTest("not a git checkout")
+        self.assertEqual([f"{f.rule} {f.path}:{f.line}" for f in gate.scan_tree(root)], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,27 @@
+name: gate
+
+# Publication gate: runs on every push and pull request. No secrets, read-only token, actions
+# pinned to commits. It judges exactly what is tracked in git, i.e. what would be published.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gate self-tests (adversarial)
+        run: python3 -m unittest discover -s tools/tests -v
+      - name: Gate over the tracked tree
+        run: python3 tools/gate.py .
+      - name: Commit identities are GitHub noreply addresses
+        run: python3 tools/check_identity.py .
