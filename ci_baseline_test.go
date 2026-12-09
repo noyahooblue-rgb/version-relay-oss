@@ -198,3 +198,36 @@ func stepBlock(wf, prefix string) string {
 	}
 	return ""
 }
+
+// No public workflow may build from a ref that exists only in the
+// private repository. The Windows upgrade/rollback smoke installs an
+// "old" exe first; in the public CI that exe is built from the
+// candidate tree with a distinct injected version, and the
+// upgrade from the previous field release runs locally (README).
+func TestNoWorkflowBuildsFromAPrivateOnlyRef(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(".github", "workflows", "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows found: %v", err)
+	}
+	for _, f := range files {
+		wf := readRepoFile(t, filepath.ToSlash(f))
+		for i, ln := range strings.Split(wf, "\n") {
+			code := ln
+			if j := strings.Index(code, "#"); j >= 0 {
+				code = code[:j]
+			}
+			if privateOnlyRef.MatchString(code) {
+				t.Errorf("%s:%d references a private-only release ref: %s", filepath.ToSlash(f), i+1, strings.TrimSpace(ln))
+			}
+		}
+	}
+	up := stepBlock(readRepoFile(t, ".github/workflows/windows-ci.yml"), "Upgrade & rollback")
+	if up == "" {
+		t.Fatal("windows-ci.yml has no upgrade & rollback step")
+	}
+	for _, want := range []string{"$oldVer", "$newVer", "-X main.Version=$oldVer", baselineSkipText} {
+		if !strings.Contains(up, want) {
+			t.Errorf("upgrade & rollback step must contain %q", want)
+		}
+	}
+}
