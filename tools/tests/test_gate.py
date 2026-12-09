@@ -500,23 +500,37 @@ class KeywordScanDecodesEachLine(unittest.TestCase):
 
 class Identity(unittest.TestCase):
     def test_noreply_rules(self) -> None:
-        ok = ["123+someone@users.noreply.github.com", "noreply@github.com"]
-        bad = ["someone@users.noreply.github.com" + ".evil", "x@example.com", "", "a@b"]
+        # GitHub's own address is not a person's noreply address: it never passes as an author.
+        ok = ["123+someone@users.noreply.github.com", "someone@users.noreply.github.com"]
+        bad = [
+            "someone@users.noreply.github.com" + ".evil",
+            "x@example.com",
+            "",
+            "a@b",
+            "noreply@github.com",
+        ]
         for e in ok:
             self.assertTrue(check_identity.is_noreply(e), e)
         for e in bad:
             self.assertFalse(check_identity.is_noreply(e), e)
 
-    def test_the_workflow_judges_the_pr_commits_not_githubs_test_merge(self) -> None:
-        # On pull_request the checkout is GitHub's synthetic test merge, authored by the account
-        # that owns the PR; it is not published unless merged that way. The identity step must
-        # judge the PR head's history (passed through env, never interpolated into the script).
+    def test_the_workflow_exempts_only_the_verified_pr_test_merge(self) -> None:
+        # On pull_request the checkout is GitHub's synthetic test merge (author: the account
+        # that owns the PR). The step checks the WHOLE checked-out history and hands the tool
+        # the three event values (through env, never interpolated into the script).
         wf = (TOOLS.parent / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
         wf = wf.replace("\r\n", "\n")
         step = wf[wf.index("name: Commit identities"):]
-        self.assertIn("HEAD_SHA: ${{ github.event.pull_request.head.sha }}", step)
-        self.assertIn('--rev "${HEAD_SHA:-HEAD}"', step)
-        self.assertNotIn("run: python3 tools/check_identity.py .\n", step)
+        for want in (
+            "PR_MERGE: ${{ github.sha }}",
+            "PR_BASE: ${{ github.event.pull_request.base.sha }}",
+            "PR_HEAD: ${{ github.event.pull_request.head.sha }}",
+            '--pr-merge "$PR_MERGE" --pr-base "$PR_BASE" --pr-head "$PR_HEAD"',
+        ):
+            self.assertIn(want, step)
+        self.assertNotIn("--rev", step)
+        run_block = step[step.index("run: |"):]
+        self.assertNotIn("${{", run_block)
 
     def test_history_with_a_personal_address_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -531,6 +545,117 @@ class Identity(unittest.TestCase):
             run("add", "b")
             run("-c", "user.name=D", "-c", "user.email=d@" + "corp-mail.cn", "commit", "-qm", "b")
             self.assertEqual(len(check_identity.bad_commits(root, "HEAD")), 1)
+
+
+class SyntheticMergeExemption(unittest.TestCase):
+    """Only GitHub's own PR test merge is exempt from the author check, and only when BOTH hold:
+    committed by GitHub (name GitHub, noreply@github.com) AND it is exactly the PR's test merge
+    (the given commit, with parents base and head). Every other commit is judged as before."""
+
+    GH = {"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}
+    ME = {"GIT_AUTHOR_NAME": "D", "GIT_AUTHOR_EMAIL": "1+d@users.noreply.github.com",
+          "GIT_COMMITTER_NAME": "D", "GIT_COMMITTER_EMAIL": "1+d@users.noreply.github.com"}
+    OWNER = {"GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@" + "mail-provider.example"}
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.commit("base", self.ME)
+        self.base = self.rev("HEAD")
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit("pr work", self.ME)
+        self.head = self.rev("HEAD")
+        self.git("checkout", "-q", "main")
+        self.commit("main moved", self.ME)
+        self.base = self.rev("HEAD")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def git(self, *args: str, env: dict[str, str] | None = None) -> str:
+        e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        e.update(env or {})
+        return subprocess.run(
+            ["git", "-C", str(self.root), "-c", "commit.gpgsign=false", *args],
+            check=True, capture_output=True, text=True, env=e,
+        ).stdout.strip()
+
+    def rev(self, ref: str) -> str:
+        return self.git("rev-parse", ref)
+
+    def commit(self, msg: str, ident: dict[str, str]) -> None:
+        self._n = getattr(self, "_n", 0) + 1
+        f = self.root / f"f{self._n}-{msg.replace(' ', '-')}"
+        f.write_text(msg, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", msg, env={**self.ME, **ident})
+
+    def make_merge(self, ident: dict[str, str] | None = None) -> str:
+        ident = ident if ident is not None else {**self.OWNER, **self.GH}
+        self.git("merge", "--no-ff", "-q", "-m", f"Merge {self.head} into {self.base}", self.head,
+                 env={**self.ME, **ident})
+        return self.rev("HEAD")
+
+    def bad(self, pr: tuple[str, str, str] | None) -> list[str]:
+        return check_identity.bad_commits(self.root, "HEAD", pr_merge=pr)
+
+    def test_the_real_shape_passes(self) -> None:
+        merge = self.make_merge()
+        self.assertEqual(self.bad((merge, self.base, self.head)), [])
+
+    def test_without_the_event_values_the_test_merge_is_judged_like_any_commit(self) -> None:
+        merge = self.make_merge()
+        self.assertEqual(self.bad(None), [merge])
+
+    def test_a_forged_ordinary_commit_named_after_github_is_red(self) -> None:
+        self.commit("forged", {"GIT_AUTHOR_NAME": "GitHub", "GIT_AUTHOR_EMAIL": "noreply@github.com",
+                               **self.GH})
+        forged = self.rev("HEAD")
+        self.assertEqual(self.bad(None), [forged])
+        # even when it is handed over as the "test merge": it has one parent
+        self.assertEqual(self.bad((forged, self.base, self.head)), [forged])
+
+    def test_a_personal_author_on_an_ordinary_github_committed_commit_is_red(self) -> None:
+        self.commit("web edit", {**self.OWNER, **self.GH})
+        c = self.rev("HEAD")
+        self.assertEqual(self.bad((c, self.base, self.head)), [c])
+
+    def test_a_merge_with_other_parents_is_red(self) -> None:
+        merge = self.make_merge()
+        self.assertEqual(self.bad((merge, self.base, self.base)), [merge])
+        self.assertEqual(self.bad((merge, self.head, self.head)), [merge])
+
+    def test_a_test_merge_not_committed_by_github_is_red(self) -> None:
+        merge = self.make_merge({**self.OWNER, "GIT_COMMITTER_NAME": "GitHub",
+                                 "GIT_COMMITTER_EMAIL": "owner@" + "mail-provider.example"})
+        self.assertEqual(self.bad((merge, self.base, self.head)), [merge])
+        self.setUp_again()
+        merge = self.make_merge({**self.OWNER, "GIT_COMMITTER_NAME": "Not GitHub",
+                                 "GIT_COMMITTER_EMAIL": "noreply@github.com"})
+        self.assertEqual(self.bad((merge, self.base, self.head)), [merge])
+
+    def setUp_again(self) -> None:  # noqa: N802
+        self.tearDown()
+        self.setUp()
+
+    def test_the_exemption_does_not_cover_any_other_commit(self) -> None:
+        self.git("checkout", "-q", "pr")
+        self.commit("personal", self.OWNER)
+        self.head = self.rev("HEAD")
+        self.git("checkout", "-q", "main")
+        merge = self.make_merge()
+        self.assertEqual(self.bad((merge, self.base, self.head)), [self.head])
+
+    def test_the_cli_takes_the_three_values(self) -> None:
+        merge = self.make_merge()
+        cli = [sys.executable, str(TOOLS / "check_identity.py"), str(self.root)]
+        ok = subprocess.run(cli + ["--pr-merge", merge, "--pr-base", self.base, "--pr-head", self.head],
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        plain = subprocess.run(cli, capture_output=True, text=True)
+        self.assertEqual(plain.returncode, 1)
+        self.assertNotIn("mail-provider", plain.stdout + plain.stderr)
 
 
 class LineEndings(TreeCase):
