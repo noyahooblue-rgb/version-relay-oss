@@ -150,3 +150,51 @@ func jobBlock(wf, name string) string {
 	}
 	return strings.Join(lines[start:], "\n")
 }
+
+// encodedRun matches three or more percent-encoded bytes in a row:
+// a hand-encoded non-ASCII path segment. Fixture names change; a
+// URL written out by hand does not follow them (that is how the
+// Windows exe smoke ended up requesting a folder that no longer
+// existed). Workflows must build such URLs from the fixture path.
+var encodedRun = regexp.MustCompile(`(?:%[0-9A-Fa-f]{2}){3,}`)
+
+func TestWindowsSmokeURLsAreDerivedFromTheFixturePath(t *testing.T) {
+	wf := readRepoFile(t, ".github/workflows/windows-ci.yml")
+	for i, ln := range strings.Split(wf, "\n") {
+		if encodedRun.MatchString(ln) {
+			t.Errorf("windows-ci.yml:%d contains a hand-encoded URL segment", i+1)
+		}
+	}
+	step := stepBlock(wf, "Exe smoke")
+	if step == "" {
+		t.Fatal("windows-ci.yml has no Exe smoke step")
+	}
+	for _, want := range []string{"[uri]::EscapeDataString", "$fixtureRel", "/dl/$relUrl/app.bin", "/zip/$relUrl"} {
+		if !strings.Contains(step, want) {
+			t.Errorf("Exe smoke must derive its URLs from the fixture path: missing %q", want)
+		}
+	}
+}
+
+// stepBlock returns one workflow step (from its "- name:" line to
+// the next step at the same indentation) whose name starts with
+// prefix, or "".
+func stepBlock(wf, prefix string) string {
+	lines := strings.Split(wf, "\n")
+	for i, ln := range lines {
+		trimmed := strings.TrimLeft(ln, " ")
+		if !strings.HasPrefix(trimmed, "- name: "+prefix) {
+			continue
+		}
+		indent := len(ln) - len(trimmed)
+		for j := i + 1; j < len(lines); j++ {
+			l := lines[j]
+			tl := strings.TrimLeft(l, " ")
+			if tl != "" && len(l)-len(tl) <= indent && (strings.HasPrefix(tl, "- ") || len(l)-len(tl) < indent) {
+				return strings.Join(lines[i:j], "\n")
+			}
+		}
+		return strings.Join(lines[i:], "\n")
+	}
+	return ""
+}
