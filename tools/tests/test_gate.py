@@ -342,6 +342,79 @@ class KeywordScan(unittest.TestCase):
         self.assertEqual(keyword_scan.load_keywords(self.kw)[0], ("org", "acmecorp"))
 
 
+class KeywordScanEncodedForms(unittest.TestCase):
+    """A keyword written in an encoded form is still the keyword: URLs carry it percent-encoded,
+    JSON/Go/JS strings carry it as \\u or \\x escapes, HTML as numeric entities."""
+
+    WORD = "虚构公司"
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        self.kw = base / "keywords.txt"
+        self.kw.write_text(f"system\t{self.WORD}\norg\tAcme Corp\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _track(self, rel: str, text: str) -> None:
+        p = self.repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", rel], check=True)
+
+    def _run(self) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, VR_GATE_KEYWORDS_FILE=str(self.kw))
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "keyword_scan.py"), str(self.repo)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def forms(self) -> dict[str, str]:
+        from urllib.parse import quote
+
+        w = self.WORD
+        return {
+            "pct-upper": quote(w),
+            "pct-lower": quote(w).lower(),
+            "u-escape": "".join(f"\\u{ord(c):04x}" for c in w),
+            "u-escape-upper": "".join(f"\\u{ord(c):04X}" for c in w),
+            "x-escape": "".join(f"\\x{b:02x}" for b in w.encode()),
+            "html-dec": "".join(f"&#{ord(c)};" for c in w),
+            "html-hex": "".join(f"&#x{ord(c):x};" for c in w),
+        }
+
+    def test_every_encoded_form_is_a_hit(self) -> None:
+        forms = self.forms()
+        body = "".join(f"x {v} y\n" for v in forms.values())
+        self._track("ci/smoke.yml", body)
+        out = self._run()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        for no in range(1, len(forms) + 1):
+            self.assertIn(f"ci/smoke.yml:{no}: system", out.stdout)
+
+    def test_a_space_in_a_keyword_is_matched_percent_encoded_too(self) -> None:
+        self._track("a.md", "see /x/Acme%20Corp/y\n")
+        out = self._run()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("a.md:1: org", out.stdout)
+
+    def test_one_hit_per_keyword_per_line_and_no_echo_of_any_form(self) -> None:
+        f = self.forms()
+        self._track(f"dl/{f['pct-upper']}/app.bin.txt", f"{self.WORD} {f['pct-upper']} {f['u-escape']}\n")
+        out = self._run()
+        text = out.stdout + out.stderr
+        self.assertEqual(out.stdout.count(":1: system"), 1, out.stdout)
+        for v in list(f.values()) + [self.WORD]:
+            self.assertNotIn(v.lower(), text.lower())
+        self.assertIn("dl/***/app.bin.txt: path: system", out.stdout)
+
+
 class Identity(unittest.TestCase):
     def test_noreply_rules(self) -> None:
         ok = ["123+someone@users.noreply.github.com", "noreply@github.com"]
