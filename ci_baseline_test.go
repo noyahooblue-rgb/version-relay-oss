@@ -16,8 +16,10 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -61,6 +63,69 @@ func TestQualityGatesBaselineIsAnExplicitSkipRecord(t *testing.T) {
 		if !strings.Contains(job, want) {
 			t.Errorf("baseline-comparison job must contain %q", want)
 		}
+	}
+}
+
+func TestArtifactorySpeedBaselineModes(t *testing.T) {
+	sh := readRepoFile(t, "quality/artifactory-speed.sh")
+	wf := readRepoFile(t, ".github/workflows/quality-gates.yml")
+	gb := jobBlock(wf, "artifactory-speed")
+	if !strings.Contains(gb, "GB_BASELINE: skip") {
+		t.Error("artifactory-speed job must run with GB_BASELINE: skip in the public CI")
+	}
+
+	// The 1.2x red line stays on all three timed comparisons.
+	if n := strings.Count(sh, "t>b*1.2"); n != 3 {
+		t.Errorf("expected the 1.2x red line on 3 comparisons, found %d", n)
+	}
+	// A worktree that cannot be created must fail, not be skipped.
+	if regexp.MustCompile(`worktree add[^\n]*\|\|\s*true`).MatchString(sh) {
+		t.Error("artifactory-speed.sh swallows a failed `git worktree add`")
+	}
+	for _, want := range []string{`GB_BASELINE`, baselineSkipText, "::warning", "baseline-skip.md"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("artifactory-speed.sh must contain %q", want)
+		}
+	}
+	// Refs are validated before anything touches the machine.
+	check := strings.Index(sh, "rev-parse --verify")
+	firstSudo := strings.Index(sh, "sudo ")
+	if check < 0 || firstSudo < 0 || check > firstSudo {
+		t.Fatal("artifactory-speed.sh must validate the refs (git rev-parse --verify) before its first sudo")
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("behavioral half needs a POSIX shell; the text half above ran")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+	// Behavioral half: an unknown baseline ref fails before any
+	// sudo/docker call (both are stubbed to record that they ran).
+	stub := t.TempDir()
+	marker := filepath.Join(stub, "ran")
+	for _, name := range []string{"sudo", "docker"} {
+		body := "#!/bin/sh\necho " + name + " >> '" + marker + "'\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(bash, "quality/artifactory-speed.sh")
+	cmd.Env = append(os.Environ(),
+		"PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GB_BASELINE=compare", "BASE_REF=refs/heads/no-such-baseline-ref", "TARGET_REF=HEAD",
+		"SPEED_OUT="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("unknown baseline ref must fail, got success:\n%s", out)
+	}
+	if !strings.Contains(string(out), "baseline ref") {
+		t.Errorf("failure must name the baseline ref problem:\n%s", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		ran, _ := os.ReadFile(marker)
+		t.Errorf("sudo/docker ran before the ref check failed: %s", ran)
 	}
 }
 
