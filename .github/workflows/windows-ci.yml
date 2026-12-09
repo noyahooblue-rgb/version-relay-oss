@@ -125,7 +125,13 @@ jobs:
           $ErrorActionPreference = "Stop"
           $smoke = Join-Path $env:RUNNER_TEMP "vr-smoke"
           $root = Join-Path $smoke "root"
-          $ver = Join-Path $root "DEMO-演示项目\DEMO-BATCH-001\正式版本\V1.0.0-demo"
+          # One fixture path drives both the folder on disk and the
+          # request URLs (segment-wise percent-encoding), so a fixture
+          # rename can never leave a hand-encoded URL behind.
+          $fixtureRel = "DEMO-演示项目/DEMO-BATCH-001/正式版本/V1.0.0-demo"
+          $ver = Join-Path $root ($fixtureRel -replace '/', '\')
+          $relUrl = (($fixtureRel -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+          Write-Host "smoke fixture URL path: $relUrl"
           New-Item -ItemType Directory -Force -Path $ver | Out-Null
           Set-Content -Path (Join-Path $ver "app.bin") -Value "fake-app-binary" -Encoding utf8
           Set-Content -Path (Join-Path $ver "说明.txt") -Value "虚构说明" -Encoding utf8
@@ -165,9 +171,9 @@ jobs:
             Write-Host "health: $healthBody"
             $page = Invoke-WebRequest -Uri "http://127.0.0.1:18741/browse/" -UseBasicParsing
             if ($page.StatusCode -ne 200) { throw "browse root not 200" }
-            $range = Invoke-WebRequest -Uri "http://127.0.0.1:18741/dl/%E6%B5%B7%E5%A4%96%E7%BD%91%E9%93%B6/DEMO-BATCH-001/%E6%AD%A3%E5%BC%8F%E7%89%88%E6%9C%AC/V1.0.0-demo/app.bin" -Headers @{ Range = "bytes=0-3" } -UseBasicParsing
+            $range = Invoke-WebRequest -Uri "http://127.0.0.1:18741/dl/$relUrl/app.bin" -Headers @{ Range = "bytes=0-3" } -UseBasicParsing
             if ($range.StatusCode -ne 206) { throw "range download not 206 (got $($range.StatusCode))" }
-            $zip = Invoke-WebRequest -Uri "http://127.0.0.1:18741/zip/%E6%B5%B7%E5%A4%96%E7%BD%91%E9%93%B6/DEMO-BATCH-001/%E6%AD%A3%E5%BC%8F%E7%89%88%E6%9C%AC/V1.0.0-demo" -UseBasicParsing
+            $zip = Invoke-WebRequest -Uri "http://127.0.0.1:18741/zip/$relUrl" -UseBasicParsing
             if ($zip.StatusCode -ne 200 -or $zip.Headers["Content-Type"] -notmatch "zip") { throw "folder zip failed" }
             Write-Host "smoke: browse 200, range 206, zip ok"
           } finally {
