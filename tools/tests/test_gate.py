@@ -433,6 +433,17 @@ class Identity(unittest.TestCase):
         for e in bad:
             self.assertFalse(check_identity.is_noreply(e), e)
 
+    def test_the_workflow_judges_the_pr_commits_not_githubs_test_merge(self) -> None:
+        # On pull_request the checkout is GitHub's synthetic test merge, authored by the account
+        # that owns the PR; it is not published unless merged that way. The identity step must
+        # judge the PR head's history (passed through env, never interpolated into the script).
+        wf = (TOOLS.parent / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
+        wf = wf.replace("\r\n", "\n")
+        step = wf[wf.index("name: Commit identities"):]
+        self.assertIn("HEAD_SHA: ${{ github.event.pull_request.head.sha }}", step)
+        self.assertIn('--rev "${HEAD_SHA:-HEAD}"', step)
+        self.assertNotIn("run: python3 tools/check_identity.py .\n", step)
+
     def test_history_with_a_personal_address_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
