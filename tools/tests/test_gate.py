@@ -398,6 +398,15 @@ class KeywordScanEncodedForms(unittest.TestCase):
         for no in range(1, len(forms) + 1):
             self.assertIn(f"ci/smoke.yml:{no}: system", out.stdout)
 
+    def test_mixed_ascii_keyword_is_found_with_only_its_non_ascii_part_escaped(self) -> None:
+        self.kw.write_text("system\tDEMO-虚构\n", encoding="utf-8")
+        u = "".join(f"\\u{ord(c):04x}" for c in "虚构")
+        x = "".join(f"\\x{b:02x}" for b in "虚构".encode())
+        self._track("a.json", f'{{"p": "DEMO-{u}"}}\n"DEMO-{x}"\n')
+        out = self._run()
+        self.assertIn("a.json:1: system", out.stdout)
+        self.assertIn("a.json:2: system", out.stdout)
+
     def test_a_space_in_a_keyword_is_matched_percent_encoded_too(self) -> None:
         self._track("a.md", "see /x/Acme%20Corp/y\n")
         out = self._run()

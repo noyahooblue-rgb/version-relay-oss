@@ -2,7 +2,9 @@
 
 The list lives outside the checkout; its path is given in VR_GATE_KEYWORDS_FILE. One keyword per
 line, optionally ``category<TAB>keyword``; blank lines and lines starting with # are ignored.
-Matching is case-insensitive, over every tracked file (content and path).
+Matching is case-insensitive, over every tracked file (content and path). Each keyword is also
+matched in its encoded forms: percent-encoded UTF-8 (URLs), \\uXXXX and \\xXX escapes (JSON, Go,
+JS, Python strings) and HTML numeric entities. All forms of one keyword count as one hit per line.
 
 Output is ``file:line: category`` only. Neither the keyword nor the matching text is printed, so
 the result can be pasted anywhere. Every path is printed with ALL keywords of the list masked.
@@ -17,6 +19,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -38,6 +41,26 @@ def load_keywords(path: Path) -> list[tuple[str, str]]:
         if keyword:
             out.append((category.strip() or "keyword", keyword))
     return out
+
+
+def encoded_forms(keyword: str) -> list[str]:
+    """The keyword plus the encoded spellings it takes inside URLs, string literals and HTML."""
+    forms = {keyword, quote(keyword, safe=""), quote(keyword, safe="-._~")}
+    if any(ord(c) > 127 for c in keyword):
+        def u_escape(c: str) -> str:  # BMP and surrogate pairs alike
+            b = c.encode("utf-16-be")
+            return "".join(f"\\u{int.from_bytes(b[i : i + 2], 'big'):04x}" for i in range(0, len(b), 2))
+
+        forms.add("".join(c if ord(c) < 128 else u_escape(c) for c in keyword))
+        forms.add("".join(u_escape(c) for c in keyword))
+        forms.add("".join(c if ord(c) < 128 else "".join(f"\\x{b:02x}" for b in c.encode()) for c in keyword))
+        forms.add("".join(c if ord(c) < 128 else f"&#{ord(c)};" for c in keyword))
+        forms.add("".join(c if ord(c) < 128 else f"&#x{ord(c):x};" for c in keyword))
+    return sorted(forms, key=len, reverse=True)
+
+
+def keyword_pattern(keyword: str) -> re.Pattern[str]:
+    return re.compile("|".join(re.escape(f) for f in encoded_forms(keyword)), re.IGNORECASE)
 
 
 def mask_all(text: str, patterns: list[tuple[str, re.Pattern[str]]]) -> str:
@@ -67,7 +90,7 @@ def main(argv: list[str]) -> int:
     if not keywords:
         print("keyword_scan: the keyword list is empty; refusing to report 'clean'", file=sys.stderr)
         return 2
-    patterns = [(cat, re.compile(re.escape(kw), re.IGNORECASE)) for cat, kw in keywords]
+    patterns = [(cat, keyword_pattern(kw)) for cat, kw in keywords]
     rels = tracked_files(root)
     blobs = staged_blobs(root, rels) if staged else {}
     hits = 0
