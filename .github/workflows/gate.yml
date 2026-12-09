@@ -1,0 +1,41 @@
+name: gate
+
+# Publication gate: runs on every push and pull request. No secrets, read-only token, actions
+# pinned to commits. It judges exactly what is tracked in git, i.e. what would be published.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gate self-tests (adversarial)
+        run: python3 -m unittest discover -s tools/tests -v
+      - name: Gate over the tracked tree
+        run: python3 tools/gate.py .
+      # The whole checked-out history is judged. On pull_request that checkout is GitHub's
+      # synthetic test merge, authored by the PR owner's account: check_identity exempts that
+      # one commit only if GitHub committed it AND it is exactly this event's merge of base and
+      # head (see tools/check_identity.py). Event values reach the script through env only.
+      - name: Commit identities are GitHub noreply addresses
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_MERGE: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 tools/check_identity.py . --pr-merge "$PR_MERGE" --pr-base "$PR_BASE" --pr-head "$PR_HEAD"
+          else
+            python3 tools/check_identity.py .
+          fi

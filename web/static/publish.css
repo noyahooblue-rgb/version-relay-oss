@@ -1,0 +1,301 @@
+
+/* ==========================================================================
+   publish.css —— 发布页（类型层页，契约 §1）与未登录发布页（§4）专属样式
+   0.8.2 界面批次第 1 页。只在 browse.html 的类型层模式下加载
+   （{{if and .IsLayerDir .TypeNameValid}}），其他层级不受影响。
+   依赖 tokens.css + app.css；规则同 app.css：过渡只动 transform / opacity，
+   backdrop-filter 只在 .glass 上。来源：原型 v2 publish / publish-anon 页内样式。
+   ========================================================================== */
+
+/* ---------- P1 Hero ---------- */
+.hero { padding: var(--sp-6) var(--sp-6) 0; margin-top: var(--sp-4); }
+.hero-main { display: flex; align-items: flex-start; gap: var(--sp-4); flex-wrap: wrap; }
+.hero-id { min-width: 0; }
+.hero .eyebrow { font-size: var(--fs-13); color: var(--text-2); }
+.hero h1 { font-size: var(--fs-28); font-weight: var(--fw-semibold); line-height: 1.2; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.hero .actions { margin-left: auto; display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.hero .actions .menu { min-width: 248px; }
+.hero-stats { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: var(--sp-5) 0 0; padding: 0 0 var(--sp-4); align-items: flex-end; }
+.hero-stats > div { display: flex; flex-direction: column; }
+.hero-stats dt { font-size: var(--fs-12); color: var(--text-2); }
+.hero-stats dd { margin: 2px 0 0; font-size: var(--fs-17); font-weight: var(--fw-semibold); }
+.hero-stats dd.hero-muted { font-weight: var(--fw-medium); }
+.hero-more { margin-left: auto; }
+.hero-more summary { list-style: none; cursor: pointer; font-size: var(--fs-13); color: var(--text-2); display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 8px; }
+.hero-more summary::-webkit-details-marker { display: none; }
+.hero-more summary:hover { background: var(--bg-hover); }
+.hero-more summary .chev { transition: transform var(--dur-s) var(--ease-enter); }
+.hero-more[open] summary .chev { transform: rotate(90deg); }
+.hero-detail { display: flex; flex-wrap: wrap; gap: 6px 28px; font-size: var(--fs-13); color: var(--text-2); padding: 0 0 var(--sp-4); }
+.hero-detail:not([hidden]) { animation: fade-in var(--dur-s) var(--ease-enter) both; }
+.hero-detail b { color: var(--text-1); font-weight: var(--fw-medium); }
+.hero .steps { padding: var(--sp-4) 0 var(--sp-3); border-top: 1px solid var(--line); }
+.hero .step { border-radius: 10px; }
+.hero .step:focus-visible { box-shadow: var(--focus-ring); }
+.hero .seal-note { margin: 0 0 var(--sp-6); }
+.hero-msgs { padding: 0 0 var(--sp-4); display: flex; flex-direction: column; gap: 4px; }
+.hero-msgs .msg:empty { display: none; }
+.hero-msgs:not(:has(.msg:not(:empty))) { padding: 0; }
+
+/* P6 封版进度条 */
+.sealbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 12px; margin-bottom: var(--sp-4);
+  background: color-mix(in srgb, var(--c-progress) 9%, var(--bg-card-sub)); font-size: var(--fs-13); }
+.sealbar b { color: var(--ink-progress); font-weight: var(--fw-semibold); }
+
+/* 未登录说明条 */
+.anon-note p { line-height: 1.5; }
+
+/* ---------- P3 版本文件夹卡（grid-3） ---------- */
+.vf-card { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+/* 卡片同时带 .jrow（走查脚本按 .jrow 找卡片）：统一用卡片圆角与内边距 */
+.vf-card.jrow { border-radius: var(--r-card); padding: var(--sp-4); gap: var(--sp-3); }
+.vf-card header { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.vf-card h3 { font-size: var(--fs-17); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.vf-card .meta { font-size: var(--fs-13); color: var(--text-2); }
+.vf-card header .cap { flex: none; max-width: 52%; overflow: hidden; text-overflow: ellipsis; }
+.vf-card .secondary { font-size: var(--fs-12); color: var(--text-2); display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.vf-card .why-off { font-size: var(--fs-12); color: var(--text-2); display: flex; gap: 6px; align-items: center; margin: 0; }
+.vf-card .why-off .i { color: var(--ink-pending); }
+.vf-card footer { display: flex; align-items: center; gap: var(--sp-2); margin-top: auto; padding-top: var(--sp-1); flex-wrap: wrap; }
+.vf-card .push-right, .push-right { margin-left: auto; }
+.vf-card.is-extra { background: color-mix(in srgb, var(--c-extra) 5%, var(--bg-card)); }
+.vf-card.vf-skel { min-height: 132px; justify-content: center; }
+.vf-body { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.vf-body:empty { display: none; }
+.vf-card .stage { grid-template-columns: 64px minmax(0, 1fr) auto; }
+.vf-empty { grid-column: 1 / -1; }
+#jfrog-lasttask { margin-top: var(--sp-4); }
+#jfrog-strip:not(:empty) { margin-bottom: var(--sp-3); }
+.path { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 6px 6px 10px; border-radius: 10px; background: var(--bg-card-sub); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+.path .mono { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path .lbl { font-size: var(--fs-12); color: var(--text-2); flex: none; }
+.inline-block { padding: 10px 12px; border-radius: 12px; font-size: var(--fs-13); background: color-mix(in srgb, var(--c-danger) 7%, var(--bg-card)); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.inline-block p { line-height: 1.5; }
+.inline-block .clean-path { padding: 6px 6px 6px 10px; flex-wrap: wrap; }
+.inline-block .clean-path .mono { font-size: 13px; min-width: 0; }
+.recheck-row { gap: 6px 10px; }
+.vf-card .detail .grp { grid-template-columns: 1fr; }
+.mm-more { padding: 0 12px 12px; gap: 8px; }
+
+/* 历史记录折叠区（§0.5：标题带 N、默认收起、纯文字、无按钮） */
+.history-fold > summary { min-height: 44px; }
+.hist-list { padding: 0 12px 10px; }
+.hist-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto; gap: 4px 16px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--fs-13); }
+.hist-row:first-child { border-top: 0; }
+.hist-name { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.hist-result { color: var(--text-2); }
+.hist-time { color: var(--text-2); white-space: nowrap; font-size: var(--fs-12); }
+
+/* 历史封版记录弹窗 */
+.hist { display: flex; flex-direction: column; max-height: 360px; overflow: auto; margin: 0 -8px; }
+.hist .it { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 8px; border-top: 1px solid var(--line); font-size: var(--fs-13); align-items: start; }
+.hist .it:first-child { border-top: 0; }
+.hist .it .dot { margin-top: 5px; }
+
+/* ---------- P4 JFrog 面板（玻璃 sheet） ---------- */
+.sheet-body { gap: 8px; }
+.prow { position: relative; padding: 12px 16px; border-radius: 16px; background: var(--bg-card); box-shadow: var(--shadow-card), var(--card-edge); display: flex; flex-direction: column; gap: 8px; }
+.prow::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c-danger) 38%, transparent); opacity: 0; }
+.prow.is-blocked::after { opacity: 1; }
+.prow header { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.prow h3 { font-size: var(--fs-15); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.prow .facts { font-size: var(--fs-12); color: var(--text-2); display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.prow .why-off { font-size: var(--fs-12); color: var(--text-2); display: flex; gap: 6px; align-items: center; }
+.prow .why-off .i { color: var(--ink-primary); }
+.prow .stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; }
+.task-total { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 4px 2px 6px; font-size: var(--fs-13); }
+.sum { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-13); min-width: 0; }
+.sum b { font-size: var(--fs-15); color: var(--text-1); font-weight: var(--fw-semibold); }
+.sum .warn { color: var(--ink-danger); display: flex; align-items: center; gap: 6px; }
+.pre { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--text-2); min-height: 20px; }
+
+/* ---------- 窄屏（390 等）：单列、步骤条两行、Hero 操作换行 ---------- */
+@media (max-width: 720px) {
+  .hero { padding: var(--sp-5) var(--sp-4) 0; }
+  .hero .actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .hero-stats { gap: 8px 24px; }
+  .hero .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--sp-3); }
+  .hero .step .line { display: none; }
+  .hist-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .hist-row .hist-result { grid-column: 1 / -1; }
+  .sheet-head, .sheet-body, .sheet-foot { padding-left: var(--sp-4); padding-right: var(--sp-4); }
+  .vf-card header .cap { max-width: 60%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-detail:not([hidden]) { animation: none; }
+  .hero-more summary .chev { transition: none; }
+}
+
+/* ===================================================================   0.8.3 第二批（界面布局 7 项 + 第一批跟进）发布页专属规则
+   最初暂放 app.css 末尾（以 #jfrog-detail / #layer-hero 限定作用域），
+   集成时原样归位至此；同批的 .page-head / .upload-wrap 两组因版本文件夹页、
+   浏览页也要用（那两页不加载本文件），留在 app.css。
+   ========================================================================== */
+
+/* #2 发布页 hero 标题区不换行（与 app.css 中 .page-head 同批，≤900px 恢复换行） */
+@media (min-width: 901px) {
+  #layer-hero .hero-main { flex-wrap: nowrap; }
+  #layer-hero .hero-main > .actions { flex: none; flex-wrap: nowrap; }
+}
+
+/* 计数口径说明（明细区头部一行，只出现一次） */
+.mm-legend { padding: 0 12px 8px; font-size: var(--fs-12); line-height: 1.5; color: var(--text-2); }
+
+/* #3 / #16 发布页版本文件夹卡：左上角勾选框；勾选只靠勾选框 + 底色淡变
+   （::before 主色 6%，opacity 200ms），蓝色描边只给键盘焦点（components.md §6）。 */
+#jfrog-detail .vf-card { isolation: isolate; }
+#jfrog-detail .vf-card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: color-mix(in srgb, var(--c-primary) 6%, transparent); opacity: 0; transition: opacity var(--dur-s-out) var(--ease-exit); }
+#jfrog-detail .vf-card.is-picked::before { opacity: 1; transition: opacity var(--dur-s) var(--ease-enter); }
+#jfrog-detail .vf-card:has(> header .check input:focus-visible) { box-shadow: var(--shadow-card), var(--card-edge), 0 0 0 2px var(--c-primary); }
+#jfrog-detail .vf-card > header .check { margin-right: 2px; }
+/* #4 卡片底部的低调删除：与常用按钮之间隔一个按钮宽（components.md §1） */
+#jfrog-detail .vf-card footer .vf-del { margin-left: var(--sp-10); }
+/* C 「等待上传」：一行说明，不画进度条 */
+#jfrog-detail .vf-wait { display: flex; gap: 6px; align-items: center; margin: 0; font-size: var(--fs-12); color: var(--text-2); }
+#jfrog-detail .vf-wait .i { color: var(--ink-idle); flex: none; }
+
+/* #3 区块头选择栏（原型 .sel-bar）：已选 / 可选 · 全选可上传的；上传进行中为锁定说明 */
+.sel-bar { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; min-height: 32px; font-size: var(--fs-13); color: var(--text-2); }
+.sel-bar .lock-note { display: inline-flex; gap: 6px; align-items: center; color: var(--ink-progress); font-weight: var(--fw-medium); }
+#jfrog-box .section-head { align-items: center; }
+
+/* #6 新手提示条（原型 .hero .hint-line） */
+#layer-hero #first-hint { margin-bottom: var(--sp-4); }
+@media (prefers-reduced-motion: reduce) {
+  #jfrog-detail .vf-card::before { transition: none; }
+}
+/* ---------- 0.8.3 第三批 #12：未登录发布页卡片的主要文件（原型 publish-anon .vf-card .files） ---------- */
+.vf-card .vf-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-13); min-width: 0; }
+.vf-card .vf-files li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vf-card .vf-files .tile { width: 24px; height: 24px; border-radius: 7px; }
+.vf-card .vf-files .tile .i { width: 15px; height: 15px; }
+.vf-card .vf-files .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-card .vf-files .sz { margin-left: auto; flex: none; color: var(--text-2); }
+
+/* ---------- 0.8.3 收尾批 #4：上传中的版本文件夹卡——上传 / 核对两条进度（原型 publish cardBody .stage） ---------- */
+.vf-card .vf-run { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.vf-card .vf-stages { display: flex; flex-direction: column; gap: 6px; }
+.vf-card .vf-stages .stage { grid-template-columns: 32px minmax(0, 1fr) minmax(44px, auto); }
+.vf-card .vf-cur .mono { font-size: var(--fs-12); overflow-wrap: anywhere; }
+/* 「核对」等待态标签：公共 .stage.wait .k 用 --text-3（浅 3.21 / 深 3.57，不到 AA），卡片上是必读信息，改用 --text-2 */
+.vf-card .vf-stages .stage.wait .k { color: var(--text-2); }
+
+/* ---------- 0.8.4 #2：拦截卡默认折叠明细——只显结论句 +「展开明细」，展开后为 0.8.3 原样的拦截区块 ---------- */
+.blk-fold { border-radius: 12px; background: color-mix(in srgb, var(--c-danger) 7%, var(--bg-card)); min-width: 0; }
+.blk-fold > summary { list-style: none; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; cursor: pointer;
+  font-size: var(--fs-13); line-height: 1.45; }
+.blk-fold > summary::-webkit-details-marker { display: none; }
+.blk-fold > summary:hover { background: color-mix(in srgb, var(--c-danger) 4%, transparent); }
+.blk-fold .blk-sum { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 6px; color: var(--text-1); font-weight: var(--fw-medium); }
+.blk-fold .blk-sum > .i { flex: none; color: var(--ink-danger); margin-top: calc(.725em - 8px); }
+.blk-fold .blk-t { min-width: 0; overflow-wrap: anywhere; }
+.blk-fold .blk-tog { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--ink-primary); font-weight: var(--fw-medium); white-space: nowrap; }
+.blk-fold .blk-tog .chev { transition: transform var(--dur-s) var(--ease-enter); }
+.blk-fold[open] .blk-tog .chev { transform: rotate(90deg); }
+.blk-fold .when-open, .blk-fold[open] .when-closed { display: none; }
+.blk-fold[open] .when-open { display: inline; }
+/* 展开后：区块内容与 0.8.3 相同；底色已由外层承担，内层不再叠一层 */
+.blk-fold > .inline-block { background: none; padding: 0 12px 12px; }
+.blk-fold[open] > .inline-block { animation: fade-in var(--dur-m) var(--ease-enter); }
+/* 0.8.4 #1：明细摘要改为顶端对齐后，历史记录折叠区（44px 行高）上下内边距随之对称 */
+.history-fold > summary { padding-top: 12px; padding-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .blk-fold .blk-tog .chev { transition: none; }
+  .blk-fold[open] > .inline-block { animation: none; }
+}
+
+/* N9-07: version card diff conclusion pill (Apple-style, tokens.css tinted palette) */
+.vf-diff-bar {
+  display: block;
+  margin: 8px 0 4px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-decoration: none;
+  color: var(--ink-2, #2d3a4f);
+  background: var(--surface-2, #eef3fa);
+  border: 1px solid rgba(0, 113, 227, 0.14);
+  transition: background .15s ease, border-color .15s ease;
+}
+a.vf-diff-bar:hover {
+  background: rgba(0, 113, 227, 0.10);
+  border-color: rgba(0, 113, 227, 0.30);
+}
+.vf-diff-bar[data-sql-change="1"] {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #8a4b00;
+  font-weight: 600;
+}
+a.vf-diff-bar[data-sql-change="1"]:hover {
+  background: rgba(245, 158, 11, 0.24);
+}
+.vf-diff-bar.is-pending {
+  background: rgba(0, 113, 227, 0.08);
+  color: var(--accent, #0071e3);
+}
+.vf-diff-bar.is-error {
+  background: rgba(217, 45, 32, 0.10);
+  border-color: rgba(217, 45, 32, 0.28);
+  color: #b42318;
+}
+
+/* N9-08 / N9-09 One-Click Publish & Cleanup Sheet (tokens.css semantics) */
+.vr-oneclick-bar {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-md, 12px);
+  background: var(--bg-elevated, var(--surface));
+  border: 1px solid var(--sep);
+}
+.vr-oneclick-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vr-pub-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--fill-quaternary, rgba(0, 122, 255, 0.08));
+  color: var(--label-secondary, var(--ink-2));
+}
+.vr-pub-pill[data-state="publishing"] {
+  background: color-mix(in srgb, var(--accent, #007aff) 14%, transparent);
+  color: var(--accent, #007aff);
+}
+.vr-pub-pill[data-state="published"],
+.vr-pub-pill[data-state="sealed"] {
+  background: color-mix(in srgb, var(--green, #34c759) 14%, transparent);
+  color: var(--green, #248a3d);
+}
+.vr-pub-pill[data-state="needs_action"] {
+  background: color-mix(in srgb, var(--orange, #ff9500) 16%, transparent);
+  color: var(--orange, #c96a00);
+}
+.vr-cleanup-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sep);
+}
+.vr-cleanup-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.vr-cleanup-pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--fill-quaternary, rgba(0, 122, 255, 0.05));
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}

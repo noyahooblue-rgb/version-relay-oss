@@ -1,0 +1,356 @@
+(function () {
+  var C = window.VRC || (window.VRC = {});
+  var cfg = window.__VR_PKG__ || {};
+  if (!cfg.enabled) return;
+
+  var ARCHIVE_RE = /\.(zip|jar|war|ear|exe)$/i;
+  var curRel = "";
+  var curDir = "";
+  var curEntries = [];
+  var searchTimer = null;
+  var statusTimer = null;
+
+  var backdrop = null;
+  var titleEl = null;
+  var crumbsEl = null;
+  var searchInput = null;
+  var progressEl = null;
+  var progressTxt = null;
+  var progressFill = null;
+  var warnEl = null;
+  var listEl = null;
+  var previewHeadEl = null;
+  var previewBodyEl = null;
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  }
+
+  function highlightText(raw, lang) {
+    var esc = C.esc(raw || "");
+    if (!lang || lang === "txt" || lang === "log" || lang === "csv") {
+      return esc;
+    }
+    if (lang === "sql") {
+      return esc
+        .replace(/(--[^\n]*)/g, '<span class="pkg-hl-com">$1</span>')
+        .replace(/\b(SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|ALTER|TABLE|ADD|COLUMN|PRIMARY|KEY|DEFAULT|AND|OR|ORDER|BY|GROUP|JOIN|LEFT|INNER|ON|AS|IN|IS|NOT|NULL)\b/gi, '<span class="pkg-hl-kw">$1</span>');
+    }
+    if (lang === "json") {
+      return esc
+        .replace(/(&quot;[^&]*?&quot;)\s*:/g, '<span class="pkg-hl-kw">$1</span>:')
+        .replace(/:\s*(&quot;[^&]*?&quot;)/g, ': <span class="pkg-hl-str">$1</span>')
+        .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="pkg-hl-num">$1</span>');
+    }
+    if (lang === "xml") {
+      return esc
+        .replace(/(&lt;!--[\s\S]*?--&gt;)/g, '<span class="pkg-hl-com">$1</span>')
+        .replace(/(&lt;\/?[A-Za-z0-9_:-]+)/g, '<span class="pkg-hl-kw">$1</span>');
+    }
+    if (lang === "yaml" || lang === "properties") {
+      return esc
+        .replace(/(^|\n)(\s*#[^\n]*)/g, '$1<span class="pkg-hl-com">$2</span>')
+        .replace(/(^|\n)([A-Za-z0-9_.-]+)(\s*[:=])/g, '$1<span class="pkg-hl-kw">$2</span>$3');
+    }
+    return esc;
+  }
+
+  function ensureModal() {
+    if (backdrop) return;
+    backdrop = document.createElement("div");
+    backdrop.className = "pkg-modal-backdrop";
+    backdrop.id = "pkg-modal-backdrop";
+    backdrop.hidden = true;
+    backdrop.innerHTML =
+      '<div class="pkg-modal" role="dialog" aria-modal="true" aria-label="包内浏览">' +
+        '<div class="pkg-head">' +
+          '<span class="pkg-head-title grow" id="pkg-title">包内浏览</span>' +
+          '<button type="button" class="btn btn-sm btn-ghost" id="pkg-close">关闭</button>' +
+        '</div>' +
+        '<div class="pkg-toolbar">' +
+          '<nav class="pkg-crumbs" id="pkg-crumbs" aria-label="包内路径"></nav>' +
+          '<div class="pkg-search-box">' +
+            '<input type="search" id="pkg-search" class="input" placeholder="跨层搜索文件名或类名（如 UserService.class）">' +
+          '</div>' +
+        '</div>' +
+        '<div class="pkg-progress" id="pkg-progress" hidden>' +
+          '<div id="pkg-progress-txt">正在建立包内索引…</div>' +
+          '<div class="pkg-progress-bar"><div class="pkg-progress-fill" id="pkg-progress-fill" style="width:10%"></div></div>' +
+        '</div>' +
+        '<div class="pkg-warn-bar" id="pkg-warn" hidden></div>' +
+        '<div class="pkg-body">' +
+          '<div class="pkg-list-pane" id="pkg-list"></div>' +
+          '<div class="pkg-preview-pane">' +
+            '<div class="pkg-preview-head" id="pkg-preview-head"><span class="muted t13">选择左侧文件查看预览或下载</span></div>' +
+            '<div class="pkg-preview-body" id="pkg-preview-body"><div class="muted t13">点击左侧任意文件即可预览文本 / PDF / 图片，或单独下载。</div></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(backdrop);
+
+    titleEl = document.getElementById("pkg-title");
+    crumbsEl = document.getElementById("pkg-crumbs");
+    searchInput = document.getElementById("pkg-search");
+    progressEl = document.getElementById("pkg-progress");
+    progressTxt = document.getElementById("pkg-progress-txt");
+    progressFill = document.getElementById("pkg-progress-fill");
+    warnEl = document.getElementById("pkg-warn");
+    listEl = document.getElementById("pkg-list");
+    previewHeadEl = document.getElementById("pkg-preview-head");
+    previewBodyEl = document.getElementById("pkg-preview-body");
+
+    document.getElementById("pkg-close").addEventListener("click", closeModal);
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) closeModal();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && backdrop && !backdrop.hidden) closeModal();
+    });
+    searchInput.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      var q = searchInput.value.trim();
+      if (!q) {
+        loadTree(curRel, curDir);
+        return;
+      }
+      searchTimer = setTimeout(function () { runSearch(q); }, 180);
+    });
+  }
+
+  function closeModal() {
+    clearInterval(statusTimer);
+    if (backdrop) backdrop.hidden = true;
+  }
+
+  function renderCrumbs(dir) {
+    var html = '<button type="button" class="pkg-crumb-btn" data-pkg-dir="">根目录</button>';
+    if (dir) {
+      var acc = "";
+      var segs = dir.split("/");
+      for (var i = 0; i < segs.length; i++) {
+        var seg = segs[i];
+        if (!seg) continue;
+        if (seg.slice(-1) === "!") {
+          acc = acc ? (acc + "/" + seg) : seg;
+          var label = seg.slice(0, -1);
+          html += '<span class="pkg-crumb-sep">›</span><button type="button" class="pkg-crumb-btn" data-pkg-dir="' + C.esc(acc.slice(0, -1)) + '">' + C.esc(label) + '</button>';
+        } else {
+          if (acc && acc.slice(-1) === "!") {
+            acc = acc + "/" + seg;
+          } else {
+            acc = acc ? (acc + "/" + seg) : seg;
+          }
+          html += '<span class="pkg-crumb-sep">›</span><button type="button" class="pkg-crumb-btn" data-pkg-dir="' + C.esc(acc) + '">' + C.esc(seg) + '</button>';
+        }
+      }
+    }
+    crumbsEl.innerHTML = html;
+    crumbsEl.querySelectorAll("[data-pkg-dir]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        searchInput.value = "";
+        loadTree(curRel, btn.getAttribute("data-pkg-dir") || "");
+      });
+    });
+  }
+
+  function renderRows(entries, isSearch) {
+    curEntries = entries || [];
+    if (!curEntries.length) {
+      listEl.innerHTML = '<div class="muted t13" style="padding:16px">' + (isSearch ? "未找到匹配的包内文件或类名" : "当前目录为空") + '</div>';
+      return;
+    }
+    var html = "";
+    curEntries.forEach(function (item, idx) {
+      var icon = item.is_dir ? "📁" : (item.is_archive ? "📦" : "📄");
+      var badge = "";
+      if (item.not_expanded) {
+        badge = '<span class="pkg-badge pkg-badge-warn" title="' + C.esc(item.not_expanded_reason || "这里没展开") + '">这里没展开</span>';
+      } else if (item.is_archive && item.expanded) {
+        badge = '<span class="pkg-badge pkg-badge-info">嵌套包</span>';
+      }
+      var sub = isSearch ? '<span class="pkg-row-sub mono">' + C.esc(item.path) + '</span>' : '';
+      var dlBtn = "";
+      if (!item.is_dir && !item.blocked && item.download_url) {
+        dlBtn = '<a class="btn btn-sm btn-ghost pkg-row-dl" href="' + C.esc(item.download_url) + '" download title="只下载此文件（不解压整包）">下载</a>';
+      }
+      html += '<div class="pkg-row" data-pkg-idx="' + idx + '">' +
+        '<span>' + icon + '</span>' +
+        '<span class="pkg-row-name">' + C.esc(item.name) + sub + '</span>' +
+        badge +
+        '<span class="pkg-row-size">' + (item.is_dir ? "" : C.esc(fmtBytes(item.size))) + '</span>' +
+        dlBtn +
+      '</div>';
+    });
+    listEl.innerHTML = html;
+    listEl.querySelectorAll(".pkg-row-dl").forEach(function (a) {
+      a.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    });
+    listEl.querySelectorAll("[data-pkg-idx]").forEach(function (row) {
+      row.addEventListener("click", function () {
+        var idx = parseInt(row.getAttribute("data-pkg-idx"), 10);
+        var item = curEntries[idx];
+        if (!item) return;
+        listEl.querySelectorAll(".pkg-row.active").forEach(function (el) { el.classList.remove("active"); });
+        row.classList.add("active");
+        if (item.is_dir || (item.is_archive && item.expanded)) {
+          searchInput.value = "";
+          loadTree(curRel, item.path);
+          return;
+        }
+        if (item.not_expanded || item.blocked) {
+          previewHeadEl.innerHTML = '<span class="semibold">' + C.esc(item.name) + '</span><span class="pkg-badge pkg-badge-warn">这里没展开</span>';
+          previewBodyEl.innerHTML = '<div class="banner" data-tone="pending"><p>' + C.esc(item.not_expanded_reason || "这里没展开：触发安全或嵌套层数限制") + '</p></div>';
+          return;
+        }
+        loadPreview(item);
+      });
+    });
+  }
+
+  function pollStatus(rel) {
+    clearInterval(statusTimer);
+    statusTimer = setInterval(function () {
+      C.getJSON("/api/pkg/status?path=" + encodeURIComponent(rel)).then(function (st) {
+        if (!st || st.state !== "building") {
+          progressEl.hidden = true;
+          clearInterval(statusTimer);
+          return;
+        }
+        progressEl.hidden = false;
+        progressTxt.textContent = st.message || "正在建立包内索引…";
+        progressFill.style.width = (st.percent || 15) + "%";
+      }, function () {
+        clearInterval(statusTimer);
+      });
+    }, 350);
+  }
+
+  function loadTree(rel, dir) {
+    curRel = rel;
+    curDir = dir || "";
+    titleEl.textContent = "包内浏览 · " + rel;
+    renderCrumbs(curDir);
+    listEl.innerHTML = '<div class="muted t13" style="padding:16px">正在读取包内目录…</div>';
+    pollStatus(rel);
+
+    C.getJSON("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir)).then(function (resp) {
+      clearInterval(statusTimer);
+      progressEl.hidden = true;
+      if (resp.warnings && resp.warnings.length) {
+        warnEl.hidden = false;
+        warnEl.textContent = resp.warnings.join("；");
+      } else {
+        warnEl.hidden = true;
+      }
+      renderRows(resp.entries || [], false);
+    }, function (err) {
+      clearInterval(statusTimer);
+      progressEl.hidden = true;
+      listEl.innerHTML = '<div class="muted t13" style="padding:16px;color:var(--ink-danger)">' + C.esc((err && err.message) ? err.message : "读取包内目录失败") + '</div>';
+    });
+  }
+
+  function runSearch(q) {
+    listEl.innerHTML = '<div class="muted t13" style="padding:16px">正在跨层搜索…</div>';
+    C.getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q)).then(function (resp) {
+      renderRows(resp.hits || [], true);
+    }, function (err) {
+      listEl.innerHTML = '<div class="muted t13" style="padding:16px;color:var(--ink-danger)">' + C.esc((err && err.message) ? err.message : "搜索失败") + '</div>';
+    });
+  }
+
+  function loadPreview(item) {
+    previewHeadEl.innerHTML = '<span class="semibold mono" style="word-break:break-all">' + C.esc(item.path) + '</span>';
+    previewBodyEl.innerHTML = '<div class="muted t13">正在加载预览…</div>';
+
+    C.getJSON("/api/pkg/preview?path=" + encodeURIComponent(curRel) + "&inner=" + encodeURIComponent(item.path)).then(function (pv) {
+      var actions = '';
+      if (pv.download_url) {
+        actions += '<a class="btn btn-sm btn-primary" href="' + C.esc(pv.download_url) + '">下载完整文件</a>';
+      }
+      if (pv.permalink) {
+        actions += '<button type="button" class="btn btn-sm" id="pkg-copy-link">复制永久链接</button>';
+      }
+      var badges = '';
+      if (pv.encoding) {
+        badges += '<span class="pkg-badge pkg-badge-info">' + C.esc(pv.encoding) + '</span>';
+      }
+      if (pv.truncated) {
+        badges += '<span class="pkg-badge pkg-badge-warn">仅预览前 2MB</span>';
+      }
+      previewHeadEl.innerHTML =
+        '<span class="semibold mono grow" style="word-break:break-all">' + C.esc(pv.inner || item.path) + '</span>' +
+        badges + actions;
+
+      var copyBtn = document.getElementById("pkg-copy-link");
+      if (copyBtn && pv.permalink) {
+        copyBtn.addEventListener("click", function () {
+          var full = window.location.origin + pv.permalink;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(full).then(function () {
+              if (C.toast) C.toast("已复制永久链接");
+            });
+          }
+        });
+      }
+
+      if (!pv.previewable) {
+        previewBodyEl.innerHTML = '<div class="banner" data-tone="primary"><p>' + C.esc(pv.reason || "暂不支持此文件类型预览，请下载查看") + '</p></div>';
+        return;
+      }
+      if (pv.kind === "pdf") {
+        previewBodyEl.innerHTML = '<iframe class="pkg-media-frame" src="' + C.esc(pv.inline_url) + '" title="' + C.esc(pv.name) + '"></iframe>';
+        return;
+      }
+      if (pv.kind === "image") {
+        previewBodyEl.innerHTML = '<img class="pkg-media-img" src="' + C.esc(pv.inline_url) + '" alt="' + C.esc(pv.name) + '">';
+        return;
+      }
+      var banner = pv.truncated
+        ? '<div class="banner" data-tone="pending" style="margin-bottom:10px"><p>文件较大（' + C.esc(fmtBytes(pv.total_bytes)) + '），仅预览前 2MB。如需完整内容请点击右上角「下载完整文件」。</p></div>'
+        : '';
+      previewBodyEl.innerHTML = banner + '<pre class="pkg-code">' + highlightText(pv.content || "", pv.language) + '</pre>';
+    }, function (err) {
+      previewBodyEl.innerHTML = '<div class="banner" data-tone="danger"><p>' + C.esc((err && err.message) ? err.message : "预览失败") + '</p></div>';
+    });
+  }
+
+  function openPackage(rel) {
+    ensureModal();
+    backdrop.hidden = false;
+    searchInput.value = "";
+    loadTree(rel, "");
+  }
+
+  function attachButtons() {
+    var links = document.querySelectorAll('a[href^="/dl/"]');
+    links.forEach(function (a) {
+      var href = a.getAttribute("href") || "";
+      var rel = decodeURIComponent(href.slice(4));
+      if (!ARCHIVE_RE.test(rel)) return;
+      var row = a.closest(".frow, tr");
+      if (!row || row.querySelector(".pkg-open-btn")) return;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm btn-tinted pkg-open-btn";
+      btn.textContent = "包内浏览";
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openPackage(rel);
+      });
+      var cell = row.querySelector(".ops, td:last-child") || a.parentNode;
+      if (cell) cell.appendChild(btn);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attachButtons);
+  } else {
+    attachButtons();
+  }
+})();

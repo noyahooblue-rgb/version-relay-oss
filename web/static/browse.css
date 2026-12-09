@@ -1,0 +1,61 @@
+
+/* ==========================================================================
+   browse.css —— 浏览页第 0–2 级（契约 §3：存储根 = 项目列表、项目 = 批次列表、
+   批次 = 类型层列表）专属样式。0.8.2 界面批次第一组。
+   只在 browse.html 的 {{if lt .Depth 3}} 时链入；发布页（第 3 级）、版本文件夹页
+   （第 4 级）及以下不受影响。依赖 tokens.css + app.css。
+   规则同 app.css：过渡只动 transform / opacity，backdrop-filter 只在 .glass 上。
+   全部选择器带页面专属前缀 .br-（或限定在 .br-* 之下），不覆盖公共选择器的全局规则。
+   来源：原型 v2 browse 页内样式（.proj-tile / .batch-card .types / .tag-new）。
+   ========================================================================== */
+
+/* 页头图标块：主色（原型 .proj-tile） */
+.br-head .br-tile { --_c: var(--c-primary); }
+
+/* 卡片：标题链接铺满整卡（components.md §6「可点的卡片」：上浮靠公共 .lift），
+   卡内按钮与类型层行抬到链接之上，各自可点 */
+.br-card { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.br-proj, .br-type { padding: var(--sp-5); }
+.br-card-head { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.br-card h3 { font-size: var(--fs-17); font-weight: var(--fw-semibold); line-height: 1.3; overflow-wrap: anywhere; }
+.br-batch h3 { font-size: var(--fs-22); }
+.br-link { color: var(--text-1); }
+.br-link:hover { text-decoration: none; }
+.br-proj .br-link::after, .br-type .br-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: 0; }
+.br-card .br-link:focus-visible { box-shadow: none; }
+.br-card:has(.br-link:focus-visible) { box-shadow: var(--shadow-card), var(--focus-ring); }
+.br-foot, .br-types, .br-stats .cap, .br-stats [tabindex] { position: relative; z-index: 1; }
+.br-stats { margin-top: 2px; font-size: var(--fs-13); color: var(--text-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.br-stats [data-stats]:empty, .br-seal:empty { display: none; }
+.br-foot { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: auto; }
+.br-foot .br-del { margin-left: auto; }
+
+/* 批次卡：内嵌类型层行（B1）+「最新」小标签（原型 .tag-new） */
+.br-types { display: flex; flex-direction: column; gap: 8px; }
+.br-types:empty { display: none; }
+.br-types .type-row .sub { display: block; }
+.br-types .type-row .cap { flex: none; }
+.br-new { margin-left: auto; flex: none; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--ink-primary);
+  padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--c-primary) 10%, transparent); }
+.br-note { font-size: var(--fs-12); color: var(--text-2); }
+/* 0.8.3 第三批 #9 / #10：类型行右侧胶囊组（封版 / 旧版封版 / 仅进行中·需处理时的 JFrog 胶囊）；
+   「N 个版本 · 大小」读到之前 .sub 为空，不占行高 */
+.br-caps { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 60%; }
+.br-types .type-row .sub:empty { display: none; }
+
+/* 类型卡：JFrog 汇总一行（纯文字，不按文案配色） */
+.br-jf { font-size: var(--fs-13); color: var(--text-2); position: relative; z-index: 1; }
+
+/* 手机只需能浏览和下载（components.md §8：手机上删除不出现，同文件行 .btn-del） */
+@media (max-width: 720px) {
+  .br-foot .br-del { display: none; }
+}
+
+/* 类型层行底色是 --bg-card-sub：行内封版胶囊的底改为以卡片白为基的淡色
+   （同 space.css .layer-sub .cap 的做法），danger「封版异常」浅色下 4.43:1 → ≥ 4.5:1 */
+.br-types .type-row .cap { background: color-mix(in srgb, var(--_c) 11%, var(--bg-card)); }
+
+/* B-1（设计一致性批）：页底拖放提示条，样式自原型 browse 页 .drop-hint 移植 */
+.drop-hint { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 16px; font-size: var(--fs-13); color: var(--text-2);
+  border: 1.5px dashed color-mix(in srgb, var(--c-primary) 30%, var(--line-strong)); background: color-mix(in srgb, var(--c-primary) 4%, transparent); }
+.drop-hint .tile { width: 36px; height: 36px; border-radius: 11px; }

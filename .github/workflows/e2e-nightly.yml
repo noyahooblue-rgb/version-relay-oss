@@ -1,0 +1,71 @@
+name: e2e-nightly
+
+# Real-Artifactory E2E (N9-01, live on PR to main, tag pushes, nightly,
+# and manual dispatch) + UI screenshot comparison (skeleton until N9-17).
+#
+# real-artifactory-e2e starts a fresh Artifactory OSS container, creates
+# a local generic repo and a Deploy/Read-only uploader account (verified
+# to have NO delete/overwrite/manage permissions), runs VersionRelay
+# through upload -> seal -> precheck -> JFrog upload -> verify -> recheck,
+# and archives the run record + permission-query output as CI artifacts.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "17 19 * * *" # nightly ≈ 03:17 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-artifactory-e2e:
+    name: real-artifactory-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.23"
+
+      - name: Run real Artifactory OSS E2E chain
+        env:
+          E2E_OUT_DIR: ${{ runner.temp }}/vr-e2e-artifacts
+        run: bash scripts/e2e/run_e2e_ci.sh
+
+      - name: Print permission-check proof and run record
+        if: always()
+        run: |
+          if [ -f "${{ runner.temp }}/vr-e2e-artifacts/permission-check.json" ]; then
+            echo "=== E2E Account Permission Query Output ==="
+            cat "${{ runner.temp }}/vr-e2e-artifacts/permission-check.json"
+          fi
+          if [ -f "${{ runner.temp }}/vr-e2e-artifacts/run-record.md" ]; then
+            echo "=== E2E Run Record ==="
+            cat "${{ runner.temp }}/vr-e2e-artifacts/run-record.md"
+          fi
+
+      - name: Archive E2E run record and artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-real-artifactory-record
+          path: ${{ runner.temp }}/vr-e2e-artifacts/
+          retention-days: 7
+
+  screenshot-compare:
+    name: screenshot-compare（未启用）
+    if: vars.VR_SCREENSHOT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Gap notice
+        run: |
+          echo "::warning::Skeleton job — self-diff screenshot comparison lands with N9-17 (0.9 batch 6)."
+          exit 1

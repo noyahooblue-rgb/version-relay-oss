@@ -1,0 +1,347 @@
+package web
+
+// N9-04 HTTP handlers: nested archive browsing, cross-level search,
+// single-file streaming download (with permalink), text/PDF/image preview,
+// and async index warming on seal.
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"version-relay/internal/access"
+	"version-relay/internal/pkgview"
+	"version-relay/internal/seal"
+)
+
+func (s *Server) isRelSealed(rel string) bool {
+	if s.seals == nil {
+		return false
+	}
+	layer, ok := seal.GoverningLayer(rel)
+	if !ok {
+		return false
+	}
+	return s.seals.LayerStatus(layer).State == seal.StateSealed
+}
+
+func (s *Server) writePkgErr(w http.ResponseWriter, err error, plain bool) {
+	status := http.StatusInternalServerError
+	msg := "读取压缩包失败"
+	switch {
+	case errors.Is(err, pkgview.ErrNotArchive):
+		status = http.StatusBadRequest
+		msg = "目标文件不是受支持的压缩包"
+	case errors.Is(err, pkgview.ErrInvalidInner):
+		status = http.StatusBadRequest
+		msg = "包内路径不合法"
+	case errors.Is(err, pkgview.ErrEntryNotFound):
+		status = http.StatusNotFound
+		msg = "包内文件不存在"
+	case errors.Is(err, pkgview.ErrDepthExceeded):
+		status = http.StatusBadRequest
+		msg = "超过最大嵌套层数上限，这里没展开"
+	case errors.Is(err, pkgview.ErrUnsafeArchive):
+		status = http.StatusForbidden
+		msg = err.Error()
+	default:
+		if os.IsNotExist(err) {
+			status = http.StatusNotFound
+			msg = "目标文件不存在"
+		}
+	}
+	if plain {
+		writePlainError(w, status, msg)
+		return
+	}
+	writeJSONError(w, status, msg)
+}
+
+func pkgPermalink(relPath, innerPath string) string {
+	relPath = strings.Trim(strings.ReplaceAll(relPath, "\\", "/"), "/")
+	segs := strings.Split(relPath, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return "/pkg/" + strings.Join(segs, "/") + "?inner=" + url.QueryEscape(innerPath)
+}
+
+// handlePkgStatus serves GET /api/pkg/status?path=<rel> (index build progress).
+func (s *Server) handlePkgStatus(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgBrowse, rel, false); !ok {
+		return
+	}
+	abs, fi, _, err := s.resolveRel(rel)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "目标文件不存在")
+		return
+	}
+	if fi.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	st := s.pkgIdx.Status(rel, abs, s.isRelSealed(rel))
+	writeJSON(w, http.StatusOK, st)
+}
+
+// handlePkgTree serves GET /api/pkg/tree?path=<rel>&dir=<innerDir>.
+func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgBrowse, rel, false); !ok {
+		return
+	}
+	if strings.Contains(dir, "..") || strings.ContainsRune(dir, 0) {
+		writeJSONError(w, http.StatusBadRequest, "包内路径不合法")
+		return
+	}
+	abs, fi, _, err := s.resolveRel(rel)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "目标文件不存在")
+		return
+	}
+	if fi.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	sealed := s.isRelSealed(rel)
+	idx, err := s.pkgIdx.GetOrBuild(rel, abs, sealed)
+	if err != nil {
+		s.writePkgErr(w, err, false)
+		return
+	}
+
+	children := pkgview.ListDir(idx, dir)
+	type treeItem struct {
+		pkgview.Entry
+		PreviewKind string `json:"preview_kind"`
+		DownloadURL string `json:"download_url,omitempty"`
+		Permalink   string `json:"permalink,omitempty"`
+	}
+	items := make([]treeItem, 0, len(children))
+	for _, e := range children {
+		ti := treeItem{
+			Entry:       e,
+			PreviewKind: pkgview.ClassifyPreview(e.Name).Kind,
+		}
+		if !e.IsDir && !e.Blocked {
+			ti.DownloadURL = "/api/pkg/file?path=" + url.QueryEscape(rel) + "&inner=" + url.QueryEscape(e.Path)
+			ti.Permalink = pkgPermalink(rel, e.Path)
+		}
+		items = append(items, ti)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":        rel,
+		"dir":         dir,
+		"sealed":      sealed,
+		"total_files": idx.TotalFiles,
+		"truncated":   idx.Truncated,
+		"warnings":    idx.Warnings,
+		"entries":     items,
+		"can_download": s.accessPolicy.FeatureEnabled(access.FeaturePkgDownload),
+		"can_preview":  s.accessPolicy.FeatureEnabled(access.FeaturePkgPreview),
+		"can_search":   s.accessPolicy.FeatureEnabled(access.FeaturePkgSearch),
+	})
+}
+
+// handlePkgSearch serves GET /api/pkg/search?path=<rel>&q=<query>.
+func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgSearch, rel, false); !ok {
+		return
+	}
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"path": rel, "q": q, "hits": []any{}})
+		return
+	}
+	abs, fi, _, err := s.resolveRel(rel)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "目标文件不存在")
+		return
+	}
+	if fi.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	idx, err := s.pkgIdx.GetOrBuild(rel, abs, s.isRelSealed(rel))
+	if err != nil {
+		s.writePkgErr(w, err, false)
+		return
+	}
+	rawHits := pkgview.Search(idx, q, 200)
+	type hitItem struct {
+		pkgview.SearchHit
+		DownloadURL string `json:"download_url,omitempty"`
+		Permalink   string `json:"permalink,omitempty"`
+	}
+	hits := make([]hitItem, 0, len(rawHits))
+	for _, h := range rawHits {
+		hi := hitItem{SearchHit: h}
+		if !h.IsDir && !h.Blocked {
+			hi.DownloadURL = "/api/pkg/file?path=" + url.QueryEscape(rel) + "&inner=" + url.QueryEscape(h.Path)
+			hi.Permalink = pkgPermalink(rel, h.Path)
+		}
+		hits = append(hits, hi)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":  rel,
+		"q":     q,
+		"total": len(hits),
+		"hits":  hits,
+	})
+}
+
+// handlePkgPreview serves GET /api/pkg/preview?path=<rel>&inner=<innerPath>.
+func (s *Server) handlePkgPreview(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgPreview, rel+"!/"+inner, false); !ok {
+		return
+	}
+	abs, fi, _, err := s.resolveRel(rel)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "目标文件不存在")
+		return
+	}
+	if fi.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	pv, ent, err := s.pkgIdx.PreviewEntry(abs, inner)
+	if err != nil {
+		s.writePkgErr(w, err, false)
+		return
+	}
+	dlURL := "/api/pkg/file?path=" + url.QueryEscape(rel) + "&inner=" + url.QueryEscape(ent.Path)
+	inlineURL := dlURL + "&inline=1"
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":          rel,
+		"inner":         ent.Path,
+		"name":          ent.Name,
+		"kind":          pv.Kind,
+		"language":      pv.Language,
+		"encoding":      pv.Encoding,
+		"mime_type":     pv.MIMEType,
+		"previewable":   pv.Previewable,
+		"truncated":     pv.Truncated,
+		"preview_bytes": pv.PreviewBytes,
+		"total_bytes":   pv.TotalBytes,
+		"content":       pv.Content,
+		"reason":        pv.Reason,
+		"download_url":  dlURL,
+		"inline_url":    inlineURL,
+		"permalink":     pkgPermalink(rel, ent.Path),
+	})
+}
+
+// handlePkgFile serves GET /api/pkg/file?path=<rel>&inner=<innerPath>[&inline=1].
+func (s *Server) handlePkgFile(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	inline := r.URL.Query().Get("inline") == "1"
+	s.servePkgEntry(w, r, rel, inner, inline)
+}
+
+// handlePkgPermalink serves GET /pkg/{rest...}?inner=<innerPath> (permalink download).
+func (s *Server) handlePkgPermalink(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.PathValue("rest"))
+	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	inline := r.URL.Query().Get("inline") == "1"
+	s.servePkgEntry(w, r, rel, inner, inline)
+}
+
+func (s *Server) servePkgEntry(w http.ResponseWriter, r *http.Request, rel, inner string, inline bool) {
+	feature := access.FeaturePkgDownload
+	if inline {
+		feature = access.FeaturePkgPreview
+	}
+	if _, ok := s.guardFeatureRead(w, r, feature, rel+"!/"+inner, true); !ok {
+		return
+	}
+	abs, fi, _, err := s.resolveRel(rel)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if fi.IsDir() {
+		writePlainError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	if !s.acquireSlot(w, r) {
+		return
+	}
+	defer s.releaseSlot()
+
+	var (
+		rc  io.ReadCloser
+		ent pkgview.Entry
+	)
+	if inline {
+		rc, ent, err = s.pkgIdx.OpenPreviewEntry(abs, inner)
+	} else {
+		rc, ent, err = s.pkgIdx.OpenEntry(abs, inner)
+	}
+	if err != nil {
+		s.writePkgErr(w, err, true)
+		return
+	}
+	defer rc.Close()
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	cls := pkgview.ClassifyPreview(ent.Name)
+	if inline && (cls.Kind == "pdf" || cls.Kind == "image") {
+		w.Header().Set("Content-Type", cls.MIMEType)
+		w.Header().Set("Content-Disposition", "inline")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", contentDisposition(ent.Name))
+	}
+	if ent.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatUint(ent.Size, 10))
+	}
+
+	pw := s.progressWriter(w)
+	_, _ = io.Copy(pw, rc)
+}
+
+// warmSealedLayerPkgIndexes builds persisted package indexes for archive files
+// in a newly sealed type layer asynchronously (yielding to active downloads per G5).
+func (s *Server) warmSealedLayerPkgIndexes(layerRel string) {
+	if s.pkgIdx == nil {
+		return
+	}
+	abs, fi, _, err := s.resolveRel(layerRel)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	go func() {
+		_ = filepath.WalkDir(abs, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() {
+				return nil
+			}
+			if !pkgview.IsArchiveCandidate(d.Name()) {
+				return nil
+			}
+			if !pkgview.IsZipFile(p) {
+				return nil
+			}
+			relFromRoot, err := filepath.Rel(s.cfg.Storage.Root, p)
+			if err != nil {
+				return nil
+			}
+			rel := filepath.ToSlash(relFromRoot)
+			_ = s.pkgIdx.BuildForSealed(rel, p)
+			return nil
+		})
+	}()
+}

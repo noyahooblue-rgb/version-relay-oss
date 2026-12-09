@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "空间管理"}}
+<link rel="stylesheet" href="/static/space.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="container">
+  <div class="page-head">
+    <div>
+      <h1>空间管理</h1>
+      <p class="meta"><span>存储用量、限额、批量清理与回收区。删除先进回收区，保留期过后才物理删除。</span></p>
+    </div>
+    <div class="actions">
+      {{if .IsAdmin}}
+      <button type="button" class="btn" id="btn-calibrate">重新校准用量</button>
+      <button type="button" class="btn" id="btn-empty-trash">清空回收区…</button>
+      {{end}}
+    </div>
+  </div>
+
+  <div id="space-alerts"></div>
+
+  <section class="card card-pad section" aria-labelledby="h-usage">
+    <div class="section-head"><h2 id="h-usage">用量</h2><span class="muted" id="space-updated"></span></div>
+    <div class="prog" data-tone="progress" id="space-bar" style="height:10px" role="progressbar" aria-label="已用占上限比例" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <p class="facts" id="space-numbers" style="margin-top:10px"></p>
+    <p class="muted t13" id="space-retention"></p>
+    {{if .IsAdmin}}
+    <div class="row row-wrap" style="margin-top:14px">
+      <label class="lf" style="flex-direction:row;align-items:center;gap:10px">存储上限（GB）
+        <span class="field" style="width:160px"><input id="limit-input" class="sans" inputmode="decimal" placeholder="留空 = 不限"></span>
+      </label>
+      <button type="button" class="btn btn-primary" id="btn-limit-save">保存上限</button>
+      <button type="button" class="btn btn-ghost" id="btn-limit-clear">清除上限</button>
+      <span class="msg info" id="limit-msg" aria-live="polite"></span>
+    </div>
+    {{end}}
+  </section>
+
+  <section class="section" aria-labelledby="h-batches">
+    <div class="section-head">
+      <h2 id="h-batches">批次</h2>
+      <span class="muted">勾选要清理的批次，一次删除多个；也可以只删某个类型层。删已封版的类型层是允许的例外，封版记录会归档。</span>
+    </div>
+    <div id="delete-outcome" aria-live="polite"></div>
+    <div id="batch-list" class="grid" style="gap:14px"></div>
+    {{/* F4 多选批量清理：浮动操作栏（与设置页同一 .actionbar 组件）。读数只用 delete-preview 的服务端字段。 */}}
+    <div class="actionbar glass glass-strong" id="cleanup-bar" role="region" aria-label="批量清理" hidden>
+      <div class="grow cleanup-sum" id="cleanup-sum" aria-live="polite"></div>
+      <button type="button" class="btn btn-ghost" id="btn-cleanup-clear">取消选择</button>
+      <button type="button" class="btn" id="btn-cleanup-go" aria-disabled="true" data-tip="先勾选要清理的批次">删除所选…</button>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="h-trash">
+    <div class="section-head"><h2 id="h-trash">回收区</h2><span class="muted" id="trash-note"></span></div>
+    <div class="card ftable" id="trash-table">
+      <div class="frow head"><span>内容</span><span style="text-align:right">大小</span><span>删除时间</span><span></span></div>
+      <div id="trash-rows"></div>
+    </div>
+  </section>
+
+  <section class="section" id="archive-wrap" hidden aria-labelledby="h-archive">
+    <div class="section-head"><h2 id="h-archive">已删除的批次 / 类型层（归档记录）</h2></div>
+    <div class="card ftable"><div id="archive-rows"></div></div>
+  </section>
+
+  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 空间管理（§14）· 回收区物理清理按保留天数自动执行</footer>
+</main>
+{{/* §0.6 未完成上传胶囊：加载 upload.js 复用第 2 页同一驱动（本页没有 file-input / drop-zone，队列与拖放不会出现；
+     胶囊点击按 upload.js 既有逻辑跳到会话所在版本文件夹页的抽屉）。sha256.js 供其 #unfinished 续传路径使用。 */}}
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}} };</script>
+<script src="/static/app.js"></script>
+<script src="/static/sha256.js"></script>
+<script src="/static/upload.js"></script>
+<script src="/static/space.js"></script>
+</body>
+</html>

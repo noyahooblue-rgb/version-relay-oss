@@ -1,0 +1,122 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "JFrog 仓库路径"}}
+<link rel="stylesheet" href="/static/settings.css">
+</head>
+<body>
+{{/* §6 设置页（0.8.2 界面批次第二组，原型 v2 settings）。页面壳只要求会话；修改区与浮动操作栏的按钮
+     只在系统管理员时渲染，版本管理员看到只读形态（§6.3，现状事实 1 / 3）。 */}}
+{{template "topbar" .}}
+<main class="container">
+  <div class="set-narrow">
+  <nav class="crumbs" aria-label="路径">
+    <a href="/browse/">存储根</a><span class="sep"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></span><span aria-current="page">JFrog 仓库路径</span>
+  </nav>
+  <div class="page-head">
+    <div>
+      <h1>JFrog 仓库路径</h1>
+      <p class="meta"><span>版本文件夹会自动放在这个路径下：路径 + 版本文件夹名 + 文件相对路径。</span></p>
+    </div>
+  </div>
+
+  {{if not .IsAdmin}}
+  <div class="banner section" data-tone="primary" id="set-ro-banner">
+    <svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+    {{/* 0.8.3 第三批 #19：横幅只写系统管理员的显示名（不带登录名 / IP）。名单由 settings-jfrog.js 从 __VR_SETTINGS__.adminNames
+         （显示名字符串数组）填入 #set-ro-admin；没有这项数据时句子照常成立（「……请联系系统管理员。」）。 */}}
+    <p class="grow"><b>只有系统管理员可以修改。</b>你可以查看当前生效的路径；需要调整请联系系统管理员<span id="set-ro-admin"></span>。</p>
+  </div>
+  {{end}}
+
+  <div class="banner section set-effect" data-tone="primary">
+    <svg class="i" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5zM12 15.5v-6m0 0l-2.5 2.5M12 9.5l2.5 2.5"/></svg>
+    <p class="grow"><span class="t12 muted set-effect-l">当前生效</span><span id="cur-effect">{{.EffectSentence}}</span></p>
+  </div>
+
+  <p class="group-title">当前生效值</p>
+  <section class="card group" id="cur-values" aria-live="polite">
+    <div class="grow-row"><span class="grow"><span class="semibold">默认路径</span><br><span class="mono" id="cur-default">{{.Default}}</span></span></div>
+    <div class="grow-row"><span class="grow"><span class="semibold">正式版本单独设置</span><br><span class="mono" id="cur-formal">{{if .FormalOverride}}{{.FormalOverride}}{{else}}（空，用默认）{{end}}</span></span></div>
+    <div class="grow-row"><span class="grow"><span class="semibold">功能版本单独设置</span><br><span class="mono" id="cur-func">{{if .FuncOverride}}{{.FuncOverride}}{{else}}（空，用默认）{{end}}</span></span></div>
+    <div class="grow-row"><span class="muted t13">上次修改：<span id="cur-updated">{{.UpdatedBy}}{{if .UpdatedAt}} · <span data-t="table">{{.UpdatedAt}}</span>{{end}}{{if .UpdatedVia}} · 来源 {{.UpdatedVia}}{{end}}</span></span></div>
+  </section>
+
+  {{if .IsAdmin}}
+  <p class="group-title">修改路径模板</p>
+  <section class="card group" id="set-form">
+    <div class="grow-row stack">
+      <div class="row"><label for="in-default" class="semibold t13">默认路径（正式版本与功能版本共用）</label><span class="set-unsaved" data-unsaved-for="in-default" hidden>未保存</span></div>
+      <span class="field"><input type="text" id="in-default" value="{{.Default}}" data-saved="{{.Default}}" placeholder="如 example-repo/{批次}/{类型}/" spellcheck="false" autocomplete="off" aria-describedby="set-vars-note pv-in-default"><span class="suffix">〈版本文件夹名〉/</span></span>
+      {{/* #19：输入框旁的路径预览（服务器展开结果，与下方「预览」同一次请求） */}}
+      <p class="set-pv-inline" id="pv-in-default"></p>
+      <div class="row row-wrap set-vars">
+        <span class="muted t13">可用变量（点一下插入到光标处）：</span>
+        <button type="button" class="var-pill" data-insert="{批次}" data-for="in-default"><code>{批次}</code>批次号</button>
+        <button type="button" class="var-pill" data-insert="{类型}" data-for="in-default"><code>{类型}</code>正式版本 / 功能版本</button>
+      </div>
+      <p class="msg info" id="set-vars-note"><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span>可用变量只有 <span class="mono">{批次}</span> 和 <span class="mono">{类型}</span>。版本文件夹名由系统自动加在最后，所以没有 {版本号} 这个变量，不用写。</span></p>
+      <p class="msg warn">默认路径不含 {类型} 时，正式版本与功能版本若版本文件夹同名会落到同一目录，靠预检拦截兜底（内容不同会被拦下，不会静默覆盖）；需要区分时在路径里加 {批次} 或 {类型}。</p>
+    </div>
+    {{/* T-3（设计一致性批）：两个按类型覆盖收进「高级」折叠区；任一有值时默认展开，摘要行写明已启用/未启用。 */}}
+    <details class="set-adv" id="set-adv" {{if or .FormalOverride .FuncOverride}}open{{end}}>
+      <summary><span class="grow">高级：按类型单独设置 <span class="muted" id="adv-state">{{if or .FormalOverride .FuncOverride}}已启用{{else}}未启用{{end}}</span></span><svg class="i chev" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+      <div class="grow-row stack">
+        <div class="row"><label for="in-formal" class="semibold t13">正式版本单独设置（留空 = 用默认路径）</label><span class="set-unsaved" data-unsaved-for="in-formal" hidden>未保存</span></div>
+        <span class="field"><input type="text" id="in-formal" value="{{.FormalOverride}}" data-saved="{{.FormalOverride}}" placeholder="留空 = 用默认路径" spellcheck="false" autocomplete="off" aria-describedby="pv-in-formal"><span class="suffix">〈版本文件夹名〉/</span></span>
+        <p class="set-pv-inline" id="pv-in-formal"></p>
+        <div class="row"><label for="in-func" class="semibold t13">功能版本单独设置（留空 = 用默认路径）</label><span class="set-unsaved" data-unsaved-for="in-func" hidden>未保存</span></div>
+        <span class="field"><input type="text" id="in-func" value="{{.FuncOverride}}" data-saved="{{.FuncOverride}}" placeholder="留空 = 用默认路径" spellcheck="false" autocomplete="off" aria-describedby="pv-in-func"><span class="suffix">〈版本文件夹名〉/</span></span>
+        <p class="set-pv-inline" id="pv-in-func"></p>
+      </div>
+    </details>
+  </section>
+
+  <p class="group-title">预览 <span class="set-pv-src">由服务器按当前输入展开，与上传时同一套规则</span></p>
+  <section class="card group" id="set-preview">
+    <div class="grow-row stack">
+      <div class="row row-wrap">
+        <label class="lf set-batch">示例批次（仅用于预览）<span class="field"><input type="text" id="in-batch" value="B20251125" spellcheck="false" autocomplete="off"></span></label>
+        <span class="grow"></span>
+        <button type="button" id="btn-preview" class="btn btn-sm"><svg class="i" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>预览展开结果</button>
+      </div>
+      <div id="preview-box" aria-live="polite"></div>
+      <p class="msg info" id="settings-result" tabindex="-1" aria-live="polite"></p>
+    </div>
+  </section>
+  {{else}}
+  <p class="group-title">修改路径模板</p>
+  <section class="card group">
+    <div class="grow-row">
+      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+      <span class="grow"><span class="semibold">只读</span><br><span class="muted t13">只有系统管理员可以修改 JFrog 仓库路径。如需调整，请联系系统管理员；上面的「当前生效值」就是现在实际使用的路径。</span></span>
+    </div>
+  </section>
+  {{end}}
+
+  <div class="banner section" data-tone="primary">
+    <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+    <p class="grow">修改只影响之后发起的上传。JFrog 上已有的文件<b>不会被移动或删除</b>；已上传的历史记录仍按当时路径显示，进行中的任务继续用它发起时的路径。</p>
+  </div>
+
+  {{if .IsAdmin}}
+  {{/* G2（§6.3）：与空间页 F4 浮动条同一 .actionbar；有未保存修改时才出现（原型 v2），
+       「放弃修改」恢复到已保存的值，「保存」在服务器判定路径有误或保存进行中时禁用。 */}}
+  <div class="actionbar glass glass-strong set-bar" id="set-bar" role="region" aria-label="未保存的修改" hidden>
+    <span class="grow t13" id="set-bar-txt" aria-live="polite"></span>
+    <button type="button" id="btn-discard" class="btn">放弃修改</button>
+    <button type="button" id="btn-save" class="btn btn-primary">保存</button>
+  </div>
+  {{/* T-6（设计一致性批）：只读态不再有常驻浮动条——上面的横幅已经把
+       「已生效 / 不移动不删除」说明过了，常驻条只是重复。 */}}
+  {{end}}
+
+  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · JFrog 仓库路径 · {{if .IsAdmin}}仅系统管理员可修改，修改会记入审计日志{{else}}只有系统管理员可以修改{{end}}</footer>
+  </div>
+</main>
+<script>window.__VR_SETTINGS__ = { csrf: "{{.CSRFToken}}", revision: {{.Revision}}, adminNames: {{.AdminNames}} };</script>
+<script src="/static/app.js"></script>
+<script src="/static/settings-jfrog.js"></script>
+</body>
+</html>

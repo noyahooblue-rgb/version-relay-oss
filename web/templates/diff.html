@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "版本比对"}}
+<link rel="stylesheet" href="/static/diff.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="container diff-page" id="diff-app" data-report-id="{{.ReportID}}" data-can-sql="{{if .CanViewSQL}}1{{else}}0{{end}}" data-can-manage="{{if .CanManageDiff}}1{{else}}0{{end}}" data-admin="{{if .IsAdmin}}1{{else}}0{{end}}" data-csrf="{{.CSRFToken}}">
+  <nav class="crumbs" aria-label="路径">
+    <a href="/browse/">存储根</a>
+    <span class="sep"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></span>
+    <span>版本比对</span>
+  </nav>
+
+  <div class="page-head section">
+    <div class="tile tile-lg tile-solid" data-tone="primary" aria-hidden="true">
+      <svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+    </div>
+    <div class="grow">
+      <h1 id="diff-title">版本比对与快照</h1>
+      <p class="meta" id="diff-subtitle">文件级差异、第三方 JAR 变更与 SQL 变更清单</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/browse/">返回浏览</a>
+    </div>
+  </div>
+
+  <div class="banner section" data-tone="danger" id="diff-retention-alert" hidden>
+    <svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
+    <p class="grow" id="diff-retention-msg"></p>
+  </div>
+
+  <section class="card section diff-summary-card" id="diff-summary-card" hidden>
+    <div class="diff-summary-row">
+      <div>
+        <div class="eyebrow" id="diff-kind-label">比对报告</div>
+        <h2 id="diff-pair-title">—</h2>
+      </div>
+      <div class="diff-kpis" id="diff-kpis"></div>
+    </div>
+    <p class="diff-conclusion" id="diff-conclusion"></p>
+  </section>
+
+  <div class="diff-tabs section" role="tablist" aria-label="比对视图">
+    <button type="button" class="diff-tab is-active" role="tab" data-tab="files" aria-selected="true">文件差异</button>
+    <button type="button" class="diff-tab" role="tab" data-tab="jars" aria-selected="false">第三方 JAR</button>
+    <button type="button" class="diff-tab" role="tab" data-tab="sql" aria-selected="false" id="tab-btn-sql">SQL 变更清单</button>
+    <button type="button" class="diff-tab" role="tab" data-tab="snapshots" aria-selected="false">快照与手动比对</button>
+  </div>
+
+  <section class="diff-panel" id="panel-files" role="tabpanel">
+    <div class="diff-three-cols" id="diff-files-body">
+      <div class="card empty"><h3>请选择一份比对报告</h3><p>从版本卡片点入，或在「快照与手动比对」中任选两份快照发起比对。</p></div>
+    </div>
+  </section>
+
+  <section class="diff-panel" id="panel-jars" role="tabpanel" hidden>
+    <div class="card" id="diff-jars-body"></div>
+  </section>
+
+  <section class="diff-panel" id="panel-sql" role="tabpanel" hidden>
+    <div class="card" id="diff-sql-body"></div>
+  </section>
+
+  <section class="diff-panel" id="panel-snapshots" role="tabpanel" hidden>
+    <div class="card section diff-manual-box" id="diff-manual-box">
+      <h3>任选两份快照手动比对</h3>
+      <div class="diff-form-row">
+        <label class="grow">基准快照（旧）
+          <select id="sel-old-snap" class="input"></select>
+        </label>
+        <label class="grow">目标快照（新）
+          <select id="sel-new-snap" class="input"></select>
+        </label>
+        <button type="button" class="btn btn-primary" id="btn-run-compare">开始比对</button>
+      </div>
+      <p class="msg info" id="diff-manual-msg" aria-live="polite"></p>
+    </div>
+
+    <div class="card section diff-manual-box" id="diff-upload-box" hidden>
+      <h3>上传旧包建立基线快照</h3>
+      <p class="muted t13">仅生成去重比对快照，不写入在线版本目录。</p>
+      <div class="diff-form-row">
+        <label class="grow">版本路径（项目/批次/类型/版本名）
+          <input type="text" id="inp-base-rel" class="input" placeholder="DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.10">
+        </label>
+        <label>旧包 ZIP
+          <input type="file" id="inp-base-file" accept=".zip">
+        </label>
+        <button type="button" class="btn" id="btn-upload-base">上传建基线</button>
+      </div>
+      <p class="msg info" id="diff-upload-msg" aria-live="polite"></p>
+    </div>
+
+    <div class="card section diff-manual-box" id="diff-admin-box" hidden>
+      <h3>比对规则与快照空间上限（系统管理员）</h3>
+      <div class="diff-form-col">
+        <label>版本名解析正则（只解析不校验，未匹配标「未识别版本」）
+          <input type="text" id="inp-cfg-pattern" class="input mono">
+        </label>
+        <div class="diff-form-row">
+          <label class="grow">自研 JAR 前缀（逗号分隔）
+            <input type="text" id="inp-cfg-prefixes" class="input mono" placeholder="demo-">
+          </label>
+          <label>快照空间上限（GB）
+            <input type="number" id="inp-cfg-maxgb" class="input" min="1" step="1">
+          </label>
+          <button type="button" class="btn btn-primary" id="btn-save-diff-cfg">保存规则</button>
+        </div>
+      </div>
+      <p class="msg info" id="diff-cfg-msg" aria-live="polite"></p>
+    </div>
+
+    <div class="card section">
+      <div class="diff-list-head">
+        <h3>已保存快照</h3>
+        <span class="muted t13" id="diff-space-stat"></span>
+      </div>
+      <div id="diff-snapshots-list"></div>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/diff.js"></script>
+</body>
+</html>

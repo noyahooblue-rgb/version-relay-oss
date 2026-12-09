@@ -1,0 +1,55 @@
+/* ==========================================================================
+   audit.css —— 审计页（契约 §8，/admin/audit）专属样式。0.8.2 界面批次第一组。
+   只在 audit.html 链入。依赖 tokens.css + app.css；全部选择器带 .aud- 前缀，
+   不覆盖公共选择器的全局规则。表格形态沿用公共 .ftable / .frow 的视觉
+   （行高、分隔线、表头底色），列定义是本页自己的。
+   ========================================================================== */
+
+/* 筛选区 */
+.aud-filter { display: flex; flex-direction: column; gap: var(--sp-4); }
+.aud-range { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.aud-label { font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.aud-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 16px; align-items: end; }
+.aud-grid .field input[type="datetime-local"] { font-size: var(--fs-13); }
+.aud-acts { gap: var(--sp-2); }
+.aud-msgbox { min-width: 0; }
+
+/* 记录表 */
+.aud-table { overflow: hidden; }
+.aud-row { --cols: 150px minmax(96px, .8fr) 118px minmax(110px, 1fr) minmax(150px, 1.5fr) minmax(130px, 1.3fr);
+  display: grid; grid-template-columns: var(--cols); gap: var(--sp-3); align-items: start;
+  min-height: 48px; padding: 12px 12px 12px 16px; border-top: 1px solid var(--line); font-size: var(--fs-13); color: var(--text-1); }
+#aud-rows > .aud-row:first-child { border-top: 1px solid var(--line); }
+.aud-row.head { min-height: 40px; align-items: center; border-top: 0; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--text-2);
+  background: var(--bg-card-sub); letter-spacing: .02em; }
+.aud-c { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.aud-time { color: var(--text-2); white-space: nowrap; }
+.aud-ip { color: var(--text-2); font-size: 12.5px; }
+.aud-object { font-size: 12.5px; }
+.aud-who .who { white-space: normal; }
+/* 旧格式行：徽标 + 原文，占满时间之后的各列 */
+.aud-raw { grid-column: 2 / -1; display: flex; align-items: flex-start; gap: 10px; }
+.aud-raw .aud-old { flex: none; height: 22px; font-size: var(--fs-12); }
+.aud-raw-text { font-size: 12.5px; white-space: pre-wrap; color: var(--text-1); min-width: 0; }
+#aud-rows > .empty { border-top: 1px solid var(--line); }
+.aud-table[aria-busy="true"] #aud-rows { opacity: .55; transition: opacity var(--dur-s) var(--ease-enter); }
+
+/* 分页 */
+.aud-pager { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); margin-top: var(--sp-4); }
+
+@media (max-width: 1100px) {
+  .aud-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* 窄屏：每条记录折成两行（时间 · 操作人 · IP ／ 动作 · 对象 · 结果），表头隐藏 */
+@media (max-width: 900px) {
+  .aud-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .aud-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; }
+  .aud-row.head { display: none; }
+  #aud-rows > .aud-row:first-child { border-top: 0; }
+  .aud-raw { grid-column: 1 / -1; }
+  .aud-c[data-l]::before { content: attr(data-l) "："; color: var(--text-2); font-family: var(--font-sans); font-size: var(--fs-12); }
+}
+@media (max-width: 720px) {
+  .aud-grid { grid-template-columns: 1fr; }
+  .aud-row { grid-template-columns: 1fr; }
+}

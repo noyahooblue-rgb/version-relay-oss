@@ -1,0 +1,53 @@
+
+/* ==========================================================================
+   settings.css —— JFrog 仓库路径设置页（契约 §6，/settings/jfrog）专属样式。
+   0.8.2 界面批次第二组。只在 settings-jfrog.html 链入。依赖 tokens.css + app.css；
+   .var-pill / .preview-row / .arrow-path / .actionbar 等组件规则在公共 app.css
+   （R13，不在这里覆盖）。全部选择器带 .set- 前缀。
+   来源：原型 v2 settings 页内样式（.narrow / .effect / .unsaved / .pv-src）。
+   ========================================================================== */
+
+/* 页面主体收窄居中（原型 .narrow） */
+.set-narrow { max-width: 820px; margin: 0 auto; }
+
+/* 「当前生效」横幅：小标题一行 + 生效句。T-2（设计一致性批）：按原型
+   .effect 改成渐变卡（主色 + 功能版本色各 12% 混入卡底），生效句
+   17px 半粗；末尾「〈版本文件夹名〉/」的薄荷色需服务器把生效句拆段，
+   接口未拆分前不做，已登记 roadmap。 */
+.set-effect { background: linear-gradient(120deg, color-mix(in srgb, var(--c-primary) 12%, var(--bg-card)), color-mix(in srgb, var(--c-kind-feature) 12%, var(--bg-card))); border-radius: 16px; padding: 16px 18px; border: 0; }
+.set-effect .set-effect-l { display: block; }
+.set-effect #cur-effect { font-size: var(--fs-17); font-weight: var(--fw-semibold); }
+
+/* T-3（设计一致性批）：「高级」折叠区，样式自原型 .adv 移植 */
+.set-adv { border-top: 1px solid var(--line); }
+.set-adv summary { display: flex; align-items: center; gap: 10px; padding: 14px 20px; cursor: pointer; font-weight: var(--fw-semibold); list-style: none; }
+.set-adv summary::-webkit-details-marker { display: none; }
+.set-adv summary .chev { transition: transform var(--dur-s) var(--ease-enter); }
+.set-adv[open ] summary .chev { transform: rotate(180deg); }
+.set-adv .grow-row { border-top: 0; padding-top: 4px; }
+
+/* 「未保存」标记（原型 .unsaved：橙点 + 文字） */
+.set-unsaved { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--ink-pending); }
+.set-unsaved::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c-pending); }
+.set-unsaved[hidden] { display: none; }
+
+.set-vars { gap: 10px; }
+.set-pv-src { font-weight: 400; color: var(--text-2); margin-left: 6px; }
+.set-batch { flex: 0 1 260px; }
+#settings-result:empty { display: none; }
+
+/* 浮动条文案：粗体摘要 + 次要说明（原型 #bar-txt） */
+.set-bar .set-bar-why { color: var(--ink-danger); }
+.set-bar .muted .mono { font-size: 12.5px; }
+
+/* 本页变体（边界文档 §0.3，CHANGES 列出）：输入框后缀「〈版本文件夹名〉/」是必读说明，
+   公共 .field .suffix 用 --text-3（浅 2.99 / 深 3.93，不到 AA），本页改用 --text-2。
+   公共规则的改法见 REPORT 公共部分变更请求 CR-E。 */
+.set-narrow .field .suffix { color: var(--text-2); }
+
+/* 0.8.3 第三批 #19：输入框旁的路径预览（服务器展开的样例路径；一行一种版本类型） */
+.set-pv-inline { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-13); color: var(--text-2); min-width: 0; }
+.set-pv-inline:empty { display: none; }
+.set-pv-inline > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.set-pv-inline .i { flex: none; color: var(--text-2); }
+.set-pv-inline .mono { color: var(--text-1); overflow-wrap: anywhere; }

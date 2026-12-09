@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "开放范围与功能开关"}}
+<link rel="stylesheet" href="/static/settings.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="page">
+  <div class="container">
+    <div class="page-head">
+      <div class="grow">
+        <h1>开放范围与功能开关</h1>
+        <p class="muted t13">配置 0.9 新功能的免登录 / 需登录两档访问范围、开发网段免登只读名单，以及各功能独立开关。</p>
+      </div>
+    </div>
+
+    {{if not .IsAdmin}}
+    <section class="card group section">
+      <div class="grow-row">
+        <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+        <span class="grow"><span class="semibold">仅系统管理员可管理</span><br><span class="muted t13">当前账号为版本管理员，无权查看或修改开放范围与开发网段配置。</span></span>
+      </div>
+    </section>
+    {{else}}
+    <p class="group-title">功能开关与开放范围（两档）</p>
+    <section class="card group section" id="access-features-card">
+      <div class="grow-row muted t13" id="access-loading">正在加载配置…</div>
+      <div id="access-features-list" hidden></div>
+    </section>
+
+    <p class="group-title">开发网段名单（仅对新只读功能免登，不含任何写操作）</p>
+    <section class="card group section">
+      <div class="grow-row" style="flex-direction:column;align-items:stretch;gap:10px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="text" id="cidr-input" class="input grow" placeholder="输入 IPv4 地址或网段，如 203.0.113.0/24（最宽 /16）" autocomplete="off">
+          <button type="button" id="btn-add-cidr" class="btn btn-tinted">添加网段</button>
+        </div>
+        <div id="cidr-live-preview" class="t13 muted" aria-live="polite">输入网段后实时显示覆盖范围；宽于 /16 将被拒绝。</div>
+        <div id="cidr-list" style="display:flex;flex-direction:column;gap:8px;margin-top:4px"></div>
+      </div>
+    </section>
+
+    <div class="banner section" data-tone="primary">
+      <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+      <p class="grow">安全说明：开发网段只对「包内浏览、单文件下载、文本预览、包内搜索、比对、SQL 清单」等<b>只读功能</b>按已登录对待；任何上传、封版、删除、配置修改等写接口均强制要求登录与 CSRF 校验。所有访问与拦截均按来源 IP 记入审计日志。</p>
+    </div>
+
+    <div class="actionbar glass glass-strong set-bar" id="access-save-bar" role="region" aria-label="保存开放范围设置">
+      <span class="grow t13" id="access-status-txt" aria-live="polite">修改后点击保存立即生效</span>
+      <button type="button" id="btn-access-reset" class="btn">重置</button>
+      <button type="button" id="btn-access-save" class="btn btn-primary">保存配置</button>
+    </div>
+    {{end}}
+
+    <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 开放范围与功能开关 · 仅系统管理员可修改，修改会记入审计日志</footer>
+  </div>
+</main>
+<script>window.__VR_ACCESS__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}} };</script>
+<script src="/static/app.js"></script>
+{{if .IsAdmin}}<script src="/static/settings-access.js"></script>{{end}}
+</body>
+</html>

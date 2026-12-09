@@ -1,0 +1,14 @@
+#!/bin/sh
+# Enable once per clone:  git config core.hooksPath .githooks
+# Judges the index (--staged: what is about to be committed, not the work tree). There is no way
+# to skip a rule here; `git commit --no-verify` skips the hook, which is why CI runs the gate too.
+set -e
+root="$(git rev-parse --show-toplevel)"
+# the identity git will really record: user.email AND the GIT_AUTHOR_/GIT_COMMITTER_ overrides
+python3 "$root/tools/check_identity.py" --current
+python3 "$root/tools/gate.py" --staged "$root"
+if [ -n "${VR_GATE_KEYWORDS_FILE:-}" ]; then
+  python3 "$root/tools/keyword_scan.py" --staged "$root"
+else
+  echo "pre-commit: VR_GATE_KEYWORDS_FILE is not set, keyword scan skipped (CI does not have it either)" >&2
+fi

@@ -1,0 +1,23 @@
+/* ==========================================================================
+   version.css —— 版本文件夹页（第 4 级，契约 §2）专属样式
+   0.8.2 界面批次第 2 页落地；公共部分先行批从 app.css 原样移出（规则与顺序不变）。
+   只在 browse.html 的版本文件夹级加载（{{if .IsVersionDir}}），其他层级不受影响。
+   依赖 tokens.css + app.css；上传抽屉相关样式属公共部分，留在 app.css。
+   规则同 app.css：过渡只动 transform / opacity，backdrop-filter 只在 .glass 上。
+   ========================================================================== */
+.vf-banner { margin-top: var(--sp-4); }
+.vf-banner > .spin-dot { flex: none; }
+.vf-banner p { line-height: 1.5; }
+.vf-head { align-items: center; }
+.vf-head .vf-id { min-width: 0; }
+.vf-head h1 { overflow-wrap: anywhere; }
+.vf-head .meta .kind { height: 22px; }
+/* B-1（设计一致性批）：页底拖放提示条（与 browse.css 同规则；版本页不加载 browse.css） */
+.drop-hint { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 16px; font-size: var(--fs-13); color: var(--text-2);
+  border: 1.5px dashed color-mix(in srgb, var(--c-primary) 30%, var(--line-strong)); background: color-mix(in srgb, var(--c-primary) 4%, transparent); }
+.drop-hint .tile { width: 36px; height: 36px; border-radius: 11px; }
+.vf-msg { margin-top: var(--sp-3); }
+.vf-msg:empty { display: none; }
+@media (max-width: 720px) {
+  .vf-head .actions { width: 100%; }
+}

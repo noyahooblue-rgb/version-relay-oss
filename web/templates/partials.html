@@ -1,0 +1,75 @@
+{{define "head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}} — 版本中转站 VersionRelay</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23007AFF'/%3E%3Cstop offset='1' stop-color='%2300C7BE'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='24' height='24' rx='6' fill='url(%23g)'/%3E%3Cpath d='M12 4.5v9m0 0L8.8 10.3M12 13.5l3.2-3.2M6.5 18.5h11' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+{{/* 0.8.3 第二批 #1：vr-js 让页面内的面包屑与筛选框在 app.js 把它们搬进顶栏之前不显示（首屏不跳动，见 app.css）。 */}}
+<script>(function(){document.documentElement.classList.add("vr-js");try{var t=localStorage.getItem("vr-theme");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}catch(e){}})();</script>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+{{end}}
+{{define "topbar"}}
+{{/* 0.8.3 第二批 #1：顶栏按原型 topbar（design/source/build.py）——品牌 → 当前位置面包屑 → 搜索当前目录 → 主题 → 用户菜单；
+     导航入口（JFrog 仓库路径 / 空间管理 / 版本管理员 / 审计日志）收进用户菜单。
+     面包屑与搜索框的内容随页面而定，而各页传给本模板的数据结构不同（只有浏览页带 Crumbs），所以顶栏只放空槽位：
+     app.js 把页面 main 里的 nav.crumbs 与 #entry-filter 搬进来（没有面包屑的页面按 h1 合成「存储根 › …」）。
+     空间提示（F7）与过渡账号胶囊（F8）是契约 §0.6 的顶栏元素，保留在搜索之后。 */}}
+<header class="topbar glass">
+  <div class="container">
+    <a class="brand" href="/browse/">
+      <span class="brand-mark"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 20.5h15"/></svg></span>
+      <span class="brand-txt">版本中转站</span>
+    </a>
+    <nav class="crumbs" id="topbar-crumbs" aria-label="当前位置"></nav>
+    <span class="topbar-search" id="topbar-search"></span>
+    <a href="/diff" class="btn btn-ghost btn-sm" id="tb-diff">版本比对</a>
+    {{if .LoggedIn}}
+    {{/* 0.8.3 第三批 #5：服务端格式化的大小带 data-units，app.js 把 GiB/MiB/KiB 改写为 GB/MB/KB（数值不变）。
+         第三批尾批（1280 回退修复）：两个胶囊在 1440 宽以下只显示图标 + 数字（.cap-short），完整文字在 tooltip 与链接的无障碍名称里；
+         1440 及以上显示完整文字（.cap-full）。空间胶囊的数字（已用量）由 app.js 从提示文字里取。 */}}
+    <a href="/settings/space" class="cap tb-cap" id="tb-space" data-tone="{{if .SpaceHintWarn}}pending{{else}}idle{{end}}" data-tip="存储空间：点开空间管理" style="text-decoration:none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg><span class="cap-full" data-units>{{.SpaceHint}}</span><span class="cap-short" aria-hidden="true"></span></a>
+    {{if .TransitionCount}}<a href="/admin/users" class="cap tb-cap has-short" id="tb-trans" data-tone="pending" data-tip="仍有 {{.TransitionCount}} 个过渡账号未清理 · 点开账号管理" aria-label="仍有 {{.TransitionCount}} 个过渡账号未清理，点开账号管理" style="text-decoration:none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14a6 6 0 0 1 3.5 5.5"/></svg><span class="cap-full">仍有 {{.TransitionCount}} 个过渡账号未清理</span><span class="cap-short" aria-hidden="true">{{.TransitionCount}}</span></a>{{end}}
+    {{end}}
+    {{/* G-5/G-8：不用原生 title；图标与 aria-label 由 app.js 按当前主题同步（月亮/太阳 + 切换到深色/浅色模式） */}}
+    <button type="button" class="btn btn-ghost btn-sm btn-icon" id="btn-theme" aria-label="切换到深色模式">
+      <svg class="i" viewBox="0 0 24 24"><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/></svg>
+    </button>
+    {{if .LoggedIn}}
+    <div class="menu-wrap">
+      <button type="button" class="user-chip" id="user-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+        <span class="avatar" aria-hidden="true">{{.Initial}}</span><span class="user-name">{{.DisplayName}}</span>
+        <svg class="i i-sm" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg>
+      </button>
+      <div class="menu glass glass-strong" id="user-menu" role="menu">
+        {{/* 原型：头部「姓名」+「登录名 · 来自 IP · 角色」（components.md §17）。 */}}
+        <div class="menu-head">
+          <span class="avatar" aria-hidden="true">{{.Initial}}</span>
+          <span><span class="n">{{.DisplayName}}</span><br><span class="s">{{.Username}} · 来自 {{.MyIP}} · {{if .IsAdmin}}系统管理员{{else}}版本管理员{{end}}</span></span>
+        </div>
+        <hr>
+        {{if .IsAdmin}}<a href="/admin/users" role="menuitem"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14a6 6 0 0 1 3.5 5.5"/></svg>版本管理员</a>{{end}}
+        <a href="/settings/jfrog" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>JFrog 仓库路径</a>
+        <a href="/settings/space" role="menuitem"><svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>空间管理</a>
+        {{if .IsAdmin}}<a href="/settings/access" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z"/></svg>开放范围与开关</a>{{end}}
+        {{if .IsAdmin}}<a href="/admin/audit" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M7 3.5h8L19 7.5v13H7z"/><path d="M14.5 3.5v4.5H19M10 12.5h5.5M10 16.5h5.5"/></svg>审计日志</a>{{end}}
+        <hr>
+        <button type="button" id="menu-password" role="menuitem"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="M11 11.5l8-8M16 6.5l2.5 2.5M14 8.5l2 2"/></svg>修改密码</button>
+        <hr>
+        <form method="post" action="/logout" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M14 4.5h3.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H14"/><path d="M10 8l-4 4 4 4M6 12h9"/></svg>退出登录</button>
+        </form>
+      </div>
+    </div>
+    {{else}}
+    {{/* 第三批尾批（G-15/D-4 按原型口径）：tinted + 人形图标，文案「登录系统」。
+         未登录的所有页面（含未登录发布页）的登录入口都是这一个按钮。 */}}
+    <a class="btn btn-tinted btn-sm" href="/login"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>登录系统</a>
+    {{end}}
+  </div>
+</header>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+{{end}}
+{{/* 0.8.3 第三批 #15：服务端时间串（"2006-01-02 15:04:05"）去掉秒，只留到分钟。参数必须是 string。
+     卡片上的 MM-DD HH:mm（跨年带年份）由 app.js 按 data-t="card" 改写；表格 / 横幅保持 YYYY-MM-DD HH:mm。 */}}
+{{define "tm"}}{{if ge (len .) 16}}{{slice . 0 16}}{{else}}{{.}}{{end}}{{end}}

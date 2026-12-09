@@ -1,0 +1,1 @@
+{"dependencies":{"playwright-core":"^1.44.0"},"description":"Release-gate headless-browser walk suite (see README.md). Fixture instances only; never point at production.","name":"version-relay-walk","private":true}
