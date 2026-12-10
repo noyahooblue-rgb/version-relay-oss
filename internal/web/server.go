@@ -266,6 +266,9 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// rc5 §11.2: the seal reuses digests of files unchanged since they
+	// were hashed (upload, earlier seal) and files its own.
+	sealStore.SetHashCache(hashCache)
 	trashDir := filepath.Join(cfg.Storage.DataDir, "trash")
 	um, err := upload.New(cfg.Storage.TmpDir, trashDir,
 		st, sealStore, cfg.Seal.ManifestFileName)
