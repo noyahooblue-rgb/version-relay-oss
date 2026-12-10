@@ -37,9 +37,6 @@ type DiffLine struct {
 	NewLine int    `json:"new_line,omitempty"`
 }
 
-// lineEdits is the rc5 §6.2 full edit script (red stub).
-func lineEdits(a, b []string) []DiffLine { return nil }
-
 // JarDiff lists third-party jar changes separately (N9-05).
 type JarDiff struct {
 	Path       string `json:"path"`
@@ -294,87 +291,4 @@ func (s *Store) LoadReport(id string) (*Report, error) {
 		return nil, err
 	}
 	return &rep, nil
-}
-
-// computeLineDiff produces a bounded LCS line-by-line diff for text files.
-func computeLineDiff(oldText, newText string) ([]DiffLine, string) {
-	return computeLineDiffOld(oldText, newText), ""
-}
-
-func computeLineDiffOld(oldText, newText string) []DiffLine {
-	oldLines := splitLines(oldText)
-	newLines := splitLines(newText)
-
-	// Guard against huge quadratic DP on very large text files.
-	const maxLines = 400
-	if len(oldLines) > maxLines || len(newLines) > maxLines {
-		var out []DiffLine
-		for i, l := range oldLines {
-			if i >= 100 {
-				out = append(out, DiffLine{Op: "-", Text: "...（旧文件其余行已省略）"})
-				break
-			}
-			out = append(out, DiffLine{Op: "-", Text: l})
-		}
-		for i, l := range newLines {
-			if i >= 100 {
-				out = append(out, DiffLine{Op: "+", Text: "...（新文件其余行已省略）"})
-				break
-			}
-			out = append(out, DiffLine{Op: "+", Text: l})
-		}
-		return out
-	}
-
-	m, n := len(oldLines), len(newLines)
-	dp := make([][]int, m+1)
-	for i := range dp {
-		dp[i] = make([]int, n+1)
-	}
-	for i := m - 1; i >= 0; i-- {
-		for j := n - 1; j >= 0; j-- {
-			if oldLines[i] == newLines[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
-			}
-		}
-	}
-
-	var out []DiffLine
-	i, j := 0, 0
-	for i < m && j < n {
-		if oldLines[i] == newLines[j] {
-			out = append(out, DiffLine{Op: " ", Text: oldLines[i]})
-			i++
-			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
-			out = append(out, DiffLine{Op: "-", Text: oldLines[i]})
-			i++
-		} else {
-			out = append(out, DiffLine{Op: "+", Text: newLines[j]})
-			j++
-		}
-	}
-	for ; i < m; i++ {
-		out = append(out, DiffLine{Op: "-", Text: oldLines[i]})
-	}
-	for ; j < n; j++ {
-		out = append(out, DiffLine{Op: "+", Text: newLines[j]})
-	}
-	return out
-}
-
-func splitLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	lines := strings.Split(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
 }

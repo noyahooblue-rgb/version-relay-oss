@@ -95,9 +95,15 @@
   function renderLineDiff(lines) {
     if (!lines || !lines.length) return "";
     var html = '<div class="diff-lines">';
+    // rc5 §6.2: changed hunks under "@@" headers, with line numbers.
     lines.forEach(function (l) {
+      if (l.op === "@") {
+        html += '<div class="diff-line is-hunk">' + esc(l.text) + "</div>";
+        return;
+      }
       var cls = l.op === "+" ? " is-add" : (l.op === "-" ? " is-del" : "");
-      html += '<div class="diff-line' + cls + '">' + esc(l.op + " " + l.text) + "</div>";
+      var no = l.op === "+" ? l.new_line : l.old_line;
+      html += '<div class="diff-line' + cls + '"><span class="diff-ln">' + (no ? no : "") + "</span>" + esc(l.op + " " + l.text) + "</div>";
     });
     return html + "</div>";
   }
@@ -109,7 +115,8 @@
     }
     list.forEach(function (f) {
       var note = f.is_container ? ' <span class="diff-badge src">容器</span>' : "";
-      html += '<div class="diff-file-item"><div class="diff-file-row"><span class="diff-file-path">' + esc(f.path) + "</span>" + note + "</div>" + renderLineDiff(f.line_diff) + "</div>";
+      var big = f.line_diff_note ? '<p class="muted t13">' + esc(f.line_diff_note) + "</p>" : "";
+      html += '<div class="diff-file-item"><div class="diff-file-row"><span class="diff-file-path">' + esc(f.path) + "</span>" + note + "</div>" + big + renderLineDiff(f.line_diff) + "</div>";
     });
     return html + "</div>";
   }
