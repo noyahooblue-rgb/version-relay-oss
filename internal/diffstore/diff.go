@@ -122,6 +122,9 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 		s.maybeYield()
 		of, existed := oldMap[nf.Path]
 		if !existed {
+			if insideUnchangedThirdPartyJar(nf.Path, oldMap, newMap) {
+				continue
+			}
 			fd := FileDiff{
 				Path:        nf.Path,
 				ChangeType:  "added",
@@ -182,6 +185,9 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 	for _, of := range oldSnap.Files {
 		s.maybeYield()
 		if _, exists := newMap[of.Path]; !exists {
+			if insideUnchangedThirdPartyJar(of.Path, oldMap, newMap) {
+				continue
+			}
 			fd := FileDiff{
 				Path:        of.Path,
 				ChangeType:  "deleted",
@@ -299,4 +305,20 @@ func recordChanged(of, nf FileRecord, oldMap, newMap map[string]FileRecord) bool
 		}
 	}
 	return of.Size != nf.Size
+}
+
+// insideUnchangedThirdPartyJar reports whether p sits inside a third-party
+// jar that has the exact same non-empty SHA-256 on both sides. Across
+// pre-§11.3 (recursive nested archive expansion) and §11.3 CDOnly snapshots,
+// nested entries inside an unchanged third-party jar must stay quiet.
+func insideUnchangedThirdPartyJar(p string, oldMap, newMap map[string]FileRecord) bool {
+	for idx := strings.LastIndex(p, "!/"); idx > 0; idx = strings.LastIndex(p[:idx], "!/") {
+		anc := p[:idx]
+		oa, ok1 := oldMap[anc]
+		na, ok2 := newMap[anc]
+		if ok1 && ok2 && (oa.IsThirdPartyJar || na.IsThirdPartyJar) && oa.SHA256 != "" && oa.SHA256 == na.SHA256 {
+			return true
+		}
+	}
+	return false
 }

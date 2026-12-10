@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 	"testing"
 )
 
@@ -170,5 +172,33 @@ func TestRC5B7aFallbackReread(t *testing.T) {
 				t.Fatalf("hash sink %+v", sink)
 			}
 		})
+	}
+}
+
+// P2-1: Init error paths (e.g. OpenFile / Truncate / saveMeta failure)
+// must not leak the background streamHash goroutine.
+func TestRC5B7aInitErrorNoGoroutineLeak(t *testing.T) {
+	m, _, _ := newMgr(t)
+	// Make tmpDir read-only so FreeSpace succeeds and os.OpenFile in Init
+	// fails deterministically right after newStreamHash().
+	if err := os.Chmod(m.tmpDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(m.tmpDir, 0o755) })
+	runtime.GC()
+	time.Sleep(10 * time.Millisecond)
+	before := runtime.NumGoroutine()
+	const attempts = 20
+	for i := 0; i < attempts; i++ {
+		_, err := m.Init("alice", fmt.Sprintf("DEMO-演示项目/DEMO/正式版本/V1/fail-%d.bin", i), 1024, shaOf([]byte("x")), 4096, "")
+		if err == nil {
+			t.Fatalf("attempt %d: expected Init error when tmpDir removed", i)
+		}
+	}
+	runtime.GC()
+	time.Sleep(20 * time.Millisecond)
+	after := runtime.NumGoroutine()
+	if leaked := after - before; leaked >= attempts/2 {
+		t.Fatalf("Init error leaked goroutines: before=%d after=%d (+%d for %d failed Inits)", before, after, leaked, attempts)
 	}
 }
