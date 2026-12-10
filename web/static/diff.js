@@ -114,6 +114,64 @@
     return html + "</div>";
   }
 
+  // rc5 §4.3: SQL tab. Statements by identity key with type and module;
+  // DDL folded apart; modules, unscanned and unparsable mappers listed;
+  // the scope note at the bottom says what the list does not cover.
+  var SQL_TYPE_NAMES = { query: "查询", insert: "新增", update: "更新", "delete": "删除", merge: "合并", procedure: "存储过程", ddl: "DDL", other: "其他" };
+  var SQL_SCOPE_NOTE = "清单只含 mapper/sqlMap XML 中的语句；写在 Java 代码或注解里的 SQL、运行时生成的 SQL 不在清单内，请看文件级比对中的class 变化。";
+
+  function sqlChangeRows(list) {
+    var h = '<table class="diff-table"><thead><tr><th>变化</th><th>语句</th><th>类型</th><th>模块</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
+    list.forEach(function (c) {
+      var tb = c.change_type === "added" ? '<span class="diff-badge add">新增</span>' :
+        (c.change_type === "deleted" ? '<span class="diff-badge del">删除</span>' : '<span class="diff-badge mod">修改</span>');
+      var key = c.key || c.location || "";
+      h += "<tr><td>" + tb + "</td>" +
+        '<td class="mono">' + esc(key) + (c.dup_id ? ' <span class="diff-badge del">同一 mapper 内 id 重复</span>' : "") + "</td>" +
+        '<td><span class="diff-badge src">' + esc(SQL_TYPE_NAMES[c.stmt_type] || c.stmt_type || "其他") + "</span></td>" +
+        '<td class="mono">' + esc((c.modules || []).join("、")) + "</td>" +
+        "<td>" + (c.before ? '<pre class="diff-sql-pre is-before">' + esc(c.before) + "</pre>" : "—") + "</td>" +
+        "<td>" + (c.after ? '<pre class="diff-sql-pre is-after">' + esc(c.after) + "</pre>" : "—") + "</td></tr>";
+    });
+    return h + "</tbody></table>";
+  }
+
+  function renderSQLTab(rep, sqls) {
+    var ddl = rep.sql_ddl_changes || [];
+    var mods = rep.sql_modules || [];
+    var unscanned = rep.sql_unscanned || [];
+    var unparsable = rep.sql_unparsable || [];
+    var h = "";
+    if (rep.sql_legacy) {
+      h += '<p class="msg info">基准版本按旧规则采集，且有 mapper 没有留存内容可重新提取，SQL 清单可能不全。</p>';
+    }
+    if (rep.sql_partial) {
+      h += '<p class="msg info">部分包未扫描（见下方“未扫描”），SQL 清单可能不全。</p>';
+    }
+    if (sqls.length) {
+      h += sqlChangeRows(sqls);
+    } else {
+      h += '<div class="empty"><h3>无 SQL 变更</h3><p>已自动忽略仅改缩进、换行或关键字大小写的差异。</p></div>';
+    }
+    h += '<div class="diff-sql-more">';
+    if (ddl.length) {
+      h += "<details><summary>其他：DDL " + ddl.length + " 条</summary>" + sqlChangeRows(ddl) + "</details>";
+    }
+    if (mods.length) {
+      h += '<details open><summary>涉及 SQL 的模块（' + mods.length + "）</summary><ul>" +
+        mods.map(function (m) { return '<li class="mono">' + esc(m.name) + "：" + m.count + " 条语句</li>"; }).join("") + "</ul></details>";
+    }
+    if (unscanned.length) {
+      h += "<details><summary>未扫描 " + unscanned.length + " 项</summary><ul>" +
+        unscanned.map(function (u) { return '<li><span class="mono">' + esc(u.location) + "</span> " + esc(u.reason) + "</li>"; }).join("") + "</ul></details>";
+    }
+    if (unparsable.length) {
+      h += "<details><summary>无法解析的 mapper " + unparsable.length + " 个</summary><ul>" +
+        unparsable.map(function (u) { return '<li class="mono">' + esc(u) + "</li>"; }).join("") + "</ul></details>";
+    }
+    return h + '<p class="muted">' + esc(SQL_SCOPE_NOTE) + "</p></div>";
+  }
+
   function renderReport(rep, sqlAllowed) {
     var card = document.getElementById("diff-summary-card");
     if (card) card.hidden = false;
@@ -158,20 +216,8 @@
     var sEl = document.getElementById("diff-sql-body");
     if (!sqlAllowed) {
       sEl.innerHTML = '<div class="empty"><h3>无权限查看 SQL 变更清单</h3></div>';
-    } else if (!sqls.length) {
-      sEl.innerHTML = '<div class="empty"><h3>无 SQL 变更</h3><p>已自动忽略仅改缩进或大小写的差异。</p></div>';
     } else {
-      var srcNames = { sql_file: ".sql 文件", mapper_xml: "Mapper XML", class_const: "Class 常量池" };
-      var sh = '<table class="diff-table"><thead><tr><th>类型</th><th>来源</th><th>位置</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
-      sqls.forEach(function (c) {
-        var tb = c.change_type === "added" ? '<span class="diff-badge add">新增</span>' :
-          (c.change_type === "deleted" ? '<span class="diff-badge del">删除</span>' : '<span class="diff-badge mod">修改</span>');
-        sh += "<tr><td>" + tb + '</td><td><span class="diff-badge src">' + esc(srcNames[c.source_kind] || c.source_kind) + '</span></td>' +
-          '<td class="mono">' + esc(c.location) + "</td>" +
-          '<td>' + (c.before ? '<pre class="diff-sql-pre is-before">' + esc(c.before) + "</pre>" : "—") + "</td>" +
-          '<td>' + (c.after ? '<pre class="diff-sql-pre is-after">' + esc(c.after) + "</pre>" : "—") + "</td></tr>";
-      });
-      sEl.innerHTML = sh + "</tbody></table>";
+      sEl.innerHTML = renderSQLTab(rep, sqls);
     }
   }
 

@@ -72,3 +72,9 @@
 .diff-form-row label, .diff-form-col label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
 .diff-list-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
 .diff-list-head h3 { margin: 0; font-size: 15px; }
+
+/* rc5 §4.3: SQL tab folds, module list and scope note */
+.diff-table .diff-badge { white-space: nowrap; }
+.diff-sql-more { padding: 12px 16px 16px; display: grid; gap: 8px; font-size: var(--fs-13); }
+.diff-sql-more summary { cursor: pointer; font-weight: 600; }
+.diff-sql-more ul { margin: 6px 0 0 18px; }

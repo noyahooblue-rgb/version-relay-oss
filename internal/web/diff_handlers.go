@@ -141,8 +141,9 @@ func (s *Server) captureAndDiffVersionFolderDigest(verRel, verAbs, digest string
 			cs.SQLChangeCount = len(rep.SQLChanges)
 			cs.SummaryText = rep.SummaryText
 			if prev.VersionRel == snap.Meta.VersionRel {
-				// §2.2(5): compared with the earlier upload of the same name.
-				cs.SummaryText = "比上一次上传的同名版本：" + rep.SummaryText
+				// §2.2(5): compared with the earlier upload of the same name;
+				// the prefix replaces 比上一版：, it does not stack on it.
+				cs.SummaryText = "比上一次上传的同名版本：" + strings.TrimPrefix(rep.SummaryText, "比上一版：")
 			}
 		}
 	}

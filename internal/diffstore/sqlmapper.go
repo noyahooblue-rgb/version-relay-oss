@@ -120,8 +120,9 @@ func parseXMLTree(content []byte) (*xnode, error) {
 	return nil, fmt.Errorf("没有根元素")
 }
 
-// parseMapper returns nil, nil for an XML that is not a mapper.
-func parseMapper(location string, content []byte) (*mapperDoc, error) {
+// parseMapperRoot returns the mapper/sqlMap root element, or nil, nil
+// for an XML that is not a mapper.
+func parseMapperRoot(content []byte) (*xnode, error) {
 	if !looksLikeMapper(content) {
 		return nil, nil
 	}
@@ -138,6 +139,11 @@ func parseMapper(location string, content []byte) (*mapperDoc, error) {
 	if root.tag != "mapper" && root.tag != "sqlmap" {
 		return nil, nil
 	}
+	return root, nil
+}
+
+// docFromRoot places a parsed mapper at its capture location.
+func docFromRoot(location string, root *xnode) *mapperDoc {
 	chain, module, inner := sqlModuleOf(location)
 	d := &mapperDoc{ns: root.attr("namespace"), chain: chain, module: module, inner: inner, frags: map[string]*xnode{}}
 	for _, k := range root.kids {
@@ -150,7 +156,16 @@ func parseMapper(location string, content []byte) (*mapperDoc, error) {
 			d.stmts = append(d.stmts, k)
 		}
 	}
-	return d, nil
+	return d
+}
+
+// parseMapper returns nil, nil for an XML that is not a mapper.
+func parseMapper(location string, content []byte) (*mapperDoc, error) {
+	root, err := parseMapperRoot(content)
+	if err != nil || root == nil {
+		return nil, err
+	}
+	return docFromRoot(location, root), nil
 }
 
 var versionSuffixRe = regexp.MustCompile(`-\d[0-9A-Za-z._]*?(-SNAPSHOT)?$`)
@@ -430,6 +445,129 @@ func sqlStmtType(norm, tag string) string {
 	return "other"
 }
 
-// SQLCacheStats reports mapper parse-cache hits and misses (rc5 4b red
-// stub).
-func (s *Store) SQLCacheStats() (hits, misses int64) { return 0, 0 }
+// --- parse cache (§4.3(8), §4.4-10) ---
+//
+// A mapper's element tree depends only on its bytes, so parsed trees
+// are kept in memory by content SHA-256 and shared by captures (trees
+// are never changed after parsing). Include expansion and identity keys
+// depend on the other mappers and the location, so they are rebuilt
+// every time.
+//
+// The design asked for a disk cache under diff/sqlcache. Measured on
+// 12-10 it never pays: loading a cached tree (JSON, with or without
+// gzip) took 1.3-1.8x as long as parsing the XML again, at every size
+// from 0.2 KB to 520 KB, and a 300-mapper second capture after a
+// restart went from 150 ms to 200 ms. So the cache lives in memory
+// only; after a restart the first capture parses again.
+
+// sqlMemEntry is a parsed mapper held in memory.
+type sqlMemEntry struct {
+	root *xnode // nil: not a mapper, or err
+	err  error
+	size int
+}
+
+// sqlMemCapBytes bounds the cache by mapper source size (a tree takes
+// several times its source in memory); past it the cache starts over.
+const sqlMemCapBytes = 8 << 20
+
+var shaHexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (s *Store) memSQL(sha string) (*sqlMemEntry, bool) {
+	s.sqlMemMu.Lock()
+	defer s.sqlMemMu.Unlock()
+	e, ok := s.sqlMem[sha]
+	return e, ok
+}
+
+func (s *Store) putMemSQL(sha string, e *sqlMemEntry) {
+	s.sqlMemMu.Lock()
+	defer s.sqlMemMu.Unlock()
+	if e.size > sqlMemCapBytes {
+		return
+	}
+	if s.sqlMem == nil || s.sqlMemBytes+int64(e.size) > sqlMemCapBytes {
+		s.sqlMem, s.sqlMemBytes = map[string]*sqlMemEntry{}, 0
+	}
+	if _, dup := s.sqlMem[sha]; !dup {
+		s.sqlMem[sha] = e
+		s.sqlMemBytes += int64(e.size)
+	}
+}
+
+// parseMapperCached is parseMapper through the parse cache. sha is the
+// hex SHA-256 of content.
+func (s *Store) parseMapperCached(location string, content []byte, sha string) (*mapperDoc, error) {
+	if s == nil || !shaHexRe.MatchString(sha) {
+		return parseMapper(location, content)
+	}
+	if me, ok := s.memSQL(sha); ok {
+		s.sqlCacheHits.Add(1)
+		if me.err != nil || me.root == nil {
+			return nil, me.err
+		}
+		return docFromRoot(location, me.root), nil
+	}
+	s.sqlCacheMisses.Add(1)
+	root, err := parseMapperRoot(content)
+	s.putMemSQL(sha, &sqlMemEntry{root: root, err: err, size: len(content)})
+	if err != nil || root == nil {
+		return nil, err
+	}
+	return docFromRoot(location, root), nil
+}
+
+// sqlCached reports whether a mapper with this SHA is in the cache.
+func (s *Store) sqlCached(sha string) bool {
+	_, ok := s.memSQL(sha)
+	return ok
+}
+
+// SQLCacheStats reports mapper parse-cache hits and misses since start.
+func (s *Store) SQLCacheStats() (hits, misses int64) {
+	return s.sqlCacheHits.Load(), s.sqlCacheMisses.Load()
+}
+
+// gcSQLCache drops cached trees whose SHA no live snapshot holds.
+func (s *Store) gcSQLCache(used map[string]bool) {
+	s.sqlMemMu.Lock()
+	defer s.sqlMemMu.Unlock()
+	for sha, e := range s.sqlMem {
+		if !used[sha] {
+			delete(s.sqlMem, sha)
+			s.sqlMemBytes -= int64(e.size)
+		}
+	}
+}
+
+// sqlEntriesOf returns a snapshot's SQL list under the current rules. A
+// snapshot captured under older rules (§4.3(8)) is re-extracted from its
+// stored mapper blobs; ok is false when an in-scope XML has no blob to
+// re-extract from, so the list may be incomplete.
+func (s *Store) sqlEntriesOf(snap *Snapshot) (entries []SQLEntry, ok bool) {
+	if snap.Meta.SQLVersion >= SQLRulesVersion {
+		return snap.SQLEntries, true
+	}
+	cfg := s.Config()
+	ok = true
+	var docs []*mapperDoc
+	for _, f := range snap.Files {
+		if f.IsContainer || !strings.HasSuffix(strings.ToLower(f.Path), ".xml") || !cfg.sqlInScope(f.Path) {
+			continue
+		}
+		if !f.HasBlob {
+			ok = false
+			continue
+		}
+		raw, err := s.ReadBlob(f.SHA256)
+		if err != nil {
+			ok = false
+			continue
+		}
+		d, err := s.parseMapperCached(f.Path, raw, f.SHA256)
+		if err == nil && d != nil {
+			docs = append(docs, d)
+		}
+	}
+	return buildSQLEntries(docs), ok
+}

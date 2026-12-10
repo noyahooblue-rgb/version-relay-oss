@@ -119,14 +119,16 @@ func TestRC5B4bParseCacheHits(t *testing.T) {
 	}
 }
 
-// §4.3(8): cache entries go with the blobs no live snapshot uses.
+// §4.3(8): cache entries go with the blobs no live snapshot uses. (The
+// cache is in memory: a disk cache measured slower than parsing, see
+// sqlmapper.go.)
 func TestRC5B4bParseCacheGC(t *testing.T) {
 	s, clk := b3RetainStore(t)
 	x1 := b4bMapper(1, "SELECT one FROM demo_t")
 	x2 := b4bMapper(1, "SELECT two FROM demo_t")
-	cache := func(x string) string {
+	cached := func(x string) bool {
 		sum := sha256.Sum256([]byte(x))
-		return filepath.Join(s.dir, "sqlcache", hex.EncodeToString(sum[:])+".json.gz")
+		return s.sqlCached(hex.EncodeToString(sum[:]))
 	}
 	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, map[string]string{"A.xml": x1}), "seal"); err != nil {
 		t.Fatal(err)
@@ -135,16 +137,16 @@ func TestRC5B4bParseCacheGC(t *testing.T) {
 	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, map[string]string{"A.xml": x2}), "seal"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(cache(x1)); err != nil {
+	if !cached(x1) {
 		t.Fatal("no cache entry after the first capture")
 	}
 	s.RunRetention()
 	clk.t = clk.t.AddDate(0, 0, 8)
 	s.RunRetention()
-	if _, err := os.Stat(cache(x1)); !os.IsNotExist(err) {
+	if cached(x1) {
 		t.Fatal("cache entry of a recycled snapshot's mapper kept")
 	}
-	if _, err := os.Stat(cache(x2)); err != nil {
+	if !cached(x2) {
 		t.Fatal("cache entry of a live snapshot's mapper removed")
 	}
 }

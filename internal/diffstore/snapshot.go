@@ -164,6 +164,12 @@ type Store struct {
 	shouldYield   func() bool
 	workSem       chan struct{}
 	yields        atomic.Int64
+	// rc5 §4.4-10: mapper parse-cache counters.
+	sqlCacheHits   atomic.Int64
+	sqlCacheMisses atomic.Int64
+	sqlMemMu       sync.Mutex
+	sqlMem         map[string]*sqlMemEntry
+	sqlMemBytes    int64
 	reconcileWG   sync.WaitGroup
 	reconcileHook func() // test-only hook invoked inside background reconcile before Compare
 
@@ -919,7 +925,8 @@ func (c *snapCapturer) extractSQLFor(location string, raw []byte) {
 	if !strings.HasSuffix(strings.ToLower(location), ".xml") || !c.cfg.sqlInScope(location) {
 		return
 	}
-	d, err := parseMapper(location, raw)
+	sum := sha256.Sum256(raw)
+	d, err := c.store.parseMapperCached(location, raw, hex.EncodeToString(sum[:]))
 	if err != nil {
 		c.sqlUnparsable = append(c.sqlUnparsable, location)
 		return

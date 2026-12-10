@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"version-relay/internal/atomicfile"
 )
 
 // rc5 batch 3c (design-rc5-field-fixes §2.2(1)): pre-delete capture
@@ -65,7 +67,9 @@ func writePending(diffDir string, p PendingCapture) error {
 		_ = os.Remove(f.Name())
 		return werr
 	}
-	if err := os.Rename(f.Name(), pendingFile(diffDir, p.Session)); err != nil {
+	// atomicfile.Replace retries the sharing violations Windows gives a
+	// rename while a reader holds the target (antigravity P2, 12-10).
+	if err := atomicfile.Replace(f.Name(), pendingFile(diffDir, p.Session)); err != nil {
 		_ = os.Remove(f.Name())
 		return err
 	}

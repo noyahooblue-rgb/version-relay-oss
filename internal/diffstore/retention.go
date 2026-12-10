@@ -314,6 +314,7 @@ func (s *Store) EnforceRetention() (deletedIDs []string, alert bool) {
 // runs under s.mu after re-reading snapshots added meanwhile.
 func (s *Store) gcUnreferencedBlobs() {
 	s.gcRuns.Add(1)
+	held := map[string]bool{} // every file SHA of a live snapshot (SQL parse cache)
 	collect := func(ids []string, used map[string]bool) {
 		for _, id := range ids {
 			snap, err := s.LoadSnapshot(id)
@@ -321,6 +322,9 @@ func (s *Store) gcUnreferencedBlobs() {
 				continue
 			}
 			for _, f := range snap.Files {
+				if f.SHA256 != "" {
+					held[f.SHA256] = true
+				}
 				if f.HasBlob && f.SHA256 != "" {
 					used[f.SHA256] = true
 				}
@@ -365,6 +369,12 @@ func (s *Store) gcUnreferencedBlobs() {
 		}
 		return nil
 	})
+	for sha, n := range s.pins { // a capture in flight is still writing them
+		if n > 0 {
+			held[sha] = true
+		}
+	}
+	s.gcSQLCache(held)
 	for _, m := range s.state.Snapshots {
 		if recycled(m) {
 			_ = os.Remove(s.snapshotPath(m.ID))
