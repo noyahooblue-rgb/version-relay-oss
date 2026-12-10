@@ -19,11 +19,11 @@ func TestRC5FillLivePhaseElapsed(t *testing.T) {
 	now := t0.Add(7 * time.Second)
 	task.fillLive(now)
 	sp := task.Folders[0].Spans
-	if sp[0].ElapsedMS != 0 {
-		t.Errorf("closed span ElapsedMS = %d, want 0 (finished spans use their own end)", sp[0].ElapsedMS)
+	if sp[0].ElapsedMS != nil {
+		t.Errorf("closed span ElapsedMS = %d, want none (finished spans use their own end)", *sp[0].ElapsedMS)
 	}
-	if sp[1].ElapsedMS != 5000 {
-		t.Errorf("open span ElapsedMS = %d, want 5000", sp[1].ElapsedMS)
+	if msOf(sp[1].ElapsedMS) != 5000 {
+		t.Errorf("open span ElapsedMS = %d, want 5000", msOf(sp[1].ElapsedMS))
 	}
 	if task.ServerNow == nil || !task.ServerNow.Equal(now) {
 		t.Errorf("ServerNow = %v, want %v", task.ServerNow, now)
@@ -42,8 +42,8 @@ func TestRC5FillLivePhaseElapsed(t *testing.T) {
 	fr2.enterPhase(PhaseUpload, t0.Add(time.Minute))
 	task2 := &Task{State: "running", Folders: []FolderResult{fr2}}
 	task2.fillLive(t0)
-	if got := task2.Folders[0].Spans[0].ElapsedMS; got != 0 {
-		t.Errorf("future start ElapsedMS = %d, want 0", got)
+	if got := task2.Folders[0].Spans[0].ElapsedMS; got == nil || *got != 0 {
+		t.Errorf("future start ElapsedMS = %v, want 0", got)
 	}
 }
 
@@ -59,13 +59,21 @@ func TestRC5ElapsedOnlyOnSnapshot(t *testing.T) {
 	if !ok {
 		t.Fatal("getCopy")
 	}
-	if cp.Folders[0].Spans[0].ElapsedMS < 2900 {
-		t.Errorf("snapshot ElapsedMS = %d, want ≈3000", cp.Folders[0].Spans[0].ElapsedMS)
+	if msOf(cp.Folders[0].Spans[0].ElapsedMS) < 2900 {
+		t.Errorf("snapshot ElapsedMS = %d, want ≈3000", msOf(cp.Folders[0].Spans[0].ElapsedMS))
 	}
 	if cp.ServerNow == nil {
 		t.Error("snapshot has no server_now")
 	}
-	if live.Folders[0].Spans[0].ElapsedMS != 0 || live.ServerNow != nil {
+	if live.Folders[0].Spans[0].ElapsedMS != nil || live.ServerNow != nil {
 		t.Error("the live task was written by the snapshot")
 	}
+}
+
+// msOf reads an optional elapsed value (-1 when absent).
+func msOf(p *int64) int64 {
+	if p == nil {
+		return -1
+	}
+	return *p
 }
