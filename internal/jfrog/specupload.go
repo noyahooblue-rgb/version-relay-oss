@@ -194,14 +194,26 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 	var batch []string
 	var entries []SpecEntry
 	byLocal := map[string]string{}
+	httpMode := m.HTTP != nil
 	for _, rel := range missing {
 		src := filepath.Join(folderAbs, filepath.FromSlash(rel))
 		target := fr.TargetPrefix + rel
-		if SpecSafePath(src) && SpecSafePath(target) {
+		if httpMode || (SpecSafePath(src) && SpecSafePath(target)) {
 			batch = append(batch, rel)
 			entries = append(entries, SpecEntry{Pattern: src, Target: target})
 			byLocal[specLocalKey(src)] = rel
 		}
+	}
+	refused := map[string]bool{} // rel answered "403 Forbidden"
+	if httpMode {
+		if len(batch) == 0 {
+			return batchOutcome{rest: missing}
+		}
+		var mu sync.Mutex
+		m.logTask(id, fmt.Sprintf("文件夹 %s：%d 个文件经实验传输（HTTP，先秒传）上传", fr.Name, len(batch)))
+		return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, &mu, func(ctx context.Context) error {
+			return m.httpTransfer(ctx, id, idx, folderAbs, fr, batch, manifest, refused, &mu)
+		})
 	}
 	if len(batch) < 2 {
 		return batchOutcome{rest: missing}
@@ -226,7 +238,6 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 	var mu sync.Mutex
 	started, finished := 0, 0
 	current := map[string]string{} // CLI thread tag -> rel in flight
-	refused := map[string]bool{}   // rel answered "403 Forbidden"
 	onLine := func(line string) {
 		tag := threadTag(line)
 		i := strings.Index(line, uploadingLinePrefix)
@@ -266,15 +277,33 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 		r := &t.Folders[idx]
 		r.BatchTotal, r.BatchStarted, r.BatchDone = len(batch), 0, 0
 	})
+	return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, &mu, func(ctx context.Context) error {
+		_, err := m.cli.UploadSpec(ctx, specPath, folderAbs, onLine)
+		return err
+	})
+}
+
+// settleBatch runs one batch transfer (Path A's CLI spec call or Path
+// B's HTTP transfer) under the batch timeout, then settles every file
+// of batch against a fresh remote snapshot. refused collects files the
+// server answered 403 (guarded by mu).
+func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []string, manifest map[string]fileCheck, batch []string, refused map[string]bool, mu *sync.Mutex, transfer func(ctx context.Context) error) batchOutcome {
 	timeout := m.UploadTimeout * time.Duration(len(batch))
 	if timeout <= 0 || timeout > maxSpecTimeout {
 		timeout = maxSpecTimeout
 	}
 	start := time.Now()
 	ctx, cancel := m.taskCallCtx(id, timeout)
-	_, upErr := m.cli.UploadSpec(ctx, specPath, folderAbs, onLine)
+	upErr := transfer(ctx)
 	cancel()
 	end := time.Now()
+	mu.Lock()
+	refusedNow := map[string]bool{}
+	for k, v := range refused {
+		refusedNow[k] = v
+	}
+	mu.Unlock()
+	refused = refusedNow
 	if m.aborted() {
 		return batchOutcome{res: pfShutdown, final: true}
 	}
@@ -389,7 +418,7 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 	if upErr != nil || len(rest) > 0 {
 		msg := fmt.Sprintf("文件夹 %s：批量上传完成 %d/%d", fr.Name, len(landed), len(batch))
 		if upErr != nil {
-			msg += "（CLI 报错：" + m.scrubDetail(upErr.Error()) + "）"
+			msg += "（传输报错：" + m.scrubDetail(upErr.Error()) + "）"
 		}
 		if len(rest) > 0 {
 			msg += fmt.Sprintf("，剩余 %d 个逐个上传", len(rest))

@@ -77,6 +77,11 @@ const shutdownTimeout = 10 * time.Second
 const fastShutdownGrace = time.Second
 
 type Server struct {
+	// pathB is true while the rc5 §16.2 experimental HTTP transport
+	// is actually in use (config on AND its JFrog config readable);
+	// every page's top bar then shows the yellow banner.
+	pathB *atomic.Bool
+
 	cfg      *config.Config
 	version  string
 	store    *store.Store
@@ -285,7 +290,10 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	um.SetHashSink(func(rel, abs string, h upload.Digests) {
 		_ = hashCache.Put(abs, rel, hashcache.Hashes{SHA256: h.SHA256, SHA1: h.SHA1, MD5: h.MD5})
 	})
-	tmpl, err := template.ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html")
+	pathB := new(atomic.Bool)
+	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"experimentalTransport": pathB.Load,
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}
@@ -330,6 +338,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
+		pathB: pathB,
 		cfg:          cfg,
 		version:      version,
 		store:        st,
@@ -421,6 +430,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	_ = jm.SetPublishConfig(pubCfg)
 	jm.SetPublishHooks(jfrog.PublishHooks{OnLayerSealed: s.triggerSealedLayerDiffs})
+	s.applyTransportSwitch(jm, jfrogHome)
 	if jfrogResolveErr != "" {
 		jm.SetCheckError(jfrogResolveErr)
 		s.auditOp("-", "-", "JFrog自检", cfg.JFrog.CLIPath, "未就绪: "+jfrogResolveErr)

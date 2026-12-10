@@ -87,6 +87,12 @@ type Config struct {
 		RecheckIntervalSeconds int `yaml:"recheck_interval_seconds"`
 		// RecheckMaxHours is the N9-09 max auto-recheck window (default 24h).
 		RecheckMaxHours int `yaml:"recheck_max_hours"`
+		// TransportExperimental (rc5 §16.2 Path B) switches uploads to
+		// the native HTTP transport. Absent/empty = the official CLI
+		// (Path A, the default); the only other accepted value is
+		// "http". Only a sysadmin editing this file plus a restart
+		// turns it on; there is no page or API that changes it.
+		TransportExperimental string `yaml:"transport_experimental"`
 	} `yaml:"jfrog"`
 	// (0.7.0) log.retention_days 已彻底移除：日志只按天切分、需手工
 	// 归档，不再有保留天数配置。旧配置残留该键时 Load 不报错、只打印
@@ -198,6 +204,15 @@ func (c *Config) validate() error {
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("storage.root %s 不是目录", rootAbs)
+	}
+
+	switch strings.TrimSpace(c.JFrog.TransportExperimental) {
+	case "":
+		c.JFrog.TransportExperimental = ""
+	case "http":
+		c.JFrog.TransportExperimental = "http"
+	default:
+		return fmt.Errorf("jfrog.transport_experimental 只能不填（默认 CLI）或填 http，当前 %q", c.JFrog.TransportExperimental)
 	}
 
 	if c.Seal.ReadLimitMBs < 0 {
