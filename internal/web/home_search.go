@@ -164,6 +164,7 @@ func (s *Server) refreshSearchIndex(force bool) []SearchIndexEntry {
 							chainKey = diffstore.MakeChainKey(proj.Name(), batch.Name(), layer.Name(), parsed.Region, parsed.App, parsed.SubVersion)
 						}
 
+						s.searchWalks.Add(1)
 						var files []string
 						var classes []string
 						classSeen := make(map[string]struct{})
@@ -261,6 +262,9 @@ func (s *Server) refreshSearchIndex(force bool) []SearchIndexEntry {
 	idx.mu.Unlock()
 	return entries
 }
+
+// reconcileSearch is the rc5 §6.1 periodic reconcile (red stub).
+func (s *Server) reconcileSearch() {}
 
 // LatestChains computes the latest version per recognized chain (excluding unrecognized versions).
 func (s *Server) LatestChains() []ChainLatestSummary {

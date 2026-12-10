@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/access"
@@ -159,6 +160,8 @@ type Server struct {
 	// N9-11: in-memory version/file/class search index.
 	searchOnce  sync.Once
 	searchIndex *versionSearchIndex
+	// rc5 §6.1: version folders walked to build search entries.
+	searchWalks atomic.Int64
 	// N9-13: Open API v1 token store & ingest/job manager.
 	tokens    *apitoken.Store
 	apiV1Once sync.Once
