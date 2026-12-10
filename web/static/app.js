@@ -1111,8 +1111,17 @@
       }
       document.addEventListener("keydown", onKey, true);
       scrim.addEventListener("click", function () { close(false); });
+      if (typeof opts.onOpen === "function") opts.onOpen(modal, okBtn);
       if (cancelBtn) cancelBtn.addEventListener("click", function () { close(false); });
-      okBtn.addEventListener("click", function () { close(true); });
+      okBtn.addEventListener("click", function () {
+        if (typeof opts.onConfirm === "function") {
+          var r = opts.onConfirm(modal);
+          if (r === false) return;
+          close(r === undefined ? true : r);
+          return;
+        }
+        close(true);
+      });
     });
   };
 

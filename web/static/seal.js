@@ -291,26 +291,101 @@
     new MutationObserver(syncUnsealState).observe(document.body, {
       attributes: true, attributeFilter: ["data-jfrog-running"]
     });
+    var isAdmin = !!(window.__VR__ && window.__VR__.isAdmin) || !!(window.__VR_JFROG__ && window.__VR_JFROG__.admin);
+    function listLayerFolders() {
+      var names = [];
+      if (C.layerStatus && Array.isArray(C.layerStatus.folders)) {
+        C.layerStatus.folders.forEach(function (f) {
+          if (f && f.name && names.indexOf(f.name) === -1) names.push(f.name);
+        });
+      }
+      if (!names.length) {
+        document.querySelectorAll(".vf-card[data-folder], .vf-card[data-name]").forEach(function (el) {
+          var n = el.getAttribute("data-folder") || el.getAttribute("data-name");
+          if (n && names.indexOf(n) === -1) names.push(n);
+        });
+      }
+      return names;
+    }
     unsealBtn.addEventListener("click", function () {
       if (document.body.getAttribute("data-jfrog-running") === "1") {
         C.toast("有上传任务进行中，结束后才能解封", { error: true });
         say("有上传任务进行中，结束后才能解封", true);
         return;
       }
+      var folders = isAdmin ? listLayerFolders() : [];
+      var modeBody = "";
+      if (isAdmin) {
+        var optsHtml = folders.length
+          ? '<option value="">请选择要允许删除/修改的版本文件夹…</option>' + folders.map(function (n) {
+            return '<option value="' + esc(n) + '">' + esc(n) + "</option>";
+          }).join("")
+          : '<option value="">当前层无可选择版本文件夹</option>';
+        modeBody =
+          '<div class="lf" style="margin-top:10px">' +
+          '<label>解封模式</label>' +
+          '<label class="row" style="gap:8px;align-items:flex-start"><input type="radio" name="vr-unseal-mode" value="append" checked><span><b>追加解封（默认）</b><br><span class="muted t12">仅允许上传新内容，已有已封版内容保持锁定；完成后请重新封版。</span></span></label>' +
+          '<label class="row" style="gap:8px;align-items:flex-start;margin-top:6px"><input type="radio" name="vr-unseal-mode" value="delete"><span><b>删除解封（仅系统管理员）</b><br><span class="muted t12">仅放开选定的单个版本文件夹以供删除或修改，其余版本保持锁定；操作会记入审计日志。</span></span></label>' +
+          '</div>' +
+          '<div class="lf" id="vr-unseal-target-wrap" hidden style="margin-top:8px">' +
+          '<label for="vr-unseal-target">目标版本文件夹（必填）</label>' +
+          '<span class="field"><select id="vr-unseal-target" class="sans">' + optsHtml + "</select></span>" +
+          "</div>";
+      }
       C.confirm(fromMenu({
-        title: "整层解封「" + dirName + "」？",
+        title: "解封「" + dirName + "」？",
         level: 3,
-        cons: [
-          "解封后本层恢复可写，已验证过的内容可以被修改，存在风险",
-          "本层的封版清单作废；再次发布需要重新封版"
-        ],
+        cons: isAdmin
+          ? [
+            "追加解封仅放开新内容上传；删除解封仅放开选定的目标版本文件夹",
+            "本层将进入解封窗口并暂停上传 JFrog，完成后需要重新封版"
+          ]
+          : [
+            "解封后进入追加窗口，仅允许上传新内容，已有已封版内容保持锁定",
+            "本层将暂停上传 JFrog，完成后需要重新封版；如需删除已封版版本请联系系统管理员"
+          ],
+        bodyHtml: modeBody,
         confirmText: "解封",
         danger: true,
-        requireText: dirName
-      })).then(function (ok) {
-        if (!ok) return;
-        api("/api/unseal", { path: version, confirm_name: dirName }).then(function () {
-          say("已整层解封，页面即将刷新。");
+        requireText: dirName,
+        onOpen: function (modal, okBtn) {
+          if (!isAdmin) return;
+          var typeInput = modal.querySelector("#vr-confirm-type");
+          var radios = modal.querySelectorAll('input[name="vr-unseal-mode"]');
+          var wrap = modal.querySelector("#vr-unseal-target-wrap");
+          var sel = modal.querySelector("#vr-unseal-target");
+          function currentMode() {
+            var checked = modal.querySelector('input[name="vr-unseal-mode"]:checked');
+            return checked ? checked.value : "append";
+          }
+          function syncOk() {
+            var m = currentMode();
+            if (wrap) wrap.hidden = m !== "delete";
+            var textOk = !typeInput || typeInput.value === dirName;
+            var targetOk = m !== "delete" || (sel && sel.value !== "");
+            okBtn.disabled = !(textOk && targetOk);
+          }
+          radios.forEach(function (r) { r.addEventListener("change", syncOk); });
+          if (sel) sel.addEventListener("change", syncOk);
+          if (typeInput) typeInput.addEventListener("input", syncOk);
+          syncOk();
+        },
+        onConfirm: function (modal) {
+          if (!isAdmin) return { mode: "append", target: "" };
+          var checked = modal.querySelector('input[name="vr-unseal-mode"]:checked');
+          var m = checked ? checked.value : "append";
+          var sel = modal.querySelector("#vr-unseal-target");
+          var target = sel ? sel.value : "";
+          if (m === "delete" && !target) return false;
+          return { mode: m, target: m === "delete" ? target : "" };
+        }
+      })).then(function (res) {
+        if (!res) return;
+        var payload = res.mode === "delete"
+          ? { path: version, confirm_name: dirName, mode: "delete", target: res.target }
+          : { path: version, confirm_name: dirName, mode: "append" };
+        api("/api/unseal", payload).then(function () {
+          say(res.mode === "delete" ? "已开启删除解封窗口（目标：" + res.target + "），页面即将刷新。" : "已开启追加解封窗口，页面即将刷新。");
           setTimeout(function () { window.location.reload(); }, 800);
         }).catch(function (err) {
           // confirm_mismatch carries the server's exact wording
@@ -328,7 +403,56 @@
   // project / batch / type-layer cards of the browse levels.
 
   // ---------- history (menu) ----------
-  var ACTION_TEXT = { seal: "封版", unseal: "解封", legacy_release: "解除旧版封版", legacy_release_all: "解除全部旧版封版" };
+    // ---------- clear abnormal (admin only, rc5 P1c) ----------
+  document.querySelectorAll("[data-clear-abnormal]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var opts = {
+        title: "清除「" + dirName + "」的需要处理状态？",
+        level: 3,
+        cons: [
+          "仅在系统管理员已核查磁盘文件与封版清单差异原因后使用",
+          "清除后本层恢复为未封版状态，需重新封版后才能上传 JFrog；原因将记入审计日志"
+        ],
+        bodyHtml:
+          '<div class="lf" style="margin-top:10px">' +
+          '<label for="vr-clear-reason">核查结论与清除原因（必填）</label>' +
+          '<span class="field"><textarea id="vr-clear-reason" class="sans" rows="2" placeholder="请说明已核查的情况及清除原因（将写入审计日志）"></textarea></span>' +
+          "</div>",
+        confirmText: "清除需要处理",
+        danger: true,
+        requireText: dirName,
+        onOpen: function (modal, okBtn) {
+          var typeInput = modal.querySelector("#vr-confirm-type");
+          var reasonInput = modal.querySelector("#vr-clear-reason");
+          function syncOk() {
+            var textOk = !typeInput || typeInput.value === dirName;
+            var reasonOk = reasonInput && reasonInput.value.trim().length > 0;
+            okBtn.disabled = !(textOk && reasonOk);
+          }
+          if (typeInput) typeInput.addEventListener("input", syncOk);
+          if (reasonInput) reasonInput.addEventListener("input", syncOk);
+          syncOk();
+        },
+        onConfirm: function (modal) {
+          var reasonInput = modal.querySelector("#vr-clear-reason");
+          var reason = reasonInput ? reasonInput.value.trim() : "";
+          if (!reason) return false;
+          return { reason: reason };
+        }
+      };
+      C.confirm(btn.closest && btn.closest(".menu") ? fromMenu(opts) : opts).then(function (res) {
+        if (!res || !res.reason) return;
+        api("/api/seal/clear-abnormal", { path: version, confirm_name: dirName, reason: res.reason }).then(function () {
+          say("已清除需要处理状态并恢复为未封版，页面即将刷新。");
+          setTimeout(function () { window.location.reload(); }, 800);
+        }).catch(function (err) {
+          say((code(err) === "confirm_mismatch" ? "" : "清除需要处理失败：") + err.message, true);
+        });
+      });
+    });
+  });
+
+  var ACTION_TEXT = { seal: "封版", unseal: "解封", clear_abnormal: "清除需要处理", legacy_release: "解除旧版封版", legacy_release_all: "解除全部旧版封版" };
   var historyBtn = document.getElementById("btn-history");
   if (historyBtn) {
     historyBtn.addEventListener("click", function () {

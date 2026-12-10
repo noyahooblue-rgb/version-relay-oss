@@ -329,7 +329,14 @@
           var src = { baseline_upload: "旧包基线", pre_delete: "删除前补拍", restore: "恢复后补拍" }[s.source] || "封版";
           var ret = s.retain_state === "recyclable" ? '<span class="muted">可回收</span>' : '<span title="' + esc(s.retain_reason || "") + '">保留</span>';
           if (s.retain_reason) ret += '<div class="muted t13">' + esc(s.retain_reason) + "</div>";
-          var act = canManage ? ('<button type="button" class="btn btn-sm" data-prod-id="' + esc(s.id) + '" data-prod-next="' + (s.production ? "0" : "1") + '">' + (s.production ? "撤销已上生产" : "标为已上生产") + "</button>") : "—";
+          var act = "—";
+          if (s.production) {
+            act = isAdmin
+              ? '<button type="button" class="btn btn-sm" data-prod-id="' + esc(s.id) + '" data-prod-next="0">撤销已上生产</button>'
+              : '<span class="muted t12">仅系统管理员可撤销</span>';
+          } else if (canManage) {
+            act = '<button type="button" class="btn btn-sm" data-prod-id="' + esc(s.id) + '" data-prod-next="1">标为已上生产</button>';
+          }
           h += '<tr><td class="mono">' + esc(s.version_name) + unrec + "</td><td>" + esc(s.chain_key || s.layer_type || "—") + "</td><td>" + s.file_count + "</td><td>" + src + "</td><td>" + ret + "</td><td>" + st + "</td><td>" + act + "</td></tr>";
         });
         listEl.innerHTML = h + "</tbody></table>";

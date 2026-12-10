@@ -1003,7 +1003,7 @@
     // #4（第二批）：版本文件夹不再进文件表，删除入口随父级列表移到卡片
     // 底部——只在未封版层出现（冻结层隐藏，不置灰：），
     // 与常用按钮之间隔 40px（components.md §1 低调删除）。
-    var del = layerState() === "unsealed" && !running
+    var del = J.admin && layerState() === "unsealed" && !running
       ? '<button type="button" class="btn btn-sm btn-del btn-icon vf-del" data-vf-del="' + esc(fs.name) + '" aria-label="删除版本文件夹「' + esc(fs.name) + '」" data-tip="删除版本文件夹（移入回收区）">' + ICON.trash + "</button>"
       : "";
     var cmpHref = "/diff?target=" + encodeURIComponent(layer + "/" + fs.name);
