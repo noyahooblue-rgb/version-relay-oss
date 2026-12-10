@@ -136,7 +136,7 @@ if errorlevel 1 (
 )
 if exist "%DATA_DIR%" (
     REM 白名单单文件：用户、空间、令牌、访问策略、文件元数据、JFrog目标与复检、回收区索引
-    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json) do (
+    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json vr.db vr.db-wal) do (
         if exist "%DATA_DIR%\%%F" (
             copy /Y "%DATA_DIR%\%%F" "%BAK_DIR%\data\%%F" >> "%LOG_FILE%" 2>&1
             if errorlevel 1 (

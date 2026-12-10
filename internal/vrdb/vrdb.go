@@ -112,6 +112,26 @@ func Open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// OpenReadOnly opens an existing database for inspection only
+// (diff-fsck): mode=ro, query_only, no schema creation and no version
+// stamp, so a check can never change the file it checks.
+func OpenReadOnly(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", fileURI(path, "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(ON)"))
+	if err != nil {
+		return nil, fmt.Errorf("打开 %s 失败: %w", FileName, err)
+	}
+	var ver int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&ver); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("读取 %s 版本失败: %w", FileName, err)
+	}
+	if ver != SchemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("%s 库版本 %d，本程序支持 %d", FileName, ver, SchemaVersion)
+	}
+	return db, nil
+}
+
 // JournalMode reports the database's journal mode ("wal" expected).
 func JournalMode(db *sql.DB) string {
 	var m string

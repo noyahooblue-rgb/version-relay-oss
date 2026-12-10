@@ -216,7 +216,7 @@ if errorlevel 1 (
     exit /b 1
 )
 if exist "%DATA_DIR%" (
-    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json) do (
+    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json vr.db vr.db-wal) do (
         if exist "%DATA_DIR%\%%F" (
             copy /Y "%DATA_DIR%\%%F" "%SNAP_DIR%\data\%%F" >> "%LOG_FILE%" 2>&1
             if errorlevel 1 (
@@ -270,6 +270,67 @@ call :stop_runtime
 if errorlevel 1 (
     call :log "[ERROR] 停止服务失败，回退中止。"
     exit /b 1
+)
+
+REM ============================================================================
+REM Step 2.5（rc5 §12.4）：比对数据库 vr.db 导出为旧版 diff\state.json
+REM   服务已停，用当前（新版）exe 的 export-legacy 导出；成功后把 vr.db 改名留存
+REM   （不删除），这样以后再升级会从 state.json 重新迁移，不会丢掉旧版运行期间的比对数据。
+REM   导出失败：用 migrate-backup-* 里升级前的 state.json，并醒目提示。
+REM ============================================================================
+if exist "%DATA_DIR%\vr.db" (
+    call :log "[2.5/4] 检测到比对数据库 vr.db，导出为旧版 diff\state.json ..."
+    "%EXE_CUR%" export-legacy -config "%CFG_FILE%" >> "%LOG_FILE%" 2>&1
+    if errorlevel 1 (
+        set "MIG_BAK="
+        for /f "delims=" %%B in ('dir /b /ad /o-n "%DATA_DIR%\migrate-backup-*" 2^>nul') do if not defined MIG_BAK set "MIG_BAK=%%B"
+        call :log "********************************************************************"
+        call :log "  [*** 醒目警示：vr.db 导出失败 ***]"
+        if defined MIG_BAK (
+            copy /Y "%DATA_DIR%\!MIG_BAK!\state.json" "%DATA_DIR%\diff\state.json" >> "%LOG_FILE%" 2>&1
+            if errorlevel 1 (
+                call :log "  [ERROR] 用升级前备份恢复 state.json 也失败，回退中止（旧 exe 尚未换回）。"
+                call :log "********************************************************************"
+                exit /b 1
+            )
+            attrib -R "%DATA_DIR%\diff\state.json" >> "%LOG_FILE%" 2>&1
+            call :log "  已改用升级前备份 !MIG_BAK!\state.json。"
+        ) else (
+            call :log "  没有找到 migrate-backup-* 升级前备份，旧版将看不到比对快照列表。"
+        )
+        call :log "  升级后新增的比对数据将丢失（文件与封版不受影响）。"
+        call :log "********************************************************************"
+    ) else (
+        call :log "      vr.db 已导出为 diff\state.json。"
+    )
+    REM 改名结果逐个核对：被杀毒/备份等进程占用时 ren 会失败，必须中止，
+    REM 否则以后再升级会打开回退前的旧 vr.db，丢掉旧版运行期间的比对数据。
+    set "REN_FAIL="
+    for %%S in ("" "-wal" "-shm") do (
+        if exist "%DATA_DIR%\vr.db%%~S" (
+            ren "%DATA_DIR%\vr.db%%~S" "vr.db%%~S.rolled-back-%TS%" >> "%LOG_FILE%" 2>&1
+            if exist "%DATA_DIR%\vr.db%%~S" set "REN_FAIL=1"
+        )
+    )
+    if defined REN_FAIL (
+        REM 把已改名的改回原名，现场保持回退前的样子
+        for %%S in ("" "-wal" "-shm") do (
+            if exist "%DATA_DIR%\vr.db%%~S.rolled-back-%TS%" if not exist "%DATA_DIR%\vr.db%%~S" ren "%DATA_DIR%\vr.db%%~S.rolled-back-%TS%" "vr.db%%~S" >> "%LOG_FILE%" 2>&1
+        )
+        call :log "********************************************************************"
+        call :log "  [ERROR] vr.db 改名留存失败（文件被其他进程占用，如杀毒或备份软件），回退中止。"
+        call :log "  旧 exe 尚未换回；vr.db 保持原名未删除。正在重新启动当前版本服务..."
+        call :log "  处理：关闭占用 vr.db 的程序（或重启电脑）后，重新运行 回退.bat。"
+        call :log "********************************************************************"
+        call :start_runtime
+        if errorlevel 1 (
+            call :log "  [ERROR] 当前版本服务也没能启动，请查看日志: %LOG_FILE%"
+        ) else (
+            call :wait_health
+        )
+        exit /b 1
+    )
+    call :log "      vr.db 已改名留存为 vr.db.rolled-back-%TS%（未删除）。"
 )
 
 REM ============================================================================
