@@ -236,3 +236,25 @@ func Parse(text string) ([]Pair, error) {
 	}
 	return pairs, nil
 }
+
+// HashReaderMulti is HashFileMulti over an already open reader (rc5
+// §11.2: the seal hashes through the handle it holds the file with),
+// under the same read limit.
+func HashReaderMulti(r io.Reader) (sha256Hex, sha1Hex, md5Hex string, err error) {
+	h256 := sha256.New()
+	h1 := sha1.New()
+	hmd5 := md5.New()
+	src := r
+	if bps := readLimitBps.Load(); bps > 0 {
+		src = &rateReader{r: r, rate: float64(bps)}
+	}
+	if _, err := io.CopyBuffer(io.MultiWriter(h256, h1, hmd5), src, make([]byte, 256*1024)); err != nil {
+		return "", "", "", err
+	}
+	return fmt.Sprintf("%x", h256.Sum(nil)),
+		fmt.Sprintf("%x", h1.Sum(nil)),
+		fmt.Sprintf("%x", hmd5.Sum(nil)), nil
+}
+
+// ReadLimited reports whether a hashing read limit is set.
+func ReadLimited() bool { return readLimitBps.Load() > 0 }

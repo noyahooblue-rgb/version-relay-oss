@@ -64,20 +64,27 @@ func changeTimeNanos(h syscall.Handle) int64 {
 // fall back to the last write time, i.e. the pre-fix degraded key;
 // the seal/verify full-recompute paths (§6.5) remain the integrity
 // anchor regardless of cache-key strength.
-func fileIdentity(path string, _ os.FileInfo) (uint64, int64) {
+func fileIdentity(path string, fi os.FileInfo) (uint64, int64) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, 0
 	}
 	defer f.Close()
+	id, change, _ := handleIdentity(f, fi)
+	return id, change
+}
+
+// handleIdentity reads the file ID and change stamp from an open
+// handle; ok reports a real ChangeTime (rc5 §11.2).
+func handleIdentity(f *os.File, _ os.FileInfo) (uint64, int64, bool) {
 	h := syscall.Handle(f.Fd())
 	var info syscall.ByHandleFileInformation
 	if err := syscall.GetFileInformationByHandle(h, &info); err != nil {
-		return 0, 0
+		return 0, 0, false
 	}
 	id := uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
 	if change := changeTimeNanos(h); change != 0 {
-		return id, change
+		return id, change, true
 	}
-	return id, info.LastWriteTime.Nanoseconds()
+	return id, info.LastWriteTime.Nanoseconds(), false
 }
