@@ -34,6 +34,13 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 	if s.diffs == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
 		return
 	}
+	// rc5 §12.3: while the diff data cannot be written (failed
+	// migration), remember the layer; it is captured after a retry.
+	// Sealing itself never waits on or fails because of this.
+	if paused, _ := s.diffs.Degraded(); paused {
+		s.diffs.NotePausedLayer(strings.Trim(strings.ReplaceAll(layerRel, "\\", "/"), "/"))
+		return
+	}
 	abs, fi, _, err := s.resolveRel(layerRel)
 	if err != nil || !fi.IsDir() {
 		return
@@ -140,9 +147,11 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 		ReportID       string
 		CanViewSQL     bool
 		CanManageDiff  bool
+		DiffPaused     string
 	}{
 		pageChrome:    ch,
 		ReportID:      reportID,
+		DiffPaused:    s.diffPausedText(),
 		CanViewSQL:    s.canReadFeature(r, access.FeatureSQLList),
 		CanManageDiff: ch.LoggedIn,
 	}
@@ -457,4 +466,50 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 		"config": s.diffs.Config(),
 		"space":  s.diffs.SpaceSummary(),
 	})
+}
+
+// diffPausedText is the degraded-mode banner text ("" when normal).
+func (s *Server) diffPausedText() string {
+	if s.diffs == nil {
+		return ""
+	}
+	if paused, why := s.diffs.Degraded(); paused {
+		return s.sanitizePublic(why)
+	}
+	return ""
+}
+
+// auditDiffMigration records the last migration attempt and, once
+// the store is writable, captures the layers sealed while paused.
+func (s *Server) auditDiffMigration() {
+	if ev := s.diffs.TakeMigrationEvent(); ev != nil {
+		backup := filepath.Base(ev.BackupDir)
+		if ev.Failed {
+			s.auditOp("system", "-", "比对数据迁移失败", "diff/state.json",
+				"新比对已暂停，旧快照与报告照常可看；state.json 未改动；原因："+s.sanitizePublic(ev.Err))
+		} else {
+			s.auditOp("system", "-", "比对数据迁移完成", "vr.db",
+				fmt.Sprintf("快照 %d、报告 %d、卡片 %d；升级前备份 %s", ev.Snapshots, ev.Reports, ev.Cards, backup))
+		}
+	}
+	for _, layer := range s.diffs.TakePausedLayers() {
+		s.auditOp("system", "-", "比对数据补拍", layer, "迁移暂停期间封版的类型层，补拍快照并比对")
+		s.triggerSealedLayerDiffs(layer)
+	}
+}
+
+// handleDiffMigrateRetry serves POST /api/diff/migrate-retry (sysadmin).
+func (s *Server) handleDiffMigrateRetry(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardAdmin(w, r)
+	if !ok {
+		return
+	}
+	err := s.diffs.RetryMigration()
+	s.auditOp(ac.User, clientIP(r), "比对数据迁移重试", "vr.db", map[bool]string{true: "成功", false: "失败"}[err == nil])
+	s.auditDiffMigration()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "重试迁移失败："+s.sanitizePublic(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

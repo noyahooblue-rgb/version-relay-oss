@@ -62,6 +62,19 @@
 
   function renderSpace(sp) {
     if (!sp) return;
+    // rc5 §12.3: administrator retries a failed diff-data migration.
+    var retryBtn = document.getElementById("diff-migrate-retry");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", function () {
+        retryBtn.disabled = true;
+        C.api("/api/diff/migrate-retry", {}).then(function () {
+          window.location.reload();
+        }).catch(function (e) {
+          retryBtn.disabled = false;
+          C.toast((e && e.message) || "重试迁移失败", { error: true });
+        });
+      });
+    }
     var alertBox = document.getElementById("diff-retention-alert");
     var alertMsg = document.getElementById("diff-retention-msg");
     if (alertBox && alertMsg) {
