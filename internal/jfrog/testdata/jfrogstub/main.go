@@ -579,7 +579,22 @@ func stubSpecUpload(specPath string, args []string) int {
 		delayOnly := os.Getenv("JFROG_STUB_UPLOAD_DELAY_ONLY")
 		if d := os.Getenv("JFROG_STUB_UPLOAD_DELAY_MS"); d != "" && (delayOnly == "" || strings.Contains(e.Target, delayOnly)) {
 			if ms, err := strconv.Atoi(d); err == nil && ms > 0 {
+				var child *exec.Cmd
+				if pidFile := os.Getenv("JFROG_STUB_SPAWN_CHILD_PID_FILE"); pidFile != "" {
+					if exe, exErr := os.Executable(); exErr == nil {
+						child = exec.Command(exe, "--sleep-child", "30000")
+						if sErr := child.Start(); sErr == nil && child.Process != nil {
+							_ = os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o644)
+						} else {
+							child = nil
+						}
+					}
+				}
 				time.Sleep(time.Duration(ms) * time.Millisecond)
+				if child != nil {
+					_ = child.Process.Kill()
+					_ = child.Wait()
+				}
 			}
 		}
 		if fail := os.Getenv("JFROG_STUB_FAIL_UPLOAD"); fail != "" && strings.Contains(e.Target, fail) {
@@ -588,6 +603,14 @@ func stubSpecUpload(specPath string, args []string) int {
 			continue
 		}
 		if f403 := os.Getenv("JFROG_STUB_UPLOAD_403"); f403 != "" && strings.Contains(e.Target, f403) {
+			if os.Getenv("JFROG_STUB_UPLOAD_403_STORE") == "1" {
+				if meta, herr := hashFile(e.Pattern); herr == nil {
+					st, sp := loadState()
+					st.Files[e.Target] = meta
+					st.Uploads++
+					saveState(st, sp)
+				}
+			}
 			fmt.Fprintln(os.Stderr, "[Error] [Thread 1] Artifactory response: 403 Forbidden")
 			failed++
 			continue
@@ -610,6 +633,9 @@ func stubSpecUpload(specPath string, args []string) int {
 		st, sp := loadState()
 		st.Files[e.Target] = meta
 		st.Uploads++
+		if extra := os.Getenv("JFROG_STUB_EXTRA_FILE"); extra != "" {
+			st.Files[extra] = fileMeta{SHA256: strings.Repeat("e", 64), legacy: true}
+		}
 		saveState(st, sp)
 		ok++
 	}

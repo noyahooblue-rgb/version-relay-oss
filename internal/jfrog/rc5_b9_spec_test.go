@@ -189,13 +189,14 @@ func TestRC5B9SpecStopKillsBatch(t *testing.T) {
 	startFile := filepath.Join(t.TempDir(), "starts.txt")
 	t.Setenv("JFROG_STUB_UPLOAD_START_FILE", startFile)
 	t.Setenv("JFROG_STUB_UPLOAD_DELAY_MS", "20000")
+	t.Setenv("JFROG_STUB_UPLOAD_DELAY_ONLY", "c2.bin")
 	fx := b9Fixture(t, map[string]string{"V9.0.0C/c1.bin": "1\n", "V9.0.0C/c2.bin": "2\n"})
 	task, _, err := startLayer(t, fx.mgr, "tester", "192.0.2.10", b9Layer, LayerStartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(30 * time.Second)
-	for stubUploadStarts(t, startFile) == 0 {
+	for stubUploadStarts(t, startFile) < 2 {
 		if time.Now().After(deadline) {
 			t.Fatal("batch upload never started")
 		}
@@ -205,12 +206,18 @@ func TestRC5B9SpecStopKillsBatch(t *testing.T) {
 	if err := fx.mgr.StopTask(task.ID, stopInitiator); err != nil {
 		t.Fatal(err)
 	}
-	waitTask(t, fx.mgr, task.ID, StateStopped)
+	done := waitTask(t, fx.mgr, task.ID, StateStopped)
 	if d := time.Since(t0); d > 5*time.Second {
 		t.Fatalf("stop took %v, want <= 5s", d)
 	}
-	if n := stubUploads(t, fx.stateEnv); n != 0 {
-		t.Fatalf("interrupted batch must leave nothing on the remote, got %d uploads", n)
+	// c1 landed before the stop and is booked; c2 was cut off and
+	// left nothing on the remote.
+	if n := stubUploads(t, fx.stateEnv); n != 1 {
+		t.Fatalf("want exactly c1 on the remote, got %d uploads", n)
+	}
+	fr := folderResult(t, done, "V9.0.0C")
+	if fr.Outcome != OutcomeStopped || fr.Uploaded != 1 {
+		t.Fatalf("folder must read 已停止（可续传） with 1 uploaded: %+v", fr)
 	}
 }
 

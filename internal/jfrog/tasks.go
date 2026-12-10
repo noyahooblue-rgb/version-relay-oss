@@ -154,6 +154,12 @@ type FolderResult struct {
 	CurrentFileSize      int64     `json:"current_file_size,omitempty"`
 	CurrentFileAttempt   int       `json:"current_file_attempt,omitempty"`
 	CurrentFileStartedAt time.Time `json:"current_file_started_at,omitempty"`
+	// rc5 §16.1 Path A heartbeat: of the files in the batch CLI call,
+	// how many it has begun and how many a CLI thread has moved on
+	// from (display only; the post-batch snapshot decides).
+	BatchStarted int `json:"batch_started,omitempty"`
+	BatchDone    int `json:"batch_done,omitempty"`
+	BatchTotal   int `json:"batch_total,omitempty"`
 	CurrentFileElapsedMS int64     `json:"current_file_elapsed_ms,omitempty"`
 
 	// Spans (0.8.6, item 3): the folder's phase timeline, in
@@ -516,6 +522,11 @@ type Manager struct {
 	SearchTimeout time.Duration
 	UploadTimeout time.Duration
 
+	// SpecUpload (rc5 §16.1 Path A, default on): a folder with two or
+	// more spec-safe missing files uploads them in one
+	// `rt upload --spec` call; the rest go one by one as before.
+	SpecUpload bool
+
 	// ctx is the manager-wide task context (disposition D14): every
 	// pipeline phase and every CLI subprocess derives from it, so
 	// Close cancels ALL in-flight work at once.
@@ -630,6 +641,7 @@ func Open(dir string, cli *Client, seals *seal.Store, st *store.Store, repo stri
 		UploadBackoff: 400 * time.Millisecond,
 		SearchTimeout: 5 * time.Minute,
 		UploadTimeout: 2 * time.Hour,
+		SpecUpload:    true,
 		ctx:           ctx,
 		cancel:        cancel,
 		tasks:         map[string]*Task{},

@@ -607,7 +607,16 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 	}
 	m.setFolderPhase(id, idx, PhaseUpload)
 	folderAbs := filepath.Join(layerAbs, filepath.FromSlash(fr.Name))
-	for _, rel := range cls.Missing {
+	missing := cls.Missing
+	var settled map[string]remoteEntry
+	if m.SpecUpload {
+		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest)
+		if bo.final {
+			return bo.res
+		}
+		missing, settled = bo.rest, bo.settled
+	}
+	for _, rel := range missing {
 		if m.aborted() {
 			return pfShutdown
 		}
@@ -633,9 +642,16 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 
 	// --- post-upload full-snapshot verification (§5/B4) ---
 	m.setFolderPhase(id, idx, PhaseVerify)
-	ctx, cancel := m.taskCallCtx(id, m.SearchTimeout)
-	remote, err = m.snapshotFolder(ctx, fr.TargetPrefix)
-	cancel()
+	if settled != nil && len(missing) == 0 {
+		// rc5 §16.1: the batch's settling snapshot was taken after
+		// the last transfer of this folder and is a full paged
+		// snapshot: it IS the post-upload verification.
+		remote, err = settled, nil
+	} else {
+		ctx, cancel := m.taskCallCtx(id, m.SearchTimeout)
+		remote, err = m.snapshotFolder(ctx, fr.TargetPrefix)
+		cancel()
+	}
 	if m.aborted() {
 		return pfShutdown
 	}
