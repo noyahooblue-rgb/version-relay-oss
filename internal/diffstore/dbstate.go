@@ -382,6 +382,11 @@ func removeDBFiles(p string) {
 
 // canonicalState renders a state for byte comparison (maps marshal sorted).
 func canonicalState(st storeState) []byte {
+	// Empty and missing lists are the same state: "snapshots": [] in a
+	// legacy file reads back from vr.db as no rows (nil).
+	if len(st.Snapshots) == 0 {
+		st.Snapshots = nil
+	}
 	if st.Cards == nil {
 		st.Cards = map[string]*CardSummary{}
 	}
