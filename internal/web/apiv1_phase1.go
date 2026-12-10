@@ -7,6 +7,7 @@ package web
 // with "sessions do not survive a restart".
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,6 +19,8 @@ import (
 
 	"version-relay/internal/apitoken"
 	"version-relay/internal/jfrog"
+	"version-relay/internal/seal"
+	"version-relay/internal/users"
 )
 
 // APIV1Version is the contract revision GET /api/v1/status reports.
@@ -210,4 +213,68 @@ func (s *Server) folderStatusOf(layerRel, folder string) any {
 		}
 	}
 	return nil
+}
+
+// v1LayerGate decides whether an API ingest into targetRel (a 4-level
+// version path) may go on (overall design v1.5, P1c-2). Sealing and
+// abnormal layers refuse. A sealed layer refuses at commit time; at
+// create time a NEW version opens an append window by itself, while
+// a sealed version can never be overwritten through the API. Inside
+// an open window the locks apply (version_locked).
+func (s *Server) v1LayerGate(rec *apitoken.Record, r *http.Request, targetRel string, create bool) (int, string, string) {
+	if s.seals == nil {
+		return http.StatusOK, "", ""
+	}
+	parts := strings.Split(targetRel, "/")
+	if len(parts) < 4 {
+		return http.StatusBadRequest, "invalid_target", "target_path 须为 4 级版本路径"
+	}
+	layerRel := strings.Join(parts[:3], "/")
+	lr := s.seals.LayerRecordOf(layerRel)
+	if lr != nil {
+		switch lr.State {
+		case seal.StateSealing, seal.StateAbnormal:
+			return http.StatusConflict, "layer_needs_attention", "目标类型层正在封版或处于“需要处理”，拒绝入库"
+		case seal.StateSealed:
+			if !create {
+				return http.StatusConflict, "version_sealed", "目标版本层已封版，拒绝入库"
+			}
+			if lr.HasFolder(parts[3]) {
+				return http.StatusConflict, "version_sealed", "版本 " + parts[3] + " 已封版，开放 API 不能覆盖；要改须系统管理员删除解封"
+			}
+			op := users.Operator{Login: "token:" + rec.Name, Name: rec.Name, IP: clientIP(r)}
+			err := s.seals.UnsealLayerMode(layerRel, op, seal.UnsealAppend, "")
+			switch {
+			case err == nil:
+				s.auditOp(op.Login, clientIP(r), "入库自动追加解封", layerRel, "开放 API 入库新版本 "+parts[3]+"；已有版本和层根保持锁定")
+			case errors.Is(err, seal.ErrUnsealWindow), errors.Is(err, seal.ErrNotSealed):
+				// A concurrent ingest opened the window first.
+			default:
+				return http.StatusConflict, "layer_needs_attention", s.sanitizePublic(err.Error())
+			}
+		}
+	}
+	if why := s.seals.WindowRefusal(targetRel); why != "" {
+		return http.StatusConflict, "version_locked", why
+	}
+	return http.StatusOK, "", ""
+}
+
+// v1LayerSealed reports the layer's state for v1/seal: only
+// StateSealed counts as sealed (v1.5); sealing/abnormal refuse.
+func (s *Server) v1LayerSealed(layerRel string) (sealed, refuse bool) {
+	if s.seals == nil {
+		return false, false
+	}
+	lr := s.seals.LayerRecordOf(layerRel)
+	if lr == nil {
+		return false, false
+	}
+	switch lr.State {
+	case seal.StateSealed:
+		return true, false
+	case seal.StateSealing, seal.StateAbnormal:
+		return false, true
+	}
+	return false, false
 }

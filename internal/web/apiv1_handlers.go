@@ -297,9 +297,10 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 
 	// Check 409 #1: layer/version already sealed.
 	layerRel := strings.Join(strings.Split(targetRel, "/")[:3], "/")
-	if s.seals != nil && s.seals.LayerFrozen(layerRel) {
-		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
-		writeV1Error(w, http.StatusConflict, "version_sealed", "目标版本层已封版，不允许再次入库或覆盖")
+	_ = layerRel
+	if st, code, msg := s.v1LayerGate(rec, r, targetRel, true); st != http.StatusOK {
+		s.auditAPIV1(rec, r, targetRel, st, 0)
+		writeV1Error(w, st, code, msg)
 		return
 	}
 
@@ -564,9 +565,10 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 
 	// Re-check sealed status before committing.
 	layerRel := strings.Join(strings.Split(targetRel, "/")[:3], "/")
-	if s.seals != nil && s.seals.LayerFrozen(layerRel) {
-		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
-		writeV1Error(w, http.StatusConflict, "version_sealed", "目标版本层已封版，拒绝入库")
+	_ = layerRel
+	if st, code, msg := s.v1LayerGate(rec, r, targetRel, false); st != http.StatusOK {
+		s.auditAPIV1(rec, r, targetRel, st, 0)
+		writeV1Error(w, st, code, msg)
 		return
 	}
 
@@ -727,7 +729,15 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 	op := users.Operator{Login: "token:" + rec.Name, Name: rec.Name, IP: clientIP(r)}
 
 	mgr := s.apiV1()
-	alreadySealed := s.seals != nil && s.seals.LayerFrozen(layerRel)
+	// v1.5: only StateSealed is "already sealed"; a sealing or
+	// abnormal layer is refused, never skipped past SealLayer and
+	// never answered with an old pipeline's state.
+	alreadySealed, refuse := s.v1LayerSealed(layerRel)
+	if refuse {
+		s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+		writeV1Error(w, http.StatusConflict, "layer_needs_attention", "类型层正在封版或处于“需要处理”，须系统管理员处理后再封版/发布")
+		return
+	}
 	if req.Publish && s.jfrog != nil {
 		// D1 (0.9.1): for an already-sealed layer with publish=true,
 		// return an active or already-published pipeline idempotently;
@@ -796,6 +806,10 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, seal.ErrAlreadySealed) {
 				alreadySealed = true
+			} else if errors.Is(err, seal.ErrResealMismatch) || errors.Is(err, seal.ErrSealAbnormal) {
+				s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+				writeV1Error(w, http.StatusConflict, "layer_needs_attention", s.sanitizePublic(err.Error()))
+				return
 			} else {
 				s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
 				writeV1Error(w, http.StatusConflict, "seal_failed", s.sanitizePublic(err.Error()))
@@ -875,8 +889,13 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 
 	if s.seals != nil {
 		info := s.seals.LayerStatus(layerRel)
-		if info.State == "sealed" || s.seals.LayerFrozen(layerRel) {
+		switch info.State {
+		case seal.StateSealed:
 			status = "sealed"
+		case seal.StateSealing:
+			status = "sealing"
+		case seal.StateAbnormal:
+			status = "needs_attention"
 		}
 		if info.Record != nil {
 			manifestSHA = info.Record.ManifestSHA256
@@ -886,9 +905,13 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 	var jfrogSummary any
 	if s.jfrog != nil {
 		if p, found := s.jfrog.LatestPipelineForLayer(layerRel); found {
-			status = p.State
-			if p.Reason != "" {
-				reasonCode = p.Reason
+			// v1.5: a sealing / abnormal layer never reports an
+			// older pipeline's state.
+			if status != "needs_attention" && status != "sealing" {
+				status = p.State
+				if p.Reason != "" {
+					reasonCode = p.Reason
+				}
 			}
 			jfrogSummary = map[string]any{
 				"pipeline_id": p.ID,

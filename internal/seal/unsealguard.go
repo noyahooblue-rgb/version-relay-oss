@@ -295,3 +295,23 @@ func (s *Store) setLayerReadOnly(rel string, ro bool) {
 		_ = s.setReadOnlyKeep(e.Abs, rel+"/"+e.Rel, ro)
 	}
 }
+
+// LayerRecordOf returns the stored layer record without walking the
+// tree (nil when the layer was never sealed under the layer model).
+func (s *Store) LayerRecordOf(rel string) *LayerRecord {
+	rec, err := s.loadLayerRecord(rel)
+	if err != nil {
+		return nil
+	}
+	return rec
+}
+
+// HasFolder reports whether the record lists a version folder.
+func (r *LayerRecord) HasFolder(name string) bool {
+	for _, f := range r.Folders {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
+}
