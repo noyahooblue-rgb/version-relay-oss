@@ -16,6 +16,16 @@ info:
     Sessions do not survive a relay restart: on 404 session_not_found
     rebuild with attempt_no+1 (staging is cleared at start). Tokens with
     the publish scope must carry allowed_ips.
+
+    Seal guard (overall design v1.5): ingesting a NEW version into a
+    sealed type layer opens an append unseal window by itself; the
+    versions and loose root files present at that moment stay locked
+    (409 version_locked), a sealed version is never overwritten (409
+    version_sealed). Reseal checks the locked content against its
+    pre-unseal digests; a mismatch, a layer being sealed, or a layer in
+    "needs attention" answers 409 layer_needs_attention on ingest and
+    seal, and the version status reports needs_attention / sealing
+    instead of any older pipeline state.
 servers:
   - url: /
 security:
@@ -130,7 +140,7 @@ paths:
         "400":
           description: Invalid target, file list, or client_ref/attempt_no
         "409":
-          description: Conflict (target already sealed, same-name file with different content, or attempt_superseded)
+          description: Conflict (version_sealed, version_locked, layer_needs_attention, same-name file with different content, or attempt_superseded)
         "429":
           description: Per-token concurrent ingest limit exceeded
   /api/v1/ingest/{id}/files/{file...}:

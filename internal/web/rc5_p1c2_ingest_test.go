@@ -72,6 +72,7 @@ func TestP1c2IngestCompleteRechecksWindow(t *testing.T) {
 	tok := e.token("demo-bot", `"ingest","read"`)
 	y := p1aLayer + "/DEMO-G-APP_V01.1Y_B6.01"
 	e.ingest(tok, y, "a.jar", "DEMO-Y")
+	e.ingest(tok, p1aLayer+"/DEMO-G-APP_V01.1O_B6.01", "o.jar", "DEMO-O")
 	p1c2SealLayer(t, e)
 	if err := e.srv.Seals().UnsealLayerMode(p1aLayer, users.Operator{Login: "demo-admin"}, seal.UnsealDelete, "DEMO-G-APP_V01.1Y_B6.01"); err != nil {
 		t.Fatal(err)
