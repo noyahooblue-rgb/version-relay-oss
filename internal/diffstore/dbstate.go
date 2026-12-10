@@ -378,8 +378,13 @@ func canonicalState(st storeState) []byte {
 }
 
 // migrateLegacy imports diff/state.json into vr.db (see the file comment).
-func migrateLegacy(diffDir string, now time.Time) (ev *MigrationEvent, db *sql.DB, err error) {
+//
+// On any failure the temporary database is closed BEFORE its files are
+// removed (Windows keeps an open file undeletable); the handle lives in
+// a local, so a `return ..., nil, err` cannot hide it from the cleanup.
+func migrateLegacy(diffDir string, now time.Time) (ev *MigrationEvent, _ *sql.DB, err error) {
 	ev = &MigrationEvent{}
+	var db *sql.DB
 	dataDir := filepath.Dir(diffDir)
 	dbPath := dbPathFor(diffDir)
 	tmp := dbPath + ".migrating"

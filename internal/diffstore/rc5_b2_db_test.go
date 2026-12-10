@@ -153,6 +153,16 @@ func TestRC5B2MigrationFailureDegradesAndRetries(t *testing.T) {
 			if ev := s.TakeMigrationEvent(); ev == nil || !ev.Failed {
 				t.Fatalf("failure event = %+v", ev)
 			}
+			// The temporary database must be CLOSED, not only unlinked:
+			// Windows cannot delete an open file (CI caught this). On
+			// Linux an open handle shows up in /proc/self/fd.
+			if fds, err := os.ReadDir("/proc/self/fd"); err == nil {
+				for _, fd := range fds {
+					if target, _ := os.Readlink(filepath.Join("/proc/self/fd", fd.Name())); strings.Contains(target, "vr.db.migrating") {
+						t.Errorf("handle to %s still open after a failed migration", target)
+					}
+				}
+			}
 			for _, leftover := range []string{"vr.db", "vr.db.migrating", "vr.db.migrating-wal"} {
 				if _, err := os.Stat(filepath.Join(dataDir, leftover)); err == nil {
 					t.Errorf("%s left behind after a failed migration", leftover)

@@ -27,6 +27,7 @@ func TestRC5B2DegradedDiffBannerRetryAndCatchUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ds.Close()
+	_ = srv.diffs.Close() // the server's own store; Windows cannot clean up an open vr.db
 	srv.diffs = ds
 	srv.auditDiffMigration()
 
