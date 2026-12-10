@@ -276,5 +276,28 @@ func (c *Cache) Len() int {
 	return len(c.entries)
 }
 
-// Put is the rc5 batch 7a red stub.
-func (c *Cache) Put(abs, rel string, h Hashes) error { return nil }
+// Put files digests computed elsewhere (rc5 §11.1: an upload hashed
+// its chunks while writing them) under the file's current identity.
+// h.SHA1/MD5 may be empty: then only Hash() is served from it. The
+// caller vouches that h belongs to the file as it is now — the upload
+// manager calls it right after the rename that landed the bytes it
+// hashed.
+func (c *Cache) Put(abs, rel string, h Hashes) error {
+	if h.SHA256 == "" {
+		return nil
+	}
+	k, err := keyFor(abs, rel)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[k] = h.SHA256
+	rec := record{key: k, Hash: h.SHA256}
+	if h.SHA1 != "" && h.MD5 != "" {
+		c.triples[k] = h
+		rec.SHA1, rec.MD5 = h.SHA1, h.MD5
+	}
+	c.appendLocked(rec)
+	return nil
+}

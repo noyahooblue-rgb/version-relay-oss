@@ -273,6 +273,11 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	um.SetCommitGate(ops)
 	um.SetTypeNameChecker(seal.IsTypeName)
+	// rc5 §11.1: digests streamed during the upload are filed in the
+	// hash cache, so the precheck / JFrog backfill of that file hits.
+	um.SetHashSink(func(rel, abs string, h upload.Digests) {
+		_ = hashCache.Put(abs, rel, hashcache.Hashes{SHA256: h.SHA256, SHA1: h.SHA1, MD5: h.MD5})
+	})
 	tmpl, err := template.ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
