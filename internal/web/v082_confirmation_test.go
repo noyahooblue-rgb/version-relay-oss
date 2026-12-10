@@ -42,6 +42,7 @@ func blockerCodes(t *testing.T, pv map[string]any) map[string]string {
 // the delete agree.
 func TestYF2V082ConfirmFrozenLayerPreviewBlockers(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	sealLayerViaHTTP(t, srv, cookie, csrf, layerRelOf)
@@ -79,6 +80,7 @@ func TestYF2V082ConfirmFrozenLayerPreviewBlockers(t *testing.T) {
 	// Control: the same file in an UNsealed layer previews with
 	// no blockers at all.
 	srv2, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv2)
 	cookie2 := login(t, srv2)
 	csrf2 := csrfFor(t, srv2, cookie2)
 	rec = post(t, srv2, "/api/fs/delete/prepare", fmt.Sprintf(`{"path":%q}`, fileRel), cookie2, csrf2)
@@ -94,6 +96,7 @@ func TestYF2V082ConfirmFrozenLayerPreviewBlockers(t *testing.T) {
 // and total_bytes / used_after_bytes count ONLY deletable items.
 func TestV082ConfirmDeletePreviewTotalsDeletableOnly(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root) // one 1-byte file
@@ -180,6 +183,7 @@ func TestV082ConfirmDeleteProjectAdminRole(t *testing.T) {
 // TestM3R5RestoreDiskCheckAndManagerRole.)
 func TestV082ConfirmRestoreRefusesSameName(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	projectRel := "DEMO-演示项目"

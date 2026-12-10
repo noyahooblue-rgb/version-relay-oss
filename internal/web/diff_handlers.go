@@ -424,6 +424,11 @@ func (s *Server) handleDiffProduction(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
+	// v1.5: setting 已上生产 stays with version admins; cancelling it
+	// (which re-opens the version to the delete guard) is admin-only.
+	if !req.Production && !s.requireAdmin(w, r, ac) {
+		return
+	}
 	meta, err := s.diffs.SetProduction(strings.TrimSpace(req.SnapshotID), req.Production, ac.User)
 	if err != nil {
 		if errors.Is(err, diffstore.ErrSnapshotNotFound) {

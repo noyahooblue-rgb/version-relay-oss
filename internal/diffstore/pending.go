@@ -198,3 +198,15 @@ func (s *Store) HasLiveSnapshot(versionRel string) bool {
 	}
 	return false
 }
+
+// ProductionFor reports whether any snapshot of the version carries
+// the 已上生产 mark (overall design v1.5 delete guard: such a version
+// cannot be deleted until a system admin cancels the mark).
+func (s *Store) ProductionFor(versionRel string) bool {
+	for _, m := range s.ListSnapshotsAll("", true) {
+		if m.VersionRel == versionRel && m.Production {
+			return true
+		}
+	}
+	return false
+}

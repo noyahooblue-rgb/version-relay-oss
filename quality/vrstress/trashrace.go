@@ -57,7 +57,7 @@ func (c *client) deleteVersion(rel string) error {
 		Token string `json:"token"`
 	}
 	_ = json.Unmarshal(b, &p)
-	st, b, err = c.api("/api/delete", map[string]string{"path": rel, "token": p.Token, "confirm_name": filepath.Base(rel)})
+	st, b, err = c.api("/api/delete", map[string]string{"path": rel, "token": p.Token, "confirm_name": filepath.Base(rel), "reason": "vrstress trashrace"})
 	if err != nil || st != 200 {
 		return fmt.Errorf("delete %s: %d %v %s", rel, st, err, b)
 	}

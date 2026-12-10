@@ -152,6 +152,7 @@ func TestM5R4UnconfirmedSkipped(t *testing.T) {
 
 func TestM5R4OldFileRestorableFromTrash(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	// The replacer's display name deliberately DIFFERS from the
 	// login (backend walkthrough suggestion 4): with name ==
 	// login, the note/deleted_by assertions below could not tell
@@ -618,8 +619,8 @@ func TestM5SpaceStatusFields(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	m := decodeJSON(t, rec)
-	if m["trash_retention_days"].(float64) != 7 {
-		t.Fatalf("trash_retention_days = %v, want the config default 7", m["trash_retention_days"])
+	if m["trash_retention_days"].(float64) != 30 {
+		t.Fatalf("trash_retention_days = %v, want the config default 30 (v1.5)", m["trash_retention_days"])
 	}
 	if m["disk_unknown"] != false || m["low_space"] == nil || m["safety_margin"].(float64) <= 0 {
 		t.Fatalf("disk fields = unknown:%v low:%v margin:%v", m["disk_unknown"], m["low_space"], m["safety_margin"])

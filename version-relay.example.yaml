@@ -14,7 +14,7 @@ storage:
   root: "D:\\versions"     # 存储根目录（占位示例，现场改为大容量盘路径）
   data_dir: ""             # 空 = exe 同目录 data；必须在存储根之外
   tmp_dir: ""              # 空 = data_dir/tmp；必须与存储根同卷
-  trash_retention_days: 7
+  trash_retention_days: 30
 session:
   ttl_hours: 12            # 会话绝对有效期（可配范围 8–12）
   idle_timeout_hours: 2    # 空闲超时：无请求超过此时长即失效

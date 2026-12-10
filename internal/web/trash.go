@@ -191,6 +191,11 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	var req trashSessionReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")

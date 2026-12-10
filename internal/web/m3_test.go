@@ -54,6 +54,7 @@ const layerRelOf = "DEMO-演示项目/DEMO-BATCH-001/正式版本"
 
 func TestSealFullChainHTTP(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRelOf))
@@ -259,6 +260,7 @@ func TestManifestTamperAlarmsHTTP(t *testing.T) {
 
 func TestDeleteFlowHTTP(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -272,7 +274,7 @@ func TestDeleteFlowHTTP(t *testing.T) {
 	}
 	// Delete without a token → 403.
 	rec := authedReq(t, srv, "/api/delete", strings.NewReader(
-		fmt.Sprintf(`{"path":%q,"token":"bogus","confirm_name":"V1.0.0-demo"}`, versionRel)),
+		fmt.Sprintf(`{"path":%q,"token":"bogus","confirm_name":"V1.0.0-demo","reason":"DEMO 删除原因"}`, versionRel)),
 		cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("delete with bogus token = %d, want 403", rec.Code)
@@ -280,13 +282,13 @@ func TestDeleteFlowHTTP(t *testing.T) {
 	// Token but wrong typed name → 400 (and the token is burned).
 	tok, _ := prepare()
 	rec = authedReq(t, srv, "/api/delete", strings.NewReader(
-		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"错名"}`, versionRel, tok)),
+		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"错名","reason":"DEMO 删除原因"}`, versionRel, tok)),
 		cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("delete with wrong name = %d, want 400", rec.Code)
 	}
 	rec = authedReq(t, srv, "/api/delete", strings.NewReader(
-		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo"}`, versionRel, tok)),
+		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo","reason":"DEMO 删除原因"}`, versionRel, tok)),
 		cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("delete replaying burned token = %d, want 403", rec.Code)
@@ -294,7 +296,7 @@ func TestDeleteFlowHTTP(t *testing.T) {
 	// The full flow: fresh token + correct name → trashed, not erased.
 	tok, _ = prepare()
 	rec = authedReq(t, srv, "/api/delete", strings.NewReader(
-		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo"}`, versionRel, tok)),
+		fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo","reason":"DEMO 删除原因"}`, versionRel, tok)),
 		cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())

@@ -123,8 +123,8 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	// M3 (§3): everyday file management — create directories at any
 	// level; delete single files / ordinary folders into the trash.
 	reg.handle("POST", "/api/mkdir", permUser, s.handleMkdir)
-	reg.handle("POST", "/api/fs/delete/prepare", permUser, s.handleFSDeletePrepare)
-	reg.handle("POST", "/api/fs/delete", permUser, s.handleFSDelete)
+	reg.handle("POST", "/api/fs/delete/prepare", permAdmin, s.handleFSDeletePrepare)
+	reg.handle("POST", "/api/fs/delete", permAdmin, s.handleFSDelete)
 	// M3 (§14): space management. Viewing, reservations and
 	// batch/layer deletion are open to both roles (§13.5.1 + §14);
 	// the limit and recalibration are sysadmin-only (the handlers
@@ -136,17 +136,17 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/space/reserve/abort", permUser, s.handleSpaceReserveAbort)
 	reg.handle("POST", "/api/space/reserve/drop", permUser, s.handleSpaceReserveDrop)
 	reg.handle("POST", "/api/space/reserve/touch", permUser, s.handleSpaceReserveTouch)
-	reg.handle("POST", "/api/space/delete-batches", permUser, s.handleSpaceDeleteBatches)
-	reg.handle("POST", "/api/space/delete-layer", permUser, s.handleSpaceDeleteLayer)
+	reg.handle("POST", "/api/space/delete-batches", permAdmin, s.handleSpaceDeleteBatches)
+	reg.handle("POST", "/api/space/delete-layer", permAdmin, s.handleSpaceDeleteLayer)
 	// 0.8.2: whole-project §14.4 deletion.
-	reg.handle("POST", "/api/space/delete-project", permUser, s.handleSpaceDeleteProject)
+	reg.handle("POST", "/api/space/delete-project", permAdmin, s.handleSpaceDeleteProject)
 	// 0.8.2 F4: §14.4 multi-select batch cleanup preview
 	// (read-only pre-flight for the delete above).
-	reg.handle("POST", "/api/space/delete-preview", permUser, s.handleSpaceDeletePreview)
-	// M3 (§14): trash area — restore is open to both roles,
-	// emptying is sysadmin-only (registry + handler both enforce).
+	reg.handle("POST", "/api/space/delete-preview", permAdmin, s.handleSpaceDeletePreview)
+	// M3 (§14) / v1.5: trash area — listing is open to both roles;
+	// restore and emptying are sysadmin-only (handler enforces too).
 	reg.handle("POST", "/api/trash/list", permUser, s.handleTrashList)
-	reg.handle("POST", "/api/trash/restore", permUser, s.handleTrashRestore)
+	reg.handle("POST", "/api/trash/restore", permAdmin, s.handleTrashRestore)
 	reg.handle("POST", "/api/trash/empty", permAdmin, s.handleTrashEmpty)
 	reg.handle("POST", "/api/upload/chunk", permUser, s.handleUploadChunk)
 	reg.handle("POST", "/api/upload/status", permUser, s.handleUploadStatus)
@@ -165,10 +165,10 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/seal/status", permUser, s.handleSealStatus)
 	reg.handle("POST", "/api/seal/layer-status", permUser, s.handleSealLayerStatus)
 	reg.handle("POST", "/api/seal/history", permUser, s.handleSealHistory)
-	reg.handle("POST", "/api/seal/release-legacy", permUser, s.handleReleaseLegacy)
-	reg.handle("POST", "/api/seal/release-legacy-all", permUser, s.handleReleaseLegacyAll)
-	reg.handle("POST", "/api/delete/prepare", permUser, s.handleDeletePrepare)
-	reg.handle("POST", "/api/delete", permUser, s.handleDelete)
+	reg.handle("POST", "/api/seal/release-legacy", permAdmin, s.handleReleaseLegacy)
+	reg.handle("POST", "/api/seal/release-legacy-all", permAdmin, s.handleReleaseLegacyAll)
+	reg.handle("POST", "/api/delete/prepare", permAdmin, s.handleDeletePrepare)
+	reg.handle("POST", "/api/delete", permAdmin, s.handleDelete)
 
 	// JFrog one-click upload (§3.5, §7).
 	reg.handle("POST", "/api/jfrog/plan", permUser, s.handleJFrogPlan)

@@ -193,7 +193,7 @@ func TestP1c2TrashRestoreRefusesFrozenAndWindow(t *testing.T) {
 	if prep.Token == "" {
 		t.Fatalf("prepare = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := doAuthPOST(t, e.srv, "/api/delete", fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":%q}`, b, prep.Token, filepath.Base(b)), e.ck, e.csrf); rec.Code != http.StatusOK {
+	if rec := doAuthPOST(t, e.srv, "/api/delete", fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":%q,"reason":"DEMO 删除原因"}`, b, prep.Token, filepath.Base(b)), e.ck, e.csrf); rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
 	}
 	sess := ""

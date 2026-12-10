@@ -257,6 +257,7 @@ func TestM3R1CommitDuringSealingRefused(t *testing.T) {
 // admin must not be left believing nothing happened.
 func TestM3LegacyReleaseCountInDeleteFailure(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -460,6 +461,7 @@ func TestM3R4TwoSessionsSameNewFile(t *testing.T) {
 // matrix row this file pins down.
 func TestM3R5RestoreDiskCheckAndManagerRole(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -520,6 +522,7 @@ func TestM3R5RestoreDiskCheckAndManagerRole(t *testing.T) {
 // no legacy markers and can be sealed directly.
 func TestM3LegacySealVoidedOnBatchDeleteRestore(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -586,6 +589,7 @@ func TestM3LegacySealVoidedOnBatchDeleteRestore(t *testing.T) {
 // not blocking is covered by the item-6 test above.
 func TestS1413M3AbnormalLayerDoesNotBlockBatchDelete(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -626,6 +630,7 @@ func TestS1413M3AbnormalLayerDoesNotBlockBatchDelete(t *testing.T) {
 // confirmation.)
 func TestM3FSDeleteFolderMidConfirm(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 

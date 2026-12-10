@@ -303,6 +303,7 @@ func q32DirSize(t *testing.T, root, rel string) int64 {
 
 func TestV082Q32DeleteBatchesPerBatchAuditAndQuota(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)
@@ -347,6 +348,7 @@ func TestV082Q32DeleteBatchesPerBatchAuditAndQuota(t *testing.T) {
 
 func TestV082Q32DeleteBatchesMoveFailureAuditAndQuota(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)
@@ -398,6 +400,7 @@ func TestV082Q32DeleteBatchesMoveFailureAuditAndQuota(t *testing.T) {
 
 func TestV082Q32DeleteProjectPerBatchAuditAndQuota(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)

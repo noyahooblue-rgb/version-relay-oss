@@ -714,6 +714,11 @@ func (s *Server) handleSpaceDeleteBatches(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	var req deleteBatchesReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
@@ -832,6 +837,11 @@ func (s *Server) handleSpaceDeleteLayer(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	var req deleteLayerReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
@@ -866,6 +876,11 @@ func (s *Server) handleSpaceDeleteLayer(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleSpaceDeleteProject(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
 	if !ok {
+		return
+	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
 		return
 	}
 	var req deleteLayerReq
@@ -929,7 +944,11 @@ type deletePreviewBatch struct {
 // its confirmation on the same terms as the batch flow (0.8.2
 // UI p3 integration, report item N5).
 func (s *Server) handleSpaceDeletePreview(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardWrite(w, r); !ok {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireAdmin(w, r, ac) {
 		return
 	}
 	var req deleteBatchesReq
