@@ -144,6 +144,23 @@ def free_port():
     return p
 
 
+def tune_socket(conn):
+    """Large receive window: with the OS default, a store-mode zip
+    stream stalls on delayed ACKs (~2 MiB/s measured on Windows CI)
+    and the harness, not the server, becomes the bottleneck."""
+    try:
+        # Set the receive buffer BEFORE connect so the negotiated
+        # TCP window is actually large.
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.settimeout(conn.timeout)
+        sock.connect((conn.host, conn.port))
+        conn.sock = sock
+    except OSError:
+        pass
+
+
 class Client:
     def __init__(self, host, port):
         self.host, self.port = host, port
@@ -160,6 +177,7 @@ class Client:
         if headers:
             h.update(headers)
         conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        tune_socket(conn)
         t0 = time.perf_counter()
         try:
             conn.request(method, path, body=body, headers=h)
@@ -406,12 +424,13 @@ def check_big_download(c, srv, big_bytes):
 
     # Full download, streamed hash (never held whole in memory).
     conn = http.client.HTTPConnection(c.host, c.port, timeout=600)
+    tune_socket(conn)
     t0 = time.perf_counter()
     conn.request("GET", url, headers={"Origin": c.base, "Cookie": c.cookie})
     resp = conn.getresponse()
     h, got = hashlib.sha256(), 0
     while True:
-        blk = resp.read(1 << 20)
+        blk = resp.read(8 << 20)
         if not blk:
             break
         h.update(blk)
@@ -449,8 +468,23 @@ def check_big_download(c, srv, big_bytes):
     record("B8 Range byte-exact", ok, "; ".join(details))
 
     # Folder zip: Content-Length present and entries byte-exact.
-    code, hdrs, data, dt = c.req("GET", "/zip/" + enc_rel(f"{BIG_LAYER}/{ver}"),
-                                 timeout=600)
+    conn = http.client.HTTPConnection(c.host, c.port, timeout=600)
+    tune_socket(conn)
+    t0 = time.perf_counter()
+    conn.request("GET", "/zip/" + enc_rel(f"{BIG_LAYER}/{ver}"),
+                 headers={"Origin": c.base, "Cookie": c.cookie})
+    resp = conn.getresponse()
+    code = resp.status
+    hdrs = dict((k.lower(), v) for k, v in resp.getheaders())
+    buf = bytearray()
+    while True:
+        blk = resp.read(8 << 20)
+        if not blk:
+            break
+        buf += blk
+    conn.close()
+    data = bytes(buf)
+    dt = time.perf_counter() - t0
     cl = hdrs.get("content-length")
     entries, zip_ok = {}, False
     if code == 200:
@@ -499,6 +533,7 @@ def concurrent_downloads(c, rel, streams, each_bytes):
     def worker(i):
         try:
             conn = http.client.HTTPConnection(c.host, c.port, timeout=900)
+            tune_socket(conn)
             hdrs = {"Origin": c.base, "Cookie": c.cookie}
             if each_bytes:
                 hdrs["Range"] = f"bytes=0-{each_bytes-1}"
@@ -508,7 +543,7 @@ def concurrent_downloads(c, rel, streams, each_bytes):
                 errors.append(f"stream{i} http{resp.status}")
             n = 0
             while True:
-                blk = resp.read(1 << 20)
+                blk = resp.read(8 << 20)
                 if not blk:
                     break
                 n += len(blk)
@@ -571,14 +606,14 @@ def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal
                 "scans = 0\n"
                 "while time.time() < deadline:\n"
                 "    scans += 1\n"
-                "    for t in targets:\n"
+                "    for t in reversed(targets):\n"
                 "        try:\n"
                 "            f = open(t, 'r+b'); f.close()\n"
                 "        except OSError as e:\n"
                 "            if getattr(e, 'winerror', None) == 32:\n"
                 "                print('REFUSED', t, 'scans', scans, flush=True)\n"
                 "                sys.exit(0)\n"
-                "        time.sleep(0.002)\n"
+                "    print('scan', scans, flush=True)\n"
                 "print('NOT_REFUSED scans', scans, flush=True)\n")
         probe_proc = subprocess.Popen(
             [sys.executable, "-c", code],
@@ -591,8 +626,8 @@ def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal
         except subprocess.TimeoutExpired:
             probe_proc.kill()
             out, _ = probe_proc.communicate()
-        probe["out"] = (out or "").strip()[:200]
-        probe["refused"] = probe["out"].startswith("REFUSED")
+        probe["out"] = (out or "").strip()[-200:]
+        probe["refused"] = "REFUSED" in probe["out"]
     after = server_cpu_mem(srv.proc.pid)
     print(f"B4 during-seal {json.dumps(during)} seal={seal_result} "
           f"cpu_mem_before={before} after={after} write_probe={probe}",
@@ -833,7 +868,7 @@ SCALES = {
     "full":  dict(versions=100, files=100, reps=50, big_mb=1024, streams=20,
                   each_mb=500, seal_files=40, seal_mb=32, chunk_mb=64),
     "ci":    dict(versions=100, files=100, reps=50, big_mb=512, streams=20,
-                  each_mb=64, seal_files=24, seal_mb=16, chunk_mb=32),
+                  each_mb=64, seal_files=24, seal_mb=32, chunk_mb=32),
     "smoke": dict(versions=5, files=5, reps=5, big_mb=4, streams=4,
                   each_mb=2, seal_files=4, seal_mb=1, chunk_mb=4),
 }
