@@ -183,6 +183,32 @@ jobs:
           Remove-Item Env:VR_ZSTD_FIXTURE_DIR
           if ($code -ne 0) { throw "pre-rc5 code could not read the exported data" }
 
+      # Atlas acceptance (qm7zsdrk #411/#414): batches 5/7/8 black-box
+      # against the real exe. CI scale reduces sizes only; thresholds
+      # are the acceptance thresholds (hot browse single-request
+      # P95 <= 50 ms hard gate, concurrent-seal throughput drop < 5%).
+      # Full scale (1 GiB, 20 x 500 MiB) runs via --scale full on a
+      # Windows box with a local Artifactory for the G-B bench.
+      - name: Atlas acceptance rc5 batches 5/7/8 (acceptance/rc5_acceptance.py)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $runnerIP = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+            $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' -and $_.AddressState -eq 'Preferred'
+          } | Select-Object -First 1 -ExpandProperty IPAddress)
+          if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
+          python acceptance/rc5_acceptance.py --exe (Resolve-Path .\version-relay.exe) --host $runnerIP --scale ci --repo-root . --work (Join-Path $env:RUNNER_TEMP "vr-acceptance") --out-json acceptance-results.json
+          if ($LASTEXITCODE -ne 0) { throw "Atlas acceptance failed ($LASTEXITCODE); see raw numbers above" }
+
+      - name: Upload Atlas acceptance results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: atlas-acceptance-results
+          path: acceptance-results.json
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Exe smoke (health, browse, range download, folder zip, jfrog-ping)
         shell: pwsh
         run: |

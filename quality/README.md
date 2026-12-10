@@ -1,6 +1,7 @@
 # Quality gates
 - G-A browser smoke: quality/browser-smoke.mjs + .github/workflows/quality-gates.yml (screenshots artifact)
 - G-B Artifactory speed: quality/artifactory-speed.sh + workflow job (Docker OSS/JCR, 600MB, 1.2x red, stop<=5s, no partial)
+- G-B bench (Atlas, Windows + local Artifactory): quality/bench/gb/ (gb_bench.py + run_gb.ps1; --dry-run/--self-test anywhere)
 - G-E frontend static: eslint.config.mjs (no-undef/no-unused-vars) in CI
 - G-F protected acceptance/: acceptance/SHA256SUMS checked in CI; any change = red
 - G-G reproduction-first (policy kept in the maintainers' records); fuzz: internal/store/fuzz_splitrel_test.go
