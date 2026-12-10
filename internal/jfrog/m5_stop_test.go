@@ -81,6 +81,11 @@ func TestM5StopDuringTransferThenResume(t *testing.T) {
 		files[fmt.Sprintf("V1.0.0-demo/f%d.txt", i)] = fmt.Sprintf("content-%d\n", i)
 	}
 	fx := newLayerFixtureCustom(t, files)
+	// rc5 §16.1: this pins the per-file path (still used for
+	// spec-unsafe names and single-file folders), where a file's
+	// completion is booked live. The batch path's stop is pinned by
+	// TestRC5B9SpecStopKillsBatch and TestRC2Field_StopKills….
+	fx.mgr.SpecUpload = false
 	task, _, err := startLayerBy(t, fx.mgr, stopInitiator, testLayerRel, LayerStartOptions{})
 	if err != nil {
 		t.Fatalf("start: %v", err)
