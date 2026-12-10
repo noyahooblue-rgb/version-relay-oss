@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/diffstore"
@@ -61,16 +62,42 @@ type ChainLatestSummary struct {
 	ModTime     int64    `json:"mod_time"`
 }
 
+// versionSearchIndex is the rc5 §6.1 search index: kept in memory,
+// one entry per version folder, updated by write events (searchDirty)
+// and a periodic directory-only reconcile. Search requests read the
+// published slice only and never touch the disk.
 type versionSearchIndex struct {
 	mu          sync.RWMutex
-	entries     []SearchIndexEntry
+	entries     []SearchIndexEntry // published, in storage-root order
 	builtAt     time.Time
-	extraLoaded bool
+	extraLoaded bool // seeded by a test: scans do not overwrite it
+
+	mapMu sync.Mutex
+	byRel map[string]*searchSlot
+
+	ready atomic.Bool // the startup build has finished
+
+	dirtyMu sync.Mutex
+	dirty   map[string]bool
+	kick    chan struct{}
+}
+
+// searchSlot is one version's entry and what it was built from; while
+// all three stay the same the entry is reused without reading files.
+type searchSlot struct {
+	entry  SearchIndexEntry
+	mtime  int64
+	snapID string
+	sealed bool
 }
 
 func (s *Server) searchIdx() *versionSearchIndex {
 	s.searchOnce.Do(func() {
-		s.searchIndex = &versionSearchIndex{}
+		s.searchIndex = &versionSearchIndex{
+			byRel: map[string]*searchSlot{},
+			dirty: map[string]bool{},
+			kick:  make(chan struct{}, 1),
+		}
 	})
 	return s.searchIndex
 }
@@ -81,190 +108,337 @@ func (s *Server) SeedSearchEntriesForTest(entries []SearchIndexEntry) {
 	idx := s.searchIdx()
 	prepared := make([]SearchIndexEntry, len(entries))
 	for i, e := range entries {
-		e.nameLower = strings.ToLower(e.VersionName)
-		e.filesLower = make([]string, len(e.Files))
-		for j, f := range e.Files {
-			e.filesLower[j] = strings.ToLower(f)
-		}
-		e.classesLower = make([]string, len(e.Classes))
-		for j, c := range e.Classes {
-			e.classesLower[j] = strings.ToLower(c)
-		}
-		prepared[i] = e
+		prepared[i] = withLower(e)
 	}
 	idx.mu.Lock()
 	idx.entries = prepared
 	idx.builtAt = time.Now()
 	idx.extraLoaded = true
 	idx.mu.Unlock()
+	idx.ready.Store(true)
 }
 
-// refreshSearchIndex scans depth-3 version folders under storage root + seal/diff
-// snapshots into the in-memory search index (cached briefly to avoid redundant walks).
-func (s *Server) refreshSearchIndex(force bool) []SearchIndexEntry {
+func withLower(e SearchIndexEntry) SearchIndexEntry {
+	e.nameLower = strings.ToLower(e.VersionName)
+	e.filesLower = make([]string, len(e.Files))
+	for j, f := range e.Files {
+		e.filesLower[j] = strings.ToLower(f)
+	}
+	e.classesLower = make([]string, len(e.Classes))
+	for j, c := range e.Classes {
+		e.classesLower[j] = strings.ToLower(c)
+	}
+	return e
+}
+
+// searchEntries returns the published index (no disk access).
+func (s *Server) searchEntries() []SearchIndexEntry {
 	idx := s.searchIdx()
 	idx.mu.RLock()
-	if idx.extraLoaded && !force {
-		out := idx.entries
-		idx.mu.RUnlock()
-		return out
-	}
-	if !force && time.Since(idx.builtAt) < 3*time.Second && len(idx.entries) > 0 {
-		out := idx.entries
-		idx.mu.RUnlock()
-		return out
-	}
-	idx.mu.RUnlock()
+	defer idx.mu.RUnlock()
+	return idx.entries
+}
 
-	var entries []SearchIndexEntry
+// refreshSearchIndex rebuilds the index synchronously (tests, and the
+// first build when nothing has been published). force rebuilds every
+// entry; otherwise unchanged versions are reused.
+func (s *Server) refreshSearchIndex(force bool) []SearchIndexEntry {
+	s.scanSearch("", force, false)
+	s.searchIdx().ready.Store(true)
+	return s.searchEntries()
+}
+
+// searchWriteActions are the audited actions that change what is under
+// the storage root; their object is a storage-relative path. Hooking the
+// audit call keeps every write entrance covered (rc5 §6.1 event list),
+// including ones added later that audit themselves.
+var searchWriteActions = map[string]bool{
+	"上传完成": true, "替换": true, "新建目录": true, "封版": true, "解封": true,
+	"回收区恢复": true, "旧版封版解除": true, "旧版封版全部解除": true, "旧版封版随删除作废": true,
+}
+
+func isSearchWriteAction(action string) bool {
+	return searchWriteActions[action] || strings.HasPrefix(action, "删除")
+}
+
+// searchDirty queues a storage-relative path for re-indexing: a version
+// folder (or anything inside it) rebuilds that version; a project,
+// batch or layer path rescans that subtree. Never blocks.
+func (s *Server) searchDirty(rel string) {
+	rel = strings.ReplaceAll(rel, "\\", "/")
+	if i := strings.Index(rel, "!/"); i >= 0 {
+		rel = rel[:i]
+	}
+	var segs []string
+	for _, p := range strings.Split(rel, "/") {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." {
+			return
+		}
+		segs = append(segs, p)
+	}
+	if len(segs) == 0 {
+		return
+	}
+	if len(segs) > 4 {
+		segs = segs[:4]
+	}
+	idx := s.searchIdx()
+	idx.dirtyMu.Lock()
+	idx.dirty[strings.Join(segs, "/")] = true
+	idx.dirtyMu.Unlock()
+	select {
+	case idx.kick <- struct{}{}:
+	default:
+	}
+}
+
+// searchBusy is the G5 yield test for background index work.
+func (s *Server) searchBusy() bool { return len(s.sem) >= 20 }
+
+// searchLoop builds the index once at startup (yielding to downloads),
+// then applies write events within ~100 ms and reconciles every 10
+// minutes.
+func (s *Server) searchLoop() {
+	defer close(s.searchDone)
+	idx := s.searchIdx()
+	s.scanSearch("", false, true)
+	idx.ready.Store(true)
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.stopCleanup:
+			return
+		case <-tick.C:
+			s.reconcileSearch()
+		case <-idx.kick:
+			time.Sleep(100 * time.Millisecond) // let a burst of events settle
+			idx.dirtyMu.Lock()
+			batch := idx.dirty
+			idx.dirty = map[string]bool{}
+			idx.dirtyMu.Unlock()
+			for rel := range batch {
+				s.scanSearch(rel, true, false)
+			}
+		}
+	}
+}
+
+// reconcileSearch compares directory modification times against the
+// index and rebuilds only versions that changed (catches copies made
+// outside the service).
+func (s *Server) reconcileSearch() { s.scanSearch("", false, false) }
+
+// scanSearch re-indexes the version folders under prefix ("" = all).
+func (s *Server) scanSearch(prefix string, force, background bool) {
+	idx := s.searchIdx()
 	root := s.store.Root()
-	projs, err := os.ReadDir(root)
-	if err == nil {
-		for _, proj := range projs {
-			if !proj.IsDir() || strings.HasPrefix(proj.Name(), ".") {
+	current := map[string]string{} // version rel -> current snapshot ID
+	if s.diffs != nil {
+		for _, m := range s.diffs.ListSnapshots("") {
+			if _, ok := current[m.VersionRel]; !ok { // newest first
+				current[m.VersionRel] = m.ID
+			}
+		}
+	}
+	seen := map[string]bool{}
+	lastPublish := time.Now()
+	for _, verRel := range listVersionRels(root, prefix) {
+		if background {
+			for i := 0; i < 100 && s.searchBusy(); i++ {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		seen[verRel] = true
+		fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(verRel)))
+		if err != nil {
+			continue
+		}
+		segs := strings.Split(verRel, "/")
+		layerRel := strings.Join(segs[:3], "/")
+		key := searchSlot{
+			mtime:  fi.ModTime().UnixNano(),
+			snapID: current[verRel],
+			sealed: s.seals != nil && s.seals.LayerFrozen(layerRel),
+		}
+		idx.mapMu.Lock()
+		old := idx.byRel[verRel]
+		idx.mapMu.Unlock()
+		if !force && old != nil && old.mtime == key.mtime && old.snapID == key.snapID && old.sealed == key.sealed {
+			continue
+		}
+		key.entry = s.buildSearchEntry(root, verRel, fi.ModTime().Unix(), key.snapID, key.sealed)
+		idx.mapMu.Lock()
+		idx.byRel[verRel] = &key
+		idx.mapMu.Unlock()
+		if background && time.Since(lastPublish) > time.Second {
+			s.publishSearch() // partial results while the startup build runs
+			lastPublish = time.Now()
+		}
+	}
+	idx.mapMu.Lock()
+	for rel := range idx.byRel {
+		if (prefix == "" || rel == prefix || strings.HasPrefix(rel, prefix+"/")) && !seen[rel] {
+			delete(idx.byRel, rel)
+		}
+	}
+	idx.mapMu.Unlock()
+	s.publishSearch()
+}
+
+// publishSearch swaps in a fresh sorted slice of the entries.
+func (s *Server) publishSearch() {
+	idx := s.searchIdx()
+	idx.mapMu.Lock()
+	out := make([]SearchIndexEntry, 0, len(idx.byRel))
+	for _, sl := range idx.byRel {
+		out = append(out, sl.entry)
+	}
+	idx.mapMu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return segLess(out[i].VersionRel, out[j].VersionRel) })
+	idx.mu.Lock()
+	if !idx.extraLoaded {
+		idx.entries = out
+		idx.builtAt = time.Now()
+	}
+	idx.mu.Unlock()
+}
+
+// segLess orders paths segment by segment, the order os.ReadDir walks.
+func segLess(a, b string) bool {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		if as[i] != bs[i] {
+			return as[i] < bs[i]
+		}
+	}
+	return len(as) < len(bs)
+}
+
+// listVersionRels lists version folders (depth 4) under prefix.
+func listVersionRels(root, prefix string) []string {
+	var segs []string
+	if prefix != "" {
+		segs = strings.Split(prefix, "/")
+	}
+	cur := []string{strings.Join(segs, "/")}
+	for depth := len(segs); depth < 4; depth++ {
+		var next []string
+		for _, rel := range cur {
+			ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+			if err != nil {
 				continue
 			}
-			batches, berr := os.ReadDir(filepath.Join(root, proj.Name()))
-			if berr != nil {
-				continue
+			for _, e := range ents {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				if rel == "" {
+					next = append(next, e.Name())
+				} else {
+					next = append(next, rel+"/"+e.Name())
+				}
 			}
-			for _, batch := range batches {
-				if !batch.IsDir() || strings.HasPrefix(batch.Name(), ".") {
-					continue
-				}
-				layers, lerr := os.ReadDir(filepath.Join(root, proj.Name(), batch.Name()))
-				if lerr != nil {
-					continue
-				}
-				for _, layer := range layers {
-					if !layer.IsDir() || strings.HasPrefix(layer.Name(), ".") {
-						continue
-					}
-					layerRel := proj.Name() + "/" + batch.Name() + "/" + layer.Name()
-					layerAbs := filepath.Join(root, proj.Name(), batch.Name(), layer.Name())
-					sealed := s.seals != nil && s.seals.LayerFrozen(layerRel)
-					vers, verr := os.ReadDir(layerAbs)
-					if verr != nil {
-						continue
-					}
-					for _, ver := range vers {
-						if !ver.IsDir() || strings.HasPrefix(ver.Name(), ".") {
-							continue
-						}
-						verRel := layerRel + "/" + ver.Name()
-						verAbs := filepath.Join(layerAbs, ver.Name())
-						info, _ := ver.Info()
-						var mt int64
-						if info != nil {
-							mt = info.ModTime().Unix()
-						}
-						parsed := diffstore.ParseVersionName(diffstore.DefaultVersionPattern, ver.Name())
-						chainKey := ""
-						if !parsed.Unrecognized {
-							chainKey = diffstore.MakeChainKey(proj.Name(), batch.Name(), layer.Name(), parsed.Region, parsed.App, parsed.SubVersion)
-						}
+		}
+		cur = next
+	}
+	if len(segs) == 4 {
+		if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(prefix))); err != nil || !fi.IsDir() {
+			return nil
+		}
+	}
+	return cur
+}
 
-						var files []string
-						var classes []string
-						classSeen := make(map[string]struct{})
-						_ = filepath.WalkDir(verAbs, func(p string, d fs.DirEntry, werr error) error {
-							if werr != nil {
-								return nil
-							}
-							if d.IsDir() {
-								if p != verAbs && strings.HasPrefix(d.Name(), ".") {
-									return filepath.SkipDir
-								}
-								return nil
-							}
-							if strings.HasPrefix(d.Name(), ".") {
-								return nil
-							}
-							relFile, rerr := filepath.Rel(verAbs, p)
-							if rerr == nil {
-								files = append(files, filepath.ToSlash(relFile))
-							}
-							return nil
-						})
-						// Include indexed .class names from diffstore snapshot if available.
-						if s.diffs != nil {
-							for _, sm := range s.diffs.ListSnapshots("") {
-								if sm.VersionRel == verRel {
-									if snap, serr := s.diffs.LoadSnapshot(sm.ID); serr == nil && snap != nil {
-										for _, fe := range snap.Files {
-											if strings.HasSuffix(strings.ToLower(fe.Path), ".class") {
-												if _, ok := classSeen[fe.Path]; !ok {
-													classSeen[fe.Path] = struct{}{}
-													classes = append(classes, fe.Path)
-												}
-											}
-										}
-									}
-									break
-								}
-							}
-						}
-						// Fallback: also include .class entries from pkgview index for archives in sealed versions.
-						if len(classes) == 0 && sealed && s.pkgIdx != nil {
-							for _, f := range files {
-								low := strings.ToLower(f)
-								if !strings.HasSuffix(low, ".jar") && !strings.HasSuffix(low, ".zip") && !strings.HasSuffix(low, ".war") {
-									continue
-								}
-								fileRel := verRel + "/" + f
-								fileAbs := filepath.Join(verAbs, filepath.FromSlash(f))
-								if idxObj, ierr := s.pkgIdx.GetOrBuild(fileRel, fileAbs, true); ierr == nil && idxObj != nil {
-									for _, pe := range idxObj.Entries {
-										if !pe.IsDir && strings.HasSuffix(strings.ToLower(pe.Path), ".class") {
-											full := f + "!/" + pe.Path
-											if _, ok := classSeen[full]; !ok {
-												classSeen[full] = struct{}{}
-												classes = append(classes, full)
-											}
-										}
-									}
-								}
-							}
-						}
-
-						e := SearchIndexEntry{
-							VersionName:  ver.Name(),
-							VersionRel:   verRel,
-							LayerRel:     layerRel,
-							ChainKey:     chainKey,
-							Build:        parsed.Build,
-							Unrecognized: parsed.Unrecognized,
-							Sealed:       sealed,
-							ModTime:      mt,
-							Files:        files,
-							Classes:      classes,
-							nameLower:    strings.ToLower(ver.Name()),
-						}
-						e.filesLower = make([]string, len(files))
-						for i, f := range files {
-							e.filesLower[i] = strings.ToLower(f)
-						}
-						e.classesLower = make([]string, len(classes))
-						for i, c := range classes {
-							e.classesLower[i] = strings.ToLower(c)
-						}
-						entries = append(entries, e)
+// buildSearchEntry reads one version folder: its file list and the
+// class names of its current snapshot.
+func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID string, sealed bool) SearchIndexEntry {
+	s.searchWalks.Add(1)
+	segs := strings.Split(verRel, "/")
+	proj, batch, layer, name := segs[0], segs[1], segs[2], segs[3]
+	verAbs := filepath.Join(root, filepath.FromSlash(verRel))
+	parsed := diffstore.ParseVersionName(diffstore.DefaultVersionPattern, name)
+	chainKey := ""
+	if !parsed.Unrecognized {
+		chainKey = diffstore.MakeChainKey(proj, batch, layer, parsed.Region, parsed.App, parsed.SubVersion)
+	}
+	var files, classes []string
+	classSeen := make(map[string]struct{})
+	_ = filepath.WalkDir(verAbs, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != verAbs && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if relFile, rerr := filepath.Rel(verAbs, p); rerr == nil {
+			files = append(files, filepath.ToSlash(relFile))
+		}
+		return nil
+	})
+	// Class names from the version's current snapshot (§3: the newest
+	// snapshot of a folder only).
+	if s.diffs != nil && snapID != "" {
+		if snap, serr := s.diffs.LoadSnapshot(snapID); serr == nil && snap != nil {
+			for _, fe := range snap.Files {
+				if strings.HasSuffix(strings.ToLower(fe.Path), ".class") {
+					if _, ok := classSeen[fe.Path]; !ok {
+						classSeen[fe.Path] = struct{}{}
+						classes = append(classes, fe.Path)
 					}
 				}
 			}
 		}
 	}
-
-	idx.mu.Lock()
-	idx.entries = entries
-	idx.builtAt = time.Now()
-	idx.mu.Unlock()
-	return entries
+	// Fallback: .class entries from the pkgview index of a sealed version.
+	if len(classes) == 0 && sealed && s.pkgIdx != nil {
+		for _, f := range files {
+			low := strings.ToLower(f)
+			if !strings.HasSuffix(low, ".jar") && !strings.HasSuffix(low, ".zip") && !strings.HasSuffix(low, ".war") {
+				continue
+			}
+			fileRel := verRel + "/" + f
+			fileAbs := filepath.Join(verAbs, filepath.FromSlash(f))
+			if idxObj, ierr := s.pkgIdx.GetOrBuild(fileRel, fileAbs, true); ierr == nil && idxObj != nil {
+				for _, pe := range idxObj.Entries {
+					if !pe.IsDir && strings.HasSuffix(strings.ToLower(pe.Path), ".class") {
+						full := f + "!/" + pe.Path
+						if _, ok := classSeen[full]; !ok {
+							classSeen[full] = struct{}{}
+							classes = append(classes, full)
+						}
+					}
+				}
+			}
+		}
+	}
+	return withLower(SearchIndexEntry{
+		VersionName:  name,
+		VersionRel:   verRel,
+		LayerRel:     proj + "/" + batch + "/" + layer,
+		ChainKey:     chainKey,
+		Build:        parsed.Build,
+		Unrecognized: parsed.Unrecognized,
+		Sealed:       sealed,
+		ModTime:      modTime,
+		Files:        files,
+		Classes:      classes,
+	})
 }
 
 // LatestChains computes the latest version per recognized chain (excluding unrecognized versions).
 func (s *Server) LatestChains() []ChainLatestSummary {
-	entries := s.refreshSearchIndex(false)
+	entries := s.searchEntries()
 	best := make(map[string]SearchIndexEntry)
 	for _, e := range entries {
 		if e.Unrecognized || e.ChainKey == "" {
@@ -328,7 +502,7 @@ func (s *Server) SearchVersions(q string, limit int) ([]SearchHit, time.Duration
 	if limit <= 0 {
 		limit = 50
 	}
-	entries := s.refreshSearchIndex(false)
+	entries := s.searchEntries()
 	var hits []SearchHit
 	for i := range entries {
 		e := &entries[i]
@@ -405,6 +579,7 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 		"total":      len(hits),
 		"elapsed_ms": elapsed.Milliseconds(),
 		"results":    hits,
+		"indexing":   !s.searchIdx().ready.Load(), // rc5 §6.1: startup build still running
 	})
 }
 
@@ -430,8 +605,12 @@ func (s *Server) handleLatestChain(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/browse/", http.StatusFound)
 		return
 	}
-	// Force fresh scan so a newly published version is resolved immediately.
-	s.refreshSearchIndex(true)
+	// rc5 §6.1: re-check only this chain's project, reusing every
+	// version whose folder did not change (directory reads only), so a
+	// version copied in by hand still resolves at once.
+	if proj, _, ok := strings.Cut(chainKey, "|"); ok && proj != "" && !strings.Contains(proj, "/") && proj != ".." {
+		s.scanSearch(proj, false, false)
+	}
 	chains := s.LatestChains()
 	for _, ch := range chains {
 		if ch.ChainKey == chainKey {

@@ -194,6 +194,7 @@ func (s *Server) captureRestored(rel, abs string) {
 		if err == nil {
 			_, _, err = s.diffs.CaptureFolderDigest(v.rel, v.abs, "restore", digest)
 		}
+		s.searchDirty(v.rel) // rc5 §6.1: class names come from the new snapshot
 		if err != nil {
 			s.auditOp("-", "-", "恢复后补拍失败", v.rel, s.sanitizePublic(err.Error()))
 		}

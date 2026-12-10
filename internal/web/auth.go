@@ -62,6 +62,9 @@ func (s *Server) auditOp(username, ip, action, path, result string) {
 		Login: username, Name: name, IP: ip,
 		Action: action, Object: path, Result: result,
 	})
+	if isSearchWriteAction(action) {
+		s.searchDirty(path) // rc5 §6.1: every audited write re-indexes its path
+	}
 }
 
 // isPureIPv6 reports whether ip is an IPv6 address that is NOT the

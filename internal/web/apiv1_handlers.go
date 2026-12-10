@@ -556,7 +556,7 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 	sess.CompletedAt = time.Now()
 	mgr.mu.Unlock()
 
-	s.refreshSearchIndex(true)
+	s.searchDirty(targetRel)
 	s.auditAPIV1(rec, r, targetRel, http.StatusOK, totalBytes)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"session_id":  sid,
@@ -674,7 +674,7 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			s.triggerSealedLayerDiffs(layerRel)
-			s.refreshSearchIndex(true)
+			s.searchDirty(layerRel)
 		}
 	}
 	status := "sealed"
