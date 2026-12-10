@@ -60,6 +60,22 @@
     b.addEventListener("click", function () { switchTab(b.getAttribute("data-tab")); });
   });
 
+  // rc5 §12.3: administrator retries a failed diff-data migration.
+  // Bound once at load, independent of the space data (review P1-5a).
+  var retryBtn = document.getElementById("diff-migrate-retry");
+  if (retryBtn) {
+    retryBtn.addEventListener("click", function () {
+      if (retryBtn.disabled) return;
+      retryBtn.disabled = true;
+      C.api("/api/diff/migrate-retry", {}).then(function () {
+        window.location.reload();
+      }).catch(function (e) {
+        retryBtn.disabled = false;
+        C.toast((e && e.message) || "重试迁移失败", { error: true });
+      });
+    });
+  }
+
   function renderSpace(sp) {
     if (!sp) return;
     var alertBox = document.getElementById("diff-retention-alert");
@@ -247,6 +263,9 @@
             }).then(loadSnapshots).catch(function (e) { alert(e.message); });
           });
         });
+      })
+      .catch(function (e) {
+        C.toast((e && e.message) || "快照列表加载失败", { error: true });
       });
   }
 

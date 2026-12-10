@@ -59,6 +59,7 @@ func TestRC4_FormalBaselineCrossBatchAndMultipleSameBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	// Batch 1: two formal 1Y releases (second has later SealedAt)
 	b1y1, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43.01", makeTestZip(t, map[string]string{"a.txt": "b1-1"}))
 	if err != nil {
@@ -119,6 +120,7 @@ func TestRC4_FeatureBaselineSameBatchSameSubVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	f1y, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH1/功能版本/DEMO-G-APP_V01.1Y_B44.01", makeTestZip(t, map[string]string{"a.txt": "1"}))
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +148,7 @@ func TestRC4_ReconcileLegacyCrossSubVersionChains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	sO, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1O_B44", makeTestZip(t, map[string]string{"o.txt": "o"}))
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +187,7 @@ func TestRC4_ReconcileLegacyCrossSubVersionChains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st2.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	snaps := st2.ListSnapshots("")
 	if len(snaps) != 2 {
 		t.Fatalf("legacy snapshots must not be deleted, got %d", len(snaps))
@@ -213,6 +217,7 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	b1y, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43", makeTestZip(t, map[string]string{"a.txt": "v1"}))
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +270,7 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st2.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	if elapsed > 500*time.Millisecond {
 		close(release)
 		t.Fatalf("openStore blocked on legacy reconcile: took %v, want immediate return", elapsed)
@@ -290,6 +296,7 @@ func TestRC4_ChainBaselineMigrationAndOrphanDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	b1y, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43", makeTestZip(t, map[string]string{"a.txt": "v1"}))
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +312,7 @@ func TestRC4_ChainBaselineMigrationAndOrphanDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st2.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	st2.WaitReconcile()
 
 	// Mappable legacy key must migrate to b1y's new ChainKey.

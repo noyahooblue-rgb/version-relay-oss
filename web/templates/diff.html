@@ -26,6 +26,13 @@
     </div>
   </div>
 
+  {{if .DiffPaused}}
+  <div class="banner section" data-tone="danger" id="diff-paused" role="alert">
+    <svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
+    <p class="grow"><b>比对数据迁移失败，新比对已暂停。</b>旧的快照、报告和卡片照常可看；上传、下载、封版、JFrog 发布不受影响。{{if .IsAdmin}}排除原因后点“重试迁移”，暂停期间封版的版本会自动补拍。{{else}}请联系系统管理员重试迁移。{{end}}<br><span class="muted t12">{{.DiffPaused}}</span></p>
+    {{if .IsAdmin}}<button type="button" class="btn btn-sm" id="diff-migrate-retry">重试迁移</button>{{end}}
+  </div>
+  {{end}}
   <div class="banner section" data-tone="danger" id="diff-retention-alert" hidden>
     <svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
     <p class="grow" id="diff-retention-msg"></p>
