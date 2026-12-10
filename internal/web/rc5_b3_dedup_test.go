@@ -140,7 +140,8 @@ func TestRC5B3SameNameCardText(t *testing.T) {
 	_ = srv.DiffStore().SetCardSummary(&diffstore.CardSummary{VersionRel: rel, State: "pending"})
 	srv.triggerSealedLayerDiffs(layer)
 	cs := waitForCardReady(t, srv, rel)
-	if cs.State != "ready" || !strings.Contains(cs.SummaryText, "比上一次上传的同名版本") {
+	// antigravity P2 (12-10): the prefix replaces 比上一版：, not doubles it.
+	if cs.State != "ready" || !strings.Contains(cs.SummaryText, "比上一次上传的同名版本") || strings.Contains(cs.SummaryText, "比上一版") {
 		t.Fatalf("same-name card = %+v, want ready with 比上一次上传的同名版本", cs)
 	}
 }

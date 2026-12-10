@@ -429,3 +429,7 @@ func sqlStmtType(norm, tag string) string {
 	}
 	return "other"
 }
+
+// SQLCacheStats reports mapper parse-cache hits and misses (rc5 4b red
+// stub).
+func (s *Store) SQLCacheStats() (hits, misses int64) { return 0, 0 }
