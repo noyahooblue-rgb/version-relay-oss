@@ -525,8 +525,30 @@ def server_cpu_mem(pid):
         return None
 
 
+RATE_LIMIT_MIB_S = 120  # #434: 1Gbps-equivalent aggregate cap
+
+
+class RateLimiter:
+    """Shared token bucket capping aggregate download throughput."""
+
+    def __init__(self, mib_s):
+        self.rate = mib_s * 1048576
+        self.lock = threading.Lock()
+        self.next_free = time.perf_counter()
+
+    def take(self, n):
+        with self.lock:
+            now = time.perf_counter()
+            start = max(now, self.next_free)
+            self.next_free = start + n / self.rate
+            wait = start - now
+        if wait > 0:
+            time.sleep(wait)
+
+
 def concurrent_downloads(c, rel, streams, each_bytes):
-    """streams parallel full/range downloads; aggregate MiB/s."""
+    """streams parallel downloads, aggregate capped at 120 MiB/s (#434)."""
+    limiter = RateLimiter(RATE_LIMIT_MIB_S)
     url = "/dl/" + enc_rel(rel)
     errors, done = [], [0] * streams
 
@@ -547,6 +569,7 @@ def concurrent_downloads(c, rel, streams, each_bytes):
                 if not blk:
                     break
                 n += len(blk)
+                limiter.take(len(blk))
             conn.close()
             done[i] = n
         except Exception as e:  # noqa: BLE001
@@ -599,9 +622,14 @@ def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal
     th.start()
     if platform.system() == "Windows":
         probe["attempted"] = True
+        # #434: pass probe paths via a UTF-8 file + env var, never
+        # embedded in the -c source (console codepage mangles them).
         targets = [str(d / f"seal-{i:03d}.bin") for i in range(seal_files)]
-        code = ("import sys, time\n"
-                f"targets = {targets!r}\n"
+        targets_file = srv.root.parent / "vr-probe-targets.txt"
+        targets_file.write_text("\n".join(targets), encoding="utf-8")
+        code = ("import os, sys, time\n"
+                "targets = open(os.environ['VR_PROBE_TARGETS_FILE'],"
+                " encoding='utf-8').read().splitlines()\n"
                 "deadline = time.time() + 600\n"
                 "scans = 0\n"
                 "while time.time() < deadline:\n"
@@ -615,9 +643,12 @@ def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal
                 "                sys.exit(0)\n"
                 "    print('scan', scans, flush=True)\n"
                 "print('NOT_REFUSED scans', scans, flush=True)\n")
+        env = dict(os.environ, VR_PROBE_TARGETS_FILE=str(targets_file),
+                   PYTHONUTF8="1")
         probe_proc = subprocess.Popen(
-            [sys.executable, "-c", code],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            [sys.executable, "-c", code], env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace")
     during = concurrent_downloads(c, big_rel, streams, each_bytes)
     th.join()
     if probe_proc is not None:
