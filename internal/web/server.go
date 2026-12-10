@@ -50,6 +50,7 @@ import (
 	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
 	"version-relay/internal/instancelock"
+	"version-relay/internal/ioprio"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/oplock"
 	"version-relay/internal/seal"
@@ -306,8 +307,13 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化 API 令牌存储失败: %w", err)
 	}
-	diffSt, err := diffstore.Open(filepath.Join(cfg.Storage.DataDir, "diff"), func() bool {
-		return len(sem) >= 20
+	var diffSt *diffstore.Store
+	// rc5 §15: the one-time migration into vr.db runs in the background
+	// I/O class too.
+	ioprio.Background("migrate", func() {
+		diffSt, err = diffstore.Open(filepath.Join(cfg.Storage.DataDir, "diff"), func() bool {
+			return len(sem) >= 20
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -441,7 +447,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.bgWG.Add(1)
 	go func() {
 		defer s.bgWG.Done()
-		s.diffs.RunRetention()
+		ioprio.Background("gc", func() { s.diffs.RunRetention() })
 	}()
 	return s, nil
 }
@@ -571,7 +577,7 @@ func (s *Server) cleanupLoop() {
 			s.flushRejectAgg()
 			// rc5 §2.2(4): recompute keep reasons, recycle snapshots past
 			// the grace period (also run once at start, below).
-			s.diffs.RunRetention()
+			ioprio.Background("gc", func() { s.diffs.RunRetention() })
 			// §14.3: reservations idle past the configured window
 			// are released and their upload sessions aborted (the
 			// upload manager removes their temp files).
@@ -1376,15 +1382,14 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, rel string) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Disposition", contentDisposition(fi.Name()))
-	// §15 (plan-0.8.0): the file is served through a buffered-copy
-	// path — ServeContent gets a ReadSeeker that is NOT the *os.File
-	// itself, so the kernel sendfile/TransmitFile path (whose
-	// interaction with the §15 write deadline and slot accounting
-	// is the registered risk) is never engaged; the stdlib falls
-	// back to a bounded buffer copy. The progress writer applies
-	// the no-progress write deadline.
+	// rc5 §14: the *os.File itself goes to ServeContent, so the copy
+	// reaches the connection's ReadFrom (sendfile on Linux, TransmitFile
+	// on Windows) through every wrapper; progressWriter.ReadFrom hands
+	// it over in 8 MB segments and pushes the no-progress write
+	// deadline (plan-0.8.0 §15) out after each one. Over TLS the
+	// standard library copies through a buffer as before.
 	w = s.progressWriter(w)
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), struct{ io.ReadSeeker }{f})
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 
 // progressWriter wraps a download ResponseWriter with the §15
@@ -1426,6 +1431,15 @@ func (w *progressWriter) Flush() {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *progressWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// zipItem is one entry of a folder zip, collected before streaming.
+type zipItem struct {
+	rel  string // slash path inside the archive
+	abs  string
+	dir  bool
+	size int64
+	mod  time.Time
+}
+
 // handleZip streams a folder as a zip archive (§3.2): Store mode, zip64
 // as needed, UTF-8 names, no temp file, aborts when the client leaves.
 // All validation happens before the first byte is written.
@@ -1442,13 +1456,6 @@ func (s *Server) handleZip(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pre-walk: collect the full entry list before writing anything, so a
 	// bad tree (symlinks, unreadable entries) fails with a clean status.
-	type zipItem struct {
-		rel  string // slash path inside the archive
-		abs  string
-		dir  bool
-		size int64
-		mod  time.Time
-	}
 	var items []zipItem
 	walkErr := filepath.WalkDir(abs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1495,6 +1502,13 @@ func (s *Server) handleZip(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", contentDisposition(name+".zip"))
+	// rc5 §14: a store-mode archive's length is known up front; the
+	// browser then shows real progress. Past the plain zip limits the
+	// zip64 stream goes out without it, as before.
+	zipLen, lenKnown := zipStoreLength(items)
+	if lenKnown {
+		w.Header().Set("Content-Length", strconv.FormatInt(zipLen, 10))
+	}
 	// §15: zip downloads share the no-progress write deadline.
 	zw := zip.NewWriter(s.progressWriter(w))
 	// abortZip handles a server-side mid-stream failure (必改 4, plan
@@ -1530,8 +1544,15 @@ func (s *Server) handleZip(w http.ResponseWriter, r *http.Request) {
 			abortZip(it, err)
 		}
 		src := &zipSrcReader{f: f}
-		_, copyErr := io.CopyBuffer(wc, src, make([]byte, 256*1024))
+		buf := copyBufPool.Get().(*[]byte)
+		copied, copyErr := io.CopyBuffer(wc, src, *buf)
+		copyBufPool.Put(buf)
 		f.Close()
+		if copyErr == nil && lenKnown && copied != it.size {
+			// The file changed size after the length was announced:
+			// the archive would not match it. Server-side, abort.
+			abortZip(it, fmt.Errorf("文件大小在打包期间变化（%d → %d 字节）", it.size, copied))
+		}
 		if copyErr != nil {
 			if src.err != nil {
 				// The source file failed mid-read: server-side.

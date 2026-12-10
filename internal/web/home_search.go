@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"version-relay/internal/diffstore"
+	"version-relay/internal/ioprio"
 )
 
 // SearchIndexEntry represents one indexed version (plus its files and .class names).
@@ -208,7 +209,7 @@ func (s *Server) searchBusy() bool { return len(s.sem) >= 20 }
 func (s *Server) searchLoop() {
 	defer close(s.searchDone)
 	idx := s.searchIdx()
-	s.scanSearch("", false, true)
+	ioprio.Background("search", func() { s.scanSearch("", false, true) })
 	idx.ready.Store(true)
 	tick := time.NewTicker(10 * time.Minute)
 	defer tick.Stop()
@@ -217,7 +218,7 @@ func (s *Server) searchLoop() {
 		case <-s.stopCleanup:
 			return
 		case <-tick.C:
-			s.reconcileSearch()
+			ioprio.Background("search", s.reconcileSearch)
 		case <-idx.kick:
 			time.Sleep(100 * time.Millisecond) // let a burst of events settle
 			idx.dirtyMu.Lock()

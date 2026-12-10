@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"version-relay/internal/ioprio"
 	"version-relay/internal/space"
 	"version-relay/internal/store"
 	"version-relay/internal/users"
@@ -285,7 +286,7 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 		s.bgWG.Add(1)
 		go func() {
 			defer s.bgWG.Done()
-			s.captureRestored(it.Rel, dstAbs)
+			ioprio.Background("recapture", func() { s.captureRestored(it.Rel, dstAbs) })
 		}()
 	}
 	arch, wasArchived := s.space.TakeArchive(req.Session)

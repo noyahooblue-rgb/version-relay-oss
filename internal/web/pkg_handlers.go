@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"version-relay/internal/ioprio"
 	"version-relay/internal/access"
 	"version-relay/internal/pkgview"
 	"version-relay/internal/seal"
@@ -324,7 +325,7 @@ func (s *Server) warmSealedLayerPkgIndexes(layerRel string) {
 	if err != nil || !fi.IsDir() {
 		return
 	}
-	go func() {
+	go ioprio.Background("pkgindex", func() {
 		_ = filepath.WalkDir(abs, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
 				return nil
@@ -343,5 +344,5 @@ func (s *Server) warmSealedLayerPkgIndexes(layerRel string) {
 			_ = s.pkgIdx.BuildForSealed(rel, p)
 			return nil
 		})
-	}()
+	})
 }
