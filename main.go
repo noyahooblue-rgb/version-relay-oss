@@ -71,6 +71,10 @@ func run(args []string) int {
 		return cmdUninstallService(args)
 	case "cleanup":
 		return cmdCleanup(args)
+	case "export-legacy":
+		return cmdExportLegacy(args)
+	case "diff-fsck":
+		return cmdDiffFsck(args)
 	case "help", "-h", "--help":
 		usage()
 		return 0
@@ -111,6 +115,8 @@ func usage() {
   uninstall-service        删除 Windows 服务注册（不动数据与存储根；仅 Windows）
   cleanup [-config <路径>] [-days N] [-keep N] [-confirm]
                            旧版本清理：默认只预演清单；-confirm 且人工确认后移入回收区（§8.6）
+  export-legacy [-config <路径>]   把比对数据库 vr.db 导出为旧版 diff/state.json（回退前用，需先停服务）
+  diff-fsck [-config <路径>]       只读检查比对数据库与快照/报告文件是否一致
 `, Version)
 }
 
