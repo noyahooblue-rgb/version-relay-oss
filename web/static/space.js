@@ -139,7 +139,7 @@
       '<span class="bar"></span><span class="grow"><span class="name">' + esc(l.name) + "</span>" +
       '<span class="sub layer-sub"><span class="cap" data-tone="' + (SEAL_TONE[st] || "idle") + '">' + esc(SEAL_TEXT[st] || st) + "</span>" +
       (l.jfrog_summary ? '<span class="jf">JFrog：' + esc(l.jfrog_summary) + "</span>" : "") + "</span></span>" +
-      '<button type="button" class="btn btn-del btn-sm" data-del-layer="' + esc(l.rel) + '" data-layer-name="' + esc(l.name) + '">删除本层…</button></div>';
+      (isAdmin ? '<button type="button" class="btn btn-del btn-sm" data-del-layer="' + esc(l.rel) + '" data-layer-name="' + esc(l.name) + '">删除本层…</button>' : "") + "</div>";
   }
   function renderBatches() {
     var el = document.getElementById("batch-list");
@@ -157,13 +157,13 @@
       var blkId = "blk-" + i;
       return '<article class="card batch-card' + (blocked ? " is-blocked" : "") + (picked ? " is-picked" : "") + '" data-batch="' + esc(b.rel) + '">' +
         "<header>" +
-        '<label class="check" data-tip="' + (blocked ? "不能勾选：见下方原因" : "") + '"><input type="checkbox" class="bsel" value="' + esc(b.rel) + '"' +
-        (blocked ? ' disabled aria-describedby="' + blkId + '"' : "") + (picked ? " checked" : "") +
-        ' aria-label="选择批次 ' + esc(b.project + " / " + b.batch) + '">' + ICON.ck + "</label>" +
+        (isAdmin ? '<label class="check" data-tip="' + (blocked ? "不能勾选：见下方原因" : "") + '"><input type="checkbox" class="bsel" value="' + esc(b.rel) + '"' +
+          (blocked ? ' disabled aria-describedby="' + blkId + '"' : "") + (picked ? " checked" : "") +
+          ' aria-label="选择批次 ' + esc(b.project + " / " + b.batch) + '">' + ICON.ck + "</label>" : "") +
         '<span class="tile" data-ft="folder">' + ICON.folder + "</span>" +
         '<div class="grow"><h3>' + esc(b.batch) + '</h3><p class="stats">' + esc(b.project) + " · " +
         C.fmtSize(b.size) + (C.fmtTimeCard(b.updated) ? " · 最近更新 " + esc(C.fmtTimeCard(b.updated)) : "") + "</p></div>" +
-        (blocked ? "" : '<button type="button" class="btn btn-del btn-sm" data-del-batch="' + esc(b.rel) + '">删除整个批次…</button>') +
+        (!isAdmin || blocked ? "" : '<button type="button" class="btn btn-del btn-sm" data-del-batch="' + esc(b.rel) + '">删除整个批次…</button>') +
         "</header>" +
         (blocked ? blockerList(blockedOf[b.rel], blkId) : "") +
         (b.layers || []).map(layerRow).join("") +
@@ -196,6 +196,7 @@
   // Load-time preview of every listed batch: decides which rows
   // are greyed (blockers non-empty) before anything is ticked.
   function refreshBlocked() {
+    if (!isAdmin) return Promise.resolve();
     var rels = batches.map(function (b) { return b.rel; });
     if (!rels.length) return Promise.resolve();
     return C.api("/api/space/delete-preview", { batches: rels }).then(function (p) {
@@ -525,7 +526,7 @@
         '<span class="size">' + C.fmtSize(a.size) + "</span>" +
         '<span class="time">' + esc(C.fmtTime(a.deleted_at)) + " · " +
         C.who(a.deleted_by && a.deleted_by.name, a.deleted_by && a.deleted_by.login, a.deleted_by && a.deleted_by.ip, "") + "</span>" +
-        '<span class="ops"><button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(a.trash_session) + '" data-restore-rel="' + esc(a.rel) + '">恢复</button></span></div>';
+        '<span class="ops">' + (isAdmin ? '<button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(a.trash_session) + '" data-restore-rel="' + esc(a.rel) + '">恢复</button>' : '<span class="muted t12">仅系统管理员可恢复</span>') + "</span></div>";
     }).join("");
   }
   function renderTrash(items) {
@@ -545,7 +546,7 @@
         "</span></span>" +
         '<span class="size">' + C.fmtSize(it.size) + "</span>" +
         '<span class="time">' + esc(it.deleted_at || "") + "</span>" +
-        '<span class="ops"><button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(it.session) + '" data-restore-rel="' + esc(it.rel) + '">恢复</button></span></div>';
+        '<span class="ops">' + (isAdmin ? '<button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(it.session) + '" data-restore-rel="' + esc(it.rel) + '">恢复</button>' : '<span class="muted t12">仅系统管理员可恢复</span>') + "</span></div>";
     }).join("");
   }
   document.addEventListener("click", function (e) {

@@ -52,7 +52,7 @@
           <span class="kind" data-tone="{{if eq .VersionName "正式版本"}}formal{{else}}feature{{end}}">{{.VersionName}}</span>
           {{if .Sealed}}<span class="cap" id="seal-cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>
           {{else if eq .LayerState "sealing"}}<span class="cap" id="seal-cap" data-tone="progress" tabindex="0" data-tip-title="封版中" data-tip="正在计算校验值，期间不能修改；页面可以照常浏览。"><span class="spin-dot"></span>封版中</span>
-          {{else if eq .LayerState "abnormal"}}<span class="cap" id="seal-cap" data-tone="danger" tabindex="0" data-tip-title="封版异常" data-tip="有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」，或整层解封。"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>封版异常</span>
+          {{else if eq .LayerState "abnormal"}}<span class="cap" id="seal-cap" data-tone="danger" tabindex="0" data-tip-title="封版异常" data-tip="有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」；若属复封不一致等需要处理状态，由系统管理员核查后点「清除需要处理」。"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>封版异常</span>
           {{else}}<span class="cap" id="seal-cap" data-tone="pending" tabindex="0" data-tip-title="未封版" data-tip="内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>未封版</span>{{end}}
           {{if .LoggedIn}}<span class="cap" id="sum-cap" data-tone="idle" hidden></span>{{end}}
         </div>
@@ -70,7 +70,7 @@
             <button type="button" role="menuitem" id="btn-verify" data-verify><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5l7 3v5c0 4.4-3 8.1-7 9-4-.9-7-4.6-7-9v-5z"/><path d="M8.8 12.2l2.3 2.3 4.2-4.4"/></svg>校验完整性</button>
             {{end}}
             <button type="button" role="menuitem" id="btn-history"><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 5v4h4M12 8v4.5l3 2"/></svg>历史封版记录</button>
-            <button type="button" role="menuitem" id="btn-legacy-all" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.6M4 12V6.5M4 12h5.5"/></svg><span id="legacy-all-text">解除 0.7.0 旧版封版</span></button>
+            {{if .IsAdmin}}<button type="button" role="menuitem" id="btn-legacy-all" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.6M4 12V6.5M4 12h5.5"/></svg><span id="legacy-all-text">解除 0.7.0 旧版封版</span></button>{{end}}
             {{if eq .LayerState "unsealed"}}
             <hr>
             <button type="button" role="menuitem" id="btn-mkdir"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v6M9 13.5h6"/></svg>新建文件夹</button>
@@ -79,8 +79,13 @@
             <hr>
             <button type="button" role="menuitem" id="btn-unseal" class="danger"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg><span id="unseal-text">解封…</span></button>
             {{end}}
+            {{if and .IsAdmin (eq .LayerState "abnormal")}}
+            <button type="button" role="menuitem" id="btn-clear-abnormal" class="danger" data-clear-abnormal><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>清除需要处理…</button>
+            {{end}}
+            {{if .IsAdmin}}
             <hr>
             <button type="button" role="menuitem" id="btn-delete-layer" class="danger"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>
+            {{end}}
           </div>
         </div>
         {{if eq .LayerState "unsealed"}}
@@ -245,7 +250,7 @@
   {{else if and (eq .LayerState "sealed") (not $layerPage)}}
   <div class="banner section" data-tone="sealed"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p><b>本类型层已封版</b>（{{.SealedBy}} · <span data-t="table">{{template "tm" .SealedAt}}</span>）：本层下上传、覆盖、删除已被禁止，内容以类型层封版清单为准。</p></div>
   {{else if eq .LayerState "abnormal"}}
-  <div class="banner section" data-tone="danger" id="banner-abnormal"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg><p class="grow"><b>本类型层处于封版异常状态</b>：内容与封版清单不一致，本层保持锁定并禁止上传 JFrog。请用「校验完整性」核查，或整层解封。</p>{{if and .LoggedIn $layerPage}}<button type="button" class="btn btn-sm" data-verify>校验完整性</button>{{end}}</div>
+  <div class="banner section" data-tone="danger" id="banner-abnormal"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg><p class="grow"><b>本类型层处于封版异常（需要处理）状态</b>：内容与封版清单不一致，本层保持锁定并禁止上传 JFrog。请先用「校验完整性」核查；若属复封清单不一致等情况，常规解封或校验无法解除，{{if .IsAdmin}}核查确认后可点「清除需要处理」恢复为未封版。{{else}}请联系系统管理员核查后清除需要处理状态。{{end}}</p>{{if and .LoggedIn $layerPage}}<button type="button" class="btn btn-sm" data-verify>校验完整性</button>{{end}}{{if and .IsAdmin $layerPage}}<button type="button" class="btn btn-sm btn-danger" data-clear-abnormal>清除需要处理…</button>{{end}}</div>
   {{else if and (eq .LayerState "sealing") (not $layerPage)}}
   <div class="banner section" data-tone="progress"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><p><b>本类型层正在封版中</b>：写入暂时被拒绝，请稍候。</p></div>
   {{end}}
@@ -256,10 +261,10 @@
   {{end}}
   {{if and .LoggedIn $layerPage}}
   <div class="banner section" data-tone="pending" id="banner-7c" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><p class="grow"><b>有内容不在封版清单中，请校验完整性</b>：本层有封版后才加入的版本文件夹，它们不会上传到 JFrog。</p>{{if or .Sealed (eq .LayerState "abnormal")}}<button type="button" class="btn btn-sm" data-verify>校验完整性</button>{{end}}</div>
-  <div class="banner section" data-tone="legacy" id="banner-legacy" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本层有 <span id="legacy-count">0</span> 个版本文件夹带旧版封版（0.7.0）</b>：内容保持冻结，可在「更多」里一键解除。</p></div>
+  <div class="banner section" data-tone="legacy" id="banner-legacy" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本层有 <span id="legacy-count">0</span> 个版本文件夹带旧版封版（0.7.0）</b>：内容保持冻结，{{if .IsAdmin}}可在「更多」里一键解除。{{else}}请联系系统管理员解除。{{end}}</p></div>
   {{end}}
   {{if .LegacySealed}}
-  <div class="banner section" data-tone="legacy"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本版本带有旧版封版（0.7.0）</b>：内容保持冻结，请到所在类型层页面用「一键解除」处理。</p>{{if and .LoggedIn .IsVersionDir}}<button type="button" id="btn-legacy-one" class="btn btn-sm">解除本版本旧封版</button>{{end}}</div>
+  <div class="banner section" data-tone="legacy"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><p class="grow"><b>本版本带有旧版封版（0.7.0）</b>：内容保持冻结，{{if .IsAdmin}}请到所在类型层页面用「一键解除」处理。{{else}}请联系系统管理员解除。{{end}}</p>{{if and .IsAdmin .IsVersionDir}}<button type="button" id="btn-legacy-one" class="btn btn-sm">解除本版本旧封版</button>{{end}}</div>
   {{end}}
   {{if and .IsLayerDir (not .TypeNameValid)}}
   <div class="banner section" data-tone="pending"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><p>该目录名不是「正式版本」或「功能版本」，不支持封版与上传 JFrog（浏览与下载不受影响）。</p></div>
@@ -363,7 +368,7 @@
         <footer class="br-foot">
           <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
           <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="project" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除项目「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除项目…</button>{{end}}
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="project" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除项目「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除项目…</button>{{end}}
         </footer>
       </article>
       {{else if eq $.Depth 1}}
@@ -377,7 +382,7 @@
         <footer class="br-foot">
           <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
           <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="batch" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除批次「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除批次…</button>{{end}}
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="batch" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除批次「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除批次…</button>{{end}}
         </footer>
       </article>
       {{else}}
@@ -391,7 +396,7 @@
         <footer class="br-foot">
           <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>进入发布页</a>
           <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.LoggedIn}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="layer" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除类型层「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>{{end}}
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="layer" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除类型层「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>{{end}}
         </footer>
       </article>
       {{end}}
@@ -433,7 +438,7 @@
         <span class="time" data-t="table">{{template "tm" .ModTime}}</span>
         <span class="ops">
           {{if .Dir}}<a class="btn btn-soft btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>{{else}}<a class="btn btn-soft btn-sm" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>下载</a>{{end}}
-          {{if and $.LoggedIn (not $frozen)}}{{if or (not .Dir) (ge $.Depth 3)}}<button type="button" class="btn btn-del btn-sm btn-icon" data-tip="删除（移入回收区）" aria-label="删除 {{.Name}}" data-del-path="{{if $.DirRel}}{{$.DirRel}}/{{end}}{{.Name}}" data-del-name="{{.Name}}" data-del-dir="{{if .Dir}}1{{end}}"{{if and .Dir (eq $.Depth 3)}} data-del-version="1"{{end}}><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}{{end}}
+          {{if and $.IsAdmin (not $frozen)}}{{if or (not .Dir) (ge $.Depth 3)}}<button type="button" class="btn btn-del btn-sm btn-icon" data-tip="删除（移入回收区）" aria-label="删除 {{.Name}}" data-del-path="{{if $.DirRel}}{{$.DirRel}}/{{end}}{{.Name}}" data-del-name="{{.Name}}" data-del-dir="{{if .Dir}}1{{end}}"{{if and .Dir (eq $.Depth 3)}} data-del-version="1"{{end}}><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}{{end}}
         </span>
       </div>
       {{end}}{{else}}
@@ -474,7 +479,7 @@
 {{if .LoggedIn}}
 <input type="file" id="file-input" multiple hidden>
 <input type="file" id="dir-input" webkitdirectory hidden>
-<script>window.__VR__ = { csrf: "{{.CSRFToken}}", dir: "{{.DirRel}}", depth: {{.Depth}}, layer: "{{.LayerRel}}", layerName: "{{.LayerName}}", typeValid: {{if .TypeNameValid}}true{{else}}false{{end}}, layerState: "{{.LayerState}}", sealed: {{if .Sealed}}true{{else}}false{{end}}, frozen: {{if $frozen}}true{{else}}false{{end}} };</script>
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}}, dir: "{{.DirRel}}", depth: {{.Depth}}, layer: "{{.LayerRel}}", layerName: "{{.LayerName}}", typeValid: {{if .TypeNameValid}}true{{else}}false{{end}}, layerState: "{{.LayerState}}", sealed: {{if .Sealed}}true{{else}}false{{end}}, frozen: {{if $frozen}}true{{else}}false{{end}} };</script>
 {{end}}
 {{if .PkgBrowseEnabled}}<script>window.__VR_PKG__ = { enabled: true };</script>{{end}}
 <script src="/static/app.js"></script>

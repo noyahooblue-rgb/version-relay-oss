@@ -42,7 +42,7 @@
   <section class="section" aria-labelledby="h-batches">
     <div class="section-head">
       <h2 id="h-batches">批次</h2>
-      <span class="muted">勾选要清理的批次，一次删除多个；也可以只删某个类型层。删已封版的类型层是允许的例外，封版记录会归档。</span>
+      <span class="muted">{{if .IsAdmin}}勾选要清理的批次，一次删除多个；也可以只删某个类型层。删已封版的类型层是允许的例外，封版记录会归档。{{else}}当前为版本管理员视图，仅可查看用量与批次；删除、清理与恢复需由系统管理员操作。{{end}}</span>
     </div>
     <div id="delete-outcome" aria-live="polite"></div>
     <div id="batch-list" class="grid" style="gap:14px"></div>
