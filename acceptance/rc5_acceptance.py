@@ -620,6 +620,7 @@ def check_write_probe_2gib(c, srv):
                f"seal HTTP {code} {task}")
         return
     attempts, refused_at, last = 0, None, {}
+    opened, winerrors = 0, {}
     t0 = time.perf_counter()
     while True:
         code, st, _ = c.post_json("/api/seal/status",
@@ -636,7 +637,10 @@ def check_write_probe_2gib(c, srv):
         try:
             f = open(target, "r+b")
             f.close()
+            opened += 1
         except OSError as e:
+            we = str(getattr(e, "winerror", None))
+            winerrors[we] = winerrors.get(we, 0) + 1
             if getattr(e, "winerror", None) == 32:
                 refused_at = round(time.perf_counter() - t0, 3)
                 break
@@ -655,7 +659,9 @@ def check_write_probe_2gib(c, srv):
         time.sleep(0.2)
     probe = {"attempted": True, "refused": refused_at is not None,
              "winerror": 32 if refused_at is not None else None,
-             "attempts": attempts, "refused_after_s": refused_at,
+             "attempts": attempts, "opened_ok": opened, "winerrors": winerrors,
+             "seal_poll_s": round(time.perf_counter() - t0, 3),
+             "refused_after_s": refused_at,
              "file_bytes": size, "seal": last}
     print(f"write_probe {json.dumps(probe)}", flush=True)
     record("B7 windows write during seal refused (2GiB probe)",
