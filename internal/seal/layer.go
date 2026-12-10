@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
 	"version-relay/internal/store"
 	"version-relay/internal/users"
@@ -336,6 +338,8 @@ func (s *Store) collectLayer(abs string) (*layerTree, error) {
 func hashTree(tree *layerTree, onFile func(size int64)) error {
 	hash := func(list []ManifestEntry) error {
 		for i := range list {
+			sealReadHook(list[i].Abs)
+			contentReads.Add(1)
 			sum, sha1Hex, md5Hex, err := hashman.HashFileMulti(list[i].Abs)
 			if err != nil {
 				return fmt.Errorf("计算 %s 的哈希失败: %w", list[i].Rel, err)
@@ -976,6 +980,9 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		return fail(err)
 	}
 	text := hashman.Render(manifestPairs(tree))
+	if s.afterHashHook != nil {
+		s.afterHashHook()
+	}
 
 	manifestAbs := filepath.Join(abs, s.manifestName)
 	tmpAbs := filepath.Join(abs, "."+s.manifestName+".tmp")
@@ -1372,3 +1379,15 @@ func (s *Store) ReconcileStartup() (int, error) {
 	}
 	return n, nil
 }
+
+// rc5 batch 7b red stubs.
+var sealReadHook = func(abs string) {}
+
+var contentReads atomic.Int64
+
+// ContentReads counts file content reads made by seal passes.
+func ContentReads() int64 { return contentReads.Load() }
+
+func (s *Store) SetHashCache(c *hashcache.Cache) {}
+
+func (s *Store) SetAfterHashHook(f func()) { s.afterHashHook = f }

@@ -115,6 +115,9 @@ type Store struct {
 	// it lets tests hold a layer mid-sealing deterministically;
 	// production wiring never sets it.
 	hashHook func()
+	// afterHashHook runs after the hash pass, before the manifest is
+	// final (rc5 §11.2 tests: change files between the two passes).
+	afterHashHook func()
 
 	mu    sync.Mutex // serializes record file writes
 	locks *keyedMutex
