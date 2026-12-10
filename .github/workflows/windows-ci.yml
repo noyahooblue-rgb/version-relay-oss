@@ -158,6 +158,31 @@ jobs:
           & (Join-Path $stress "vrstress.exe") trashrace -exe (Resolve-Path .\version-relay.exe) -work (Join-Path $stress "trash") -ip $runnerIP -port 18764
           if ($LASTEXITCODE -ne 0) { throw "trash race scenario failed" }
 
+      - name: "rc5 batch 6b rollback: zstd data exported by export-legacy, read by the pre-rc5 code"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $z = Join-Path $env:RUNNER_TEMP "vr-zstd"
+          if (Test-Path $z) { Remove-Item -Recurse -Force $z }
+          New-Item -ItemType Directory -Force -Path $z | Out-Null
+          $env:VR_ZSTD_FIXTURE_DIR = Join-Path $z "diff"
+          go test ./internal/diffstore -run TestRC5B6bRollbackFixture -count=1 -v
+          if ($LASTEXITCODE -ne 0) { throw "zstd fixture + export-legacy failed" }
+          # Pre-rc5 code (gzip only) in a separate worktree.
+          git fetch --no-tags --depth=1 origin 331d941794b6b7ab9eb0e6c57b8fb03fcd0a72b6
+          if ($LASTEXITCODE -ne 0) { throw "fetch pre-rc5 commit failed" }
+          $old = Join-Path $z "old"
+          git worktree add $old FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "worktree failed" }
+          Copy-Item quality/rc5-b6-oldread_test.go.txt (Join-Path $old "internal/diffstore/rc5_b6_oldread_test.go")
+          Push-Location $old
+          go test ./internal/diffstore -run TestRC5B6bOldExeReadsExport -count=1 -v
+          $code = $LASTEXITCODE
+          Pop-Location
+          git worktree remove --force $old
+          Remove-Item Env:VR_ZSTD_FIXTURE_DIR
+          if ($code -ne 0) { throw "pre-rc5 code could not read the exported data" }
+
       - name: Exe smoke (health, browse, range download, folder zip, jfrog-ping)
         shell: pwsh
         run: |
