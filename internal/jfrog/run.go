@@ -635,7 +635,7 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 	folderAbs := filepath.Join(layerAbs, filepath.FromSlash(fr.Name))
 	missing := cls.Missing
 	var settled map[string]remoteEntry
-	if m.SpecUpload {
+	if m.SpecUpload || m.HTTP != nil {
 		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest)
 		if bo.final {
 			return bo.res

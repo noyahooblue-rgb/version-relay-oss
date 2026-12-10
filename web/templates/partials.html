@@ -16,6 +16,7 @@
      rc5 第 1 项：搜索槽位只放全局搜索（每页都有，按 / 聚焦，下拉分组 版本/文件/类）；「筛选本页」留在列表卡片表头，不再搬进顶栏。
      窄屏（<1280）收成放大镜按钮，点开后整行展开。
      空间提示（F7）与过渡账号胶囊（F8）是契约 §0.6 的顶栏元素，保留在搜索之后。 */}}
+{{if experimentalTransport}}<div class="exp-transport-banner" role="status">实验传输已开启：上传走 HTTP 直传（非默认）。如需恢复官方 CLI，请管理员删除配置项 jfrog.transport_experimental 后重启。</div>{{end}}
 <header class="topbar glass">
   <div class="container">
     <a class="brand" href="/browse/">

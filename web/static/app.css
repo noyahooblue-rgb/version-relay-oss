@@ -75,6 +75,8 @@ main.container { padding-top: var(--sp-6); padding-bottom: calc(96px + var(--dra
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* ---------- 顶栏 ---------- */
+/* rc5 §16.2：实验传输开启时每页顶部的黄色横幅 */
+.exp-transport-banner { background: var(--c-extra); color: #1d1d1f; padding: var(--sp-2) var(--sp-4); text-align: center; font-weight: 600; }
 .topbar { position: sticky; top: 0; z-index: 40; height: var(--topbar-h); border-radius: 0; view-transition-name: topbar; }
 .topbar .container { height: 100%; display: flex; align-items: center; gap: var(--sp-4); }
 /* 0.8.3 收尾批 #1（宽屏误折叠）口径：顶栏容器维持原型口径——与正文列同宽

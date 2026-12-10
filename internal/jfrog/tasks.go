@@ -527,6 +527,13 @@ type Manager struct {
 	// `rt upload --spec` call; the rest go one by one as before.
 	SpecUpload bool
 
+	// HTTP (rc5 §16.2 Path B, EXPERIMENTAL, nil by default): when set,
+	// a folder's missing files go up over native HTTP (checksum deploy
+	// first) instead of the CLI spec call; the same fresh-snapshot
+	// settlement decides, and anything not landed falls back to the
+	// per-file CLI loop. Only set from config transport_experimental.
+	HTTP *HTTPUploader
+
 	// ctx is the manager-wide task context (disposition D14): every
 	// pipeline phase and every CLI subprocess derives from it, so
 	// Close cancels ALL in-flight work at once.
