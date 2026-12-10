@@ -129,6 +129,7 @@ func TestT25PlanDigestDriftHTTP(t *testing.T) {
 // naming the task state; after the task terminates, both work.
 func TestT27NonTerminalTaskProtectsVersion(t *testing.T) {
 	srv, _, _ := newM4Server(t)
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	seedLayerSeal(t, srv, layerRelOf)

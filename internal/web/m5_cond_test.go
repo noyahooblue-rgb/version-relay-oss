@@ -58,6 +58,7 @@ func loginM2(t *testing.T, srv *Server) (*http.Cookie, string) {
 // no phantom folder item, no session folder left on disk.
 func TestM5C6RestoreLeavesNoPhantom(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	rel := versionRel + "/说明.txt"
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
@@ -101,6 +102,7 @@ func TestM5C6RestoreLeavesNoPhantom(t *testing.T) {
 // directory at the original path.
 func TestM5C6ScaffoldingResidueNotListedNorRestorable(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	ghostRel := batchDir + "/正式版本/V9.9.9-ghost"
 	session := "20260101-120000-del"
@@ -135,6 +137,7 @@ func TestM5C6ScaffoldingResidueNotListedNorRestorable(t *testing.T) {
 // 0 bytes, and restores normally.
 func TestM5C6IndexedEmptyFolderStillRestorable(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	rel := versionRel + "/空夹"
 	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(rel)), 0o755); err != nil {
@@ -178,6 +181,7 @@ func TestM5C6IndexedEmptyFolderStillRestorable(t *testing.T) {
 // the parent chain fails after every pre-check has passed.
 func TestM5C6RestoreFailureKeepsItemAndIndex(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	rel := versionRel + "/说明.txt"
 	rec := adminCall(t, srv, "/api/fs/delete", `{"path":"`+rel+`"}`, cookie, csrf)
@@ -245,6 +249,7 @@ func TestM5C6RestoreFailureKeepsItemAndIndex(t *testing.T) {
 // and only then is the session folder removed.
 func TestM5C6CollidedSessionRestoreKeepsSibling(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	session := "20260102-030405-del"
 	relA := batchDir + "/正式版本/V8.0.0A"
@@ -310,6 +315,7 @@ func TestM5C6CollidedSessionRestoreKeepsSibling(t *testing.T) {
 // retention cleanup's name parsing.
 func TestM5C6SameSecondDeletesAlignAcrossRecords(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie, csrf := loginM2(t, srv)
 	trashDir := filepath.Join(dataDir, "trash")
 

@@ -54,6 +54,7 @@ const layerRelOf = "DEMO-演示项目/DEMO-BATCH-001/正式版本"
 
 func TestSealFullChainHTTP(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRelOf))
@@ -259,6 +260,7 @@ func TestManifestTamperAlarmsHTTP(t *testing.T) {
 
 func TestDeleteFlowHTTP(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 

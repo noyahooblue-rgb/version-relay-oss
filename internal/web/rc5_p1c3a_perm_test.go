@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"version-relay/internal/config"
 )
 
 // Phase 1 P1c-3a (overall design v1.5, 删除守卫/入口收口): every entry
@@ -53,11 +51,8 @@ func TestP1c3aDeleteEntriesAdminOnly(t *testing.T) {
 }
 
 func TestP1c3aTrashRetentionDefault30(t *testing.T) {
-	cfg, err := config.Load("", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Storage.TrashRetentionDays; got != 30 {
+	srv, _, _ := newM2Server(t, "")
+	if got := srv.cfg.Storage.TrashRetentionDays; got != 30 {
 		t.Fatalf("trash_retention_days default = %d, want 30", got)
 	}
 }

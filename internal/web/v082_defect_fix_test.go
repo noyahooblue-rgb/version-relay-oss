@@ -194,6 +194,7 @@ func TestN08FsDeleteTrashListCarriesDeletedBy(t *testing.T) {
 
 func TestN08VersionDeleteTrashListCarriesDeletedBy(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	const disp = "删版操作员"
 	if err := srv.Users().SetDisplayName(m2User, disp); err != nil {
 		t.Fatal(err)

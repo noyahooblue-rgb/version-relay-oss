@@ -68,6 +68,7 @@ func TestM3MkdirLevelsWhitelistAndFreeze(t *testing.T) {
 // with usage accounting moving both ways.
 func TestFB2M3FSDeleteFileTrashRestore(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -127,6 +128,7 @@ func TestFB2M3FSDeleteFileTrashRestore(t *testing.T) {
 // them); a file inside a sealed layer stays undeletable.
 func TestM3FSDeleteBoundaries(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -314,6 +316,7 @@ func TestS1401M3SpaceLimitAdminAndBelowUsageWarning(t *testing.T) {
 // layer back UNSEALED with history intact.
 func TestM3DeleteBatchWithSealedLayerAndRestore(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -370,6 +373,7 @@ func TestM3DeleteBatchWithSealedLayerAndRestore(t *testing.T) {
 // list; the batch is not deleted.)
 func TestS1414M3DeleteBatchBlockedByReservation(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -401,6 +405,7 @@ func TestS1414M3DeleteBatchBlockedByReservation(t *testing.T) {
 // included via the same exception.
 func TestS1415M3DeleteSealedLayer(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 

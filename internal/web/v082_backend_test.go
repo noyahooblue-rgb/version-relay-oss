@@ -105,6 +105,7 @@ func TestF5V082AdminAuditList(t *testing.T) {
 
 func TestS1411V082SpaceDeletePreview(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 

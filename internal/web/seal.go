@@ -844,6 +844,11 @@ func (s *Server) handleReleaseLegacy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	rel, ok := decodePathReq(w, r)
 	if !ok {
 		return
@@ -879,6 +884,11 @@ func (s *Server) handleReleaseLegacyAll(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	rel, ok := decodePathReq(w, r)
 	if !ok {
 		return
@@ -906,6 +916,11 @@ func (s *Server) handleReleaseLegacyAll(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
 	if !ok {
+		return
+	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
 		return
 	}
 	rel, ok := decodePathReq(w, r)
@@ -947,6 +962,11 @@ type deleteReq struct {
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
 	if !ok {
+		return
+	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
 		return
 	}
 	var req deleteReq

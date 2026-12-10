@@ -28,6 +28,7 @@ import (
 // code and full blocker list alongside the legacy reason.
 func TestV082P3BatchBlockedCarriesCodeAndBlockers(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)
@@ -67,6 +68,7 @@ func TestV082P3BatchBlockedCarriesCodeAndBlockers(t *testing.T) {
 // code, in the list and on the item.
 func TestV082P3BatchBlockedBadPathCode(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -93,6 +95,7 @@ func TestV082P3BatchBlockedBadPathCode(t *testing.T) {
 // the same unified fields as batch rows.
 func TestV082P3DeletePreviewLayerAndProject(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	layerRel := batchRel + "/正式版本"
@@ -149,6 +152,7 @@ func TestV082P3DeletePreviewLayerAndProject(t *testing.T) {
 // disk_unknown / 503 (not the old 507 generic answer).
 func TestV082P3TrashRestoreDiskUnknownCode(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
