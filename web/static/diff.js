@@ -273,7 +273,7 @@
           var st = s.production ? '<span class="diff-badge prod">已上生产</span>' : '<span class="muted">普通</span>';
           var unrec = s.unrecognized ? ' <span class="diff-badge del">未识别版本</span>' : "";
           if (s.source_deleted_at) unrec += ' <span class="diff-badge del">源版本已删除</span>';
-          var src = s.source === "baseline_upload" ? "旧包基线" : "封版";
+          var src = { baseline_upload: "旧包基线", pre_delete: "删除前补拍", restore: "恢复后补拍" }[s.source] || "封版";
           var ret = s.retain_state === "recyclable" ? '<span class="muted">可回收</span>' : '<span title="' + esc(s.retain_reason || "") + '">保留</span>';
           if (s.retain_reason) ret += '<div class="muted t13">' + esc(s.retain_reason) + "</div>";
           var act = canManage ? ('<button type="button" class="btn btn-sm" data-prod-id="' + esc(s.id) + '" data-prod-next="' + (s.production ? "0" : "1") + '">' + (s.production ? "撤销已上生产" : "标为已上生产") + "</button>") : "—";

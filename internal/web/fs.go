@@ -19,7 +19,6 @@ import (
 
 	"version-relay/internal/seal"
 	"version-relay/internal/store"
-	"version-relay/internal/upload"
 )
 
 // dirSize sums the logical sizes of regular files under abs
@@ -270,7 +269,7 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 	if fi.IsDir() {
 		size, _ = dirSize(abs)
 	}
-	dst, err := upload.MoveToTrash(s.trashDir, abs, rel, "del")
+	dst, err := s.trashMove(abs, rel)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
 		return

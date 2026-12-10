@@ -24,7 +24,6 @@ import (
 	"version-relay/internal/seal"
 	"version-relay/internal/space"
 	"version-relay/internal/store"
-	"version-relay/internal/upload"
 )
 
 type spaceBatchJSON struct {
@@ -555,7 +554,7 @@ func (s *Server) moveToTrashUnderOp(ac *authContext, ip, scope, kind string) err
 		}
 	}
 	size, _ := dirSize(abs)
-	dst, err := upload.MoveToTrash(s.trashDir, abs, scope, "del")
+	dst, err := s.trashMove(abs, scope)
 	if err != nil {
 		// The legacy releases above are NOT rolled back when the
 		// move fails (they are audited, history-kept one-click

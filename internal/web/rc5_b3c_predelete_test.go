@@ -15,6 +15,11 @@ import (
 
 // rc5 batch 3c (design-rc5-field-fixes §2.2(1), §2.3-1/2/8/10/11).
 
+// The tests drive each pass themselves (processPendingCaptures); the
+// background loop is exercised against the real exe by vrstress
+// trashrace in windows-ci.
+func init() { pendingManual.Store(true) }
+
 func b3cVer(t *testing.T, root, rel, body string) string {
 	t.Helper()
 	d := filepath.Join(root, filepath.FromSlash(rel))
@@ -227,9 +232,14 @@ func TestRC5B3cRestoreCapture(t *testing.T) {
 	for !srv.DiffStore().HasLiveSnapshot(v1) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	ss := b3cSnaps(srv, v1)
+	var ss []diffstore.SnapshotMeta // live ones; the recycled row stays as history
+	for _, m := range b3cSnaps(srv, v1) {
+		if !m.Superseded && m.RetainState != diffstore.RetainRecycled {
+			ss = append(ss, m)
+		}
+	}
 	if len(ss) != 1 || ss[0].Source != "restore" || ss[0].SourceDeletedAt != 0 {
-		t.Fatalf("B44.01 after restore: %+v, want one restore snapshot, not marked deleted", ss)
+		t.Fatalf("B44.01 after restore: %+v, want one live restore snapshot, not marked deleted", ss)
 	}
 	if _, err := srv.DiffStore().Compare(ss[0].ID, b3cSnaps(srv, v2)[0].ID, "manual"); err != nil {
 		t.Fatalf("restored snapshot cannot be compared: %v", err)

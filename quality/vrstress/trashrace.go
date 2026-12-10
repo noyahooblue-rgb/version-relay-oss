@@ -259,5 +259,6 @@ func trashRace(args []string) error {
 	if busySeen.Load() == 0 {
 		return errors.New("trash-empty never met a busy session")
 	}
+	fmt.Println("TRASHRACE PASS")
 	return nil
 }

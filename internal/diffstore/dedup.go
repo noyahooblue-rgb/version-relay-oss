@@ -107,7 +107,9 @@ func (s *Store) reusable(versionRel, digest string) (SnapshotMeta, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cur, ok := s.currentLocked(versionRel)
-	if !ok || cur.ContentDigest != digest || cur.SQLVersion != SQLRulesVersion || cur.SQLConfigHash != rules {
+	// A recycled snapshot has no file to reuse (found by the 3c restore
+	// test: a restored version "reused" its recycled snapshot).
+	if !ok || recycled(cur) || cur.ContentDigest != digest || cur.SQLVersion != SQLRulesVersion || cur.SQLConfigHash != rules {
 		return SnapshotMeta{}, false
 	}
 	return cur, true

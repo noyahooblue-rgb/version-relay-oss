@@ -279,6 +279,11 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.filemeta.FromTrash(req.Session, it.Rel)
 	s.trashIdx.forget(req.Session)
+	// rc5 §2.2(4): versions back in the root lose the source-deleted
+	// mark; one whose snapshot was recycled is captured again.
+	if relDepth(it.Rel) <= 4 {
+		go s.captureRestored(it.Rel, dstAbs)
+	}
 	arch, wasArchived := s.space.TakeArchive(req.Session)
 	_ = arch
 	s.space.AddUsage(it.Rel, it.Size)
@@ -316,10 +321,18 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "confirm_mismatch", "重确认不符：清空回收区需输入「删除」", "")
 		return
 	}
+	s.trashMu.Lock()
+	defer s.trashMu.Unlock()
 	des, _ := os.ReadDir(s.trashDir)
-	n := 0
+	n, busy := 0, 0
 	for _, de := range des {
 		if !de.IsDir() {
+			continue
+		}
+		// rc5 §2.2(1): a session whose pre-delete capture is pending
+		// stays until the capture is done (or has failed 3 times).
+		if s.diffs.PendingBusy(de.Name()) {
+			busy++
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(s.trashDir, de.Name())); err == nil {
@@ -329,8 +342,15 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 			n++
 		}
 	}
-	s.auditOp(ac.User, clientIP(r), "清空回收区", "-", "成功，物理删除 "+strconv.Itoa(n)+" 项")
-	writeJSON(w, http.StatusOK, map[string]any{"emptied": n})
+	note := "成功，物理删除 " + strconv.Itoa(n) + " 项"
+	resp := map[string]any{"emptied": n, "busy": busy}
+	if busy > 0 {
+		msg := strconv.Itoa(busy) + " 项正在建比对快照，稍后再清"
+		note += "；" + msg
+		resp["message"] = msg
+	}
+	s.auditOp(ac.User, clientIP(r), "清空回收区", "-", note)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // subtreeHasRegularFile reports whether the tree rooted at dir
