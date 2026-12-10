@@ -282,7 +282,11 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	// rc5 §2.2(4): versions back in the root lose the source-deleted
 	// mark; one whose snapshot was recycled is captured again.
 	if relDepth(it.Rel) <= 4 {
-		go s.captureRestored(it.Rel, dstAbs)
+		s.bgWG.Add(1)
+		go func() {
+			defer s.bgWG.Done()
+			s.captureRestored(it.Rel, dstAbs)
+		}()
 	}
 	arch, wasArchived := s.space.TakeArchive(req.Session)
 	_ = arch

@@ -25,6 +25,9 @@ type Config struct {
 	// GraceDays: days a snapshot no baseline needs is kept before it is
 	// recycled (rc5 §2.2(4); 0 recycles at the next pass).
 	GraceDays int `json:"grace_days"`
+	// SQLExcludePackages: package-name patterns (path.Match, case
+	// insensitive) left out of the SQL list (rc5 §4.3(1)).
+	SQLExcludePackages []string `json:"sql_exclude_packages"`
 }
 
 // DefaultConfig returns N9-05 default settings (G3 compliant: demo- prefix).
@@ -34,6 +37,8 @@ func DefaultConfig() Config {
 		OwnJarPrefixes: []string{"demo-"},
 		MaxSpaceBytes:  DefaultMaxSpaceBytes,
 		GraceDays:      DefaultGraceDays,
+
+		SQLExcludePackages: []string{"database-*.zip"},
 	}
 }
 
@@ -51,6 +56,11 @@ func (c Config) Validate() error {
 	}
 	if c.GraceDays < 0 || c.GraceDays > 365 {
 		return fmt.Errorf("快照宽限期须在 0–365 天之间")
+	}
+	for _, p := range c.SQLExcludePackages {
+		if _, err := path.Match(strings.TrimSpace(p), "x"); err != nil {
+			return fmt.Errorf("SQL 清单排除包规则无效: %q", p)
+		}
 	}
 	return nil
 }
