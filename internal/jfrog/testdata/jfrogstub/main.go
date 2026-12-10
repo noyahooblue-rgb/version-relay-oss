@@ -17,6 +17,12 @@
 //	                        one line when the transfer BEGINS (before the
 //	                        delay sleep) — a synchronization point for
 //	                        tests that must act while a transfer is in flight
+//	JFROG_STUB_SPEC_LOG     path: every spec upload appends "argv: ..." and
+//	                        one "file: <target>" line per spec entry (rc5 §16.1)
+//	JFROG_STUB_SPEC_FAIL    substring: spec entries whose target contains it fail
+//	                        (single uploads of the same file are unaffected)
+//	JFROG_STUB_SPEC_CLOBBER substring: spec entries whose target contains it
+//	                        land with foreign content (a third party's file)
 //	JFROG_STUB_CORRUPT      rel path: rt search reports a wrong SHA-1 for it
 //	JFROG_STUB_FAIL_SEARCH  substring: searches whose pattern contains it fail
 //	JFROG_STUB_FAIL_SEARCH_TEXT  stderr text for the injected search failure
@@ -257,6 +263,12 @@ func main() {
 			fmt.Println("OK")
 			return
 		case "upload":
+			// rc5 §16.1: rt upload --spec=<file> --threads=N --retries=N
+			for _, a := range args[2:] {
+				if strings.HasPrefix(a, "--spec=") {
+					os.Exit(stubSpecUpload(strings.TrimPrefix(a, "--spec="), args))
+				}
+			}
 			// rt upload <src> <target> [--server-id=...]
 			var pos []string
 			for _, a := range args[2:] {
@@ -521,4 +533,93 @@ func streamFileOverLoopback(path string, total time.Duration) {
 		_, _ = conn.Write(data[off:end])
 		time.Sleep(stepDelay)
 	}
+}
+
+// stubSpecUpload is `rt upload --spec=<file>` (rc5 §16.1 Path A): each
+// entry goes through the same injection knobs as a single upload;
+// failures do not stop the others; a JSON summary goes to stdout like
+// the real CLI and the exit code is 1 when any entry failed.
+func stubSpecUpload(specPath string, args []string) int {
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stub: cannot read spec: %v\n", err)
+		return 3
+	}
+	var spec struct {
+		Files []struct {
+			Pattern string `json:"pattern"`
+			Target  string `json:"target"`
+			Flat    string `json:"flat"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		fmt.Fprintf(os.Stderr, "stub: bad spec: %v\n", err)
+		return 3
+	}
+	var logf *os.File
+	if lp := os.Getenv("JFROG_STUB_SPEC_LOG"); lp != "" {
+		if f, ferr := os.OpenFile(lp, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); ferr == nil {
+			logf = f
+			defer f.Close()
+			fmt.Fprintln(f, "argv: "+strings.Join(args, " "))
+		}
+	}
+	ok, failed := 0, 0
+	for _, e := range spec.Files {
+		if logf != nil {
+			fmt.Fprintln(logf, "file: "+e.Target)
+		}
+		fmt.Fprintf(os.Stderr, "[Info] [Thread 1] Uploading artifact: %s\n", e.Pattern)
+		if sf := os.Getenv("JFROG_STUB_UPLOAD_START_FILE"); sf != "" {
+			if f, ferr := os.OpenFile(sf, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); ferr == nil {
+				fmt.Fprintln(f, e.Target)
+				f.Close()
+			}
+		}
+		delayOnly := os.Getenv("JFROG_STUB_UPLOAD_DELAY_ONLY")
+		if d := os.Getenv("JFROG_STUB_UPLOAD_DELAY_MS"); d != "" && (delayOnly == "" || strings.Contains(e.Target, delayOnly)) {
+			if ms, err := strconv.Atoi(d); err == nil && ms > 0 {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+		}
+		if fail := os.Getenv("JFROG_STUB_FAIL_UPLOAD"); fail != "" && strings.Contains(e.Target, fail) {
+			fmt.Fprintln(os.Stderr, "stub: upload failed (injected) for "+e.Target)
+			failed++
+			continue
+		}
+		if f403 := os.Getenv("JFROG_STUB_UPLOAD_403"); f403 != "" && strings.Contains(e.Target, f403) {
+			fmt.Fprintln(os.Stderr, "[Error] [Thread 1] Artifactory response: 403 Forbidden")
+			failed++
+			continue
+		}
+		if sf := os.Getenv("JFROG_STUB_SPEC_FAIL"); sf != "" && strings.Contains(e.Target, sf) {
+			fmt.Fprintln(os.Stderr, "stub: spec entry failed (injected) for "+e.Target)
+			failed++
+			continue
+		}
+		meta, err := hashFile(e.Pattern)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "stub: cannot read source: %v\n", err)
+			failed++
+			continue
+		}
+		if sc := os.Getenv("JFROG_STUB_SPEC_CLOBBER"); sc != "" && strings.Contains(e.Target, sc) {
+			// Someone else's same-named file lands instead of ours.
+			meta = fileMeta{SHA256: strings.Repeat("c", 64), SHA1: strings.Repeat("c", 40), MD5: strings.Repeat("c", 32), Size: meta.Size}
+		}
+		st, sp := loadState()
+		st.Files[e.Target] = meta
+		st.Uploads++
+		saveState(st, sp)
+		ok++
+	}
+	status := "success"
+	if failed > 0 {
+		status = "failure"
+	}
+	fmt.Printf("{\n  \"status\": \"%s\",\n  \"totals\": {\n    \"success\": %d,\n    \"failure\": %d\n  }\n}\n", status, ok, failed)
+	if failed > 0 {
+		return 1
+	}
+	return 0
 }
