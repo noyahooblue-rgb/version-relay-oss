@@ -1273,17 +1273,41 @@
       var count = pv.file_count || prep.file_count || 0;
       var keep = pv.trash_retention_days ? "回收区保留 " + pv.trash_retention_days + " 天，期间可以恢复。" : "删除后保留一段时间，期间可以恢复。";
       var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.remote_note ? [pv.remote_note] : []);
+      var confirmTarget = prep.name || name;
       return C.confirm({
         title: "删除版本文件夹「" + name + "」？",
         level: 3,
         cons: cons,
+        bodyHtml:
+          '<div class="lf" style="margin-top:10px">' +
+          '<label for="vr-delete-reason">删除原因（必填）</label>' +
+          '<span class="field"><textarea id="vr-delete-reason" class="sans" rows="2" placeholder="请填写删除原因（将写入审计日志）"></textarea></span>' +
+          "</div>",
         confirmText: "删除本版本",
         danger: true,
-        requireText: prep.name || name,
-        returnFocus: btn
-      }).then(function (ok) {
-        if (!ok) return null;
-        return api("/api/delete", { path: path, token: prep.token, confirm_name: prep.name || name });
+        requireText: confirmTarget,
+        returnFocus: btn,
+        onOpen: function (modal, okBtn) {
+          var typeInput = modal.querySelector("#vr-confirm-type");
+          var reasonInput = modal.querySelector("#vr-delete-reason");
+          function syncOk() {
+            var textOk = !typeInput || typeInput.value === confirmTarget;
+            var reasonOk = reasonInput && reasonInput.value.trim().length > 0;
+            okBtn.disabled = !(textOk && reasonOk);
+          }
+          if (typeInput) typeInput.addEventListener("input", syncOk);
+          if (reasonInput) reasonInput.addEventListener("input", syncOk);
+          syncOk();
+        },
+        onConfirm: function (modal) {
+          var reasonInput = modal.querySelector("#vr-delete-reason");
+          var reason = reasonInput ? reasonInput.value.trim() : "";
+          if (!reason) return false;
+          return { reason: reason };
+        }
+      }).then(function (res) {
+        if (!res || !res.reason) return null;
+        return api("/api/delete", { path: path, token: prep.token, confirm_name: confirmTarget, reason: res.reason });
       });
     }).then(function (resp) {
       if (!resp) return;

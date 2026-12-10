@@ -349,7 +349,7 @@
   // and both get the same treatment (roadmap checklist item).
   VR.isDeleteRefusal = function (e) {
     var c = VR.code(e);
-    return c === "delete_blocked" || c === "conflict";
+    return c === "delete_blocked" || c === "conflict" || c === "production" || c === "publishing" || c === "remote_not_empty" || c === "remote_unknown";
   };
   // Blocker list of a delete prepare / preview (§2.3, §5.2),
   // normalised to [{code, text}]: entries may be bare strings or
