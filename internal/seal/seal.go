@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/atomicfile"
@@ -117,7 +118,15 @@ type Store struct {
 
 	mu    sync.Mutex // serializes record file writes
 	locks *keyedMutex
+
+	layerWalks atomic.Int64 // rc5 §17: full layer walks (collectLayer)
+
+	treeMu    sync.Mutex
+	treeCache map[string]*sealedTree // sealed layers only, see sealedTreeOf
 }
+
+// LayerWalks reports how many full layer walks have run.
+func (s *Store) LayerWalks() int64 { return s.layerWalks.Load() }
 
 // OpsDrainer is the slice of the shared lock manager the seal store
 // needs (internal/oplock.Manager implements it).

@@ -186,6 +186,9 @@ func (s *Server) searchDirty(rel string) {
 	if len(segs) > 4 {
 		segs = segs[:4]
 	}
+	if s.seals != nil {
+		s.seals.Invalidate(strings.Join(segs, "/")) // rc5 §17: browse cache of the layer
+	}
 	idx := s.searchIdx()
 	idx.dirtyMu.Lock()
 	idx.dirty[strings.Join(segs, "/")] = true
@@ -270,6 +273,9 @@ func (s *Server) scanSearch(prefix string, force, background bool) {
 		idx.mapMu.Unlock()
 		if !force && old != nil && old.mtime == key.mtime && old.snapID == key.snapID && old.sealed == key.sealed {
 			continue
+		}
+		if old != nil && old.mtime != key.mtime && s.seals != nil {
+			s.seals.Invalidate(verRel) // rc5 §17: changed by hand in a cached layer
 		}
 		key.entry = s.buildSearchEntry(root, verRel, fi.ModTime().Unix(), key.snapID, key.sealed)
 		idx.mapMu.Lock()

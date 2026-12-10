@@ -38,6 +38,64 @@ var (
 	cssVarSetRe  = regexp.MustCompile(`setProperty\(\s*["'](--[A-Za-z0-9_-]+)["']`)
 )
 
+// stripCommentsAndStrings blanks CSS/JS comments and the contents of
+// JS string literals, keeping newlines so offsets map to the same
+// lines (antigravity P2-1: a declaration inside a comment or a string
+// must not count as defined). Strings in .css files and HTML attribute
+// values are kept: CSS has no string-held declarations, and HTML
+// style="…" is where inline declarations live.
+func stripCommentsAndStrings(body string, js bool) string {
+	b := []byte(body)
+	out := make([]byte, len(b))
+	copy(out, b)
+	blank := func(i, j int) {
+		for k := i; k < j && k < len(out); k++ {
+			if out[k] != '\n' {
+				out[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '*':
+			end := strings.Index(body[i+2:], "*/")
+			j := len(b)
+			if end >= 0 {
+				j = i + 2 + end + 2
+			}
+			blank(i, j)
+			i = j - 1
+		case js && b[i] == '/' && i+1 < len(b) && b[i+1] == '/' && (i == 0 || b[i-1] != ':'):
+			j := strings.IndexByte(body[i:], '\n')
+			if j < 0 {
+				j = len(b) - i
+			}
+			blank(i, i+j)
+			i += j - 1
+		case js && (b[i] == '"' || b[i] == '\'' || b[i] == '`'):
+			q := b[i]
+			j := i + 1
+			for j < len(b) && b[j] != q {
+				if b[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			// Keep uses inside strings ("var(--x)" set by JS) but drop
+			// declarations: blank only "--name:" runs.
+			seg := body[i+1 : min(j, len(b))]
+			for _, m := range cssVarDeclRe.FindAllStringIndex(seg, -1) {
+				blank(i+1+m[0], i+1+m[1])
+			}
+			i = j
+		}
+	}
+	return string(out)
+}
+
+// lineOf maps a byte offset to its 1-based line.
+func lineOf(s string, off int) int { return strings.Count(s[:off], "\n") + 1 }
+
 func isWebAsset(name string) bool {
 	switch filepath.Ext(name) {
 	case ".css", ".html", ".js":
@@ -73,12 +131,12 @@ func cssVarViolations(tokensPath string, dirs ...string) []string {
 			if err != nil {
 				continue
 			}
-			s := string(b)
+			s := stripCommentsAndStrings(string(b), filepath.Ext(p) == ".js")
 			files = append(files, file{p, s})
 			for _, m := range cssVarDeclRe.FindAllStringSubmatch(s, -1) {
 				global[m[1]] = true
 			}
-			for _, m := range cssVarSetRe.FindAllStringSubmatch(s, -1) {
+			for _, m := range cssVarSetRe.FindAllStringSubmatch(string(b), -1) {
 				global[m[1]] = true
 			}
 		}
@@ -89,14 +147,13 @@ func cssVarViolations(tokensPath string, dirs ...string) []string {
 		for _, m := range cssVarDeclRe.FindAllStringSubmatch(f.body, -1) {
 			local[m[1]] = true
 		}
-		for i, ln := range strings.Split(f.body, "\n") {
-			for _, m := range cssVarUseRe.FindAllStringSubmatch(ln, -1) {
-				n := m[1]
-				if tokens[n] || local[n] || global[n] {
-					continue
-				}
-				out = append(out, fmt.Sprintf("%s:%d: undefined CSS variable %s", filepath.Base(f.path), i+1, n))
+		// Whole text, not line by line: var(\n --x \n) spans lines.
+		for _, m := range cssVarUseRe.FindAllStringSubmatchIndex(f.body, -1) {
+			n := f.body[m[2]:m[3]]
+			if tokens[n] || local[n] || global[n] {
+				continue
 			}
+			out = append(out, fmt.Sprintf("%s:%d: undefined CSS variable %s", filepath.Base(f.path), lineOf(f.body, m[0]), n))
 		}
 	}
 	sort.Strings(out)
@@ -104,7 +161,7 @@ func cssVarViolations(tokensPath string, dirs ...string) []string {
 }
 
 var (
-	styleAttrRe     = regexp.MustCompile(`style\s*=\s*"([^"]*)"`)
+	styleAttrRe     = regexp.MustCompile(`style\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	visualInlineRe  = regexp.MustCompile(`(?i)(^|;)\s*(border|background)[a-z-]*\s*:`)
 	elapsedCallRe   = regexp.MustCompile(`elapsedHTML\s*\(`)
 	elapsedDefineRe = regexp.MustCompile(`elapsedHTML\s*=\s*function`)
@@ -123,11 +180,16 @@ func inlineVisualStyleViolations(dir string) []string {
 		if err != nil {
 			continue
 		}
-		for i, ln := range strings.Split(string(b), "\n") {
-			for _, m := range styleAttrRe.FindAllStringSubmatch(ln, -1) {
-				if visualInlineRe.MatchString(m[1]) {
-					out = append(out, fmt.Sprintf("%s:%d: inline border/background style", e.Name(), i+1))
-				}
+		body := string(b)
+		for _, m := range styleAttrRe.FindAllStringSubmatchIndex(body, -1) {
+			val := ""
+			if m[2] >= 0 {
+				val = body[m[2]:m[3]]
+			} else if m[4] >= 0 {
+				val = body[m[4]:m[5]]
+			}
+			if visualInlineRe.MatchString(val) {
+				out = append(out, fmt.Sprintf("%s:%d: inline border/background style", e.Name(), lineOf(body, m[0])))
 			}
 		}
 	}
@@ -262,6 +324,31 @@ func TestRC5StaticGatesNegativeControl(t *testing.T) {
 	el := strings.Join(elapsedCallViolations(dir), "\n")
 	if !strings.Contains(el, "bad.js:1") || !strings.Contains(el, "bad.js:2") || strings.Contains(el, "ok.js") {
 		t.Errorf("elapsedHTML gate wrong; got:\n%s", el)
+	}
+}
+
+// antigravity P2-1 (PR #4 review, 12-10): the three gate bypasses.
+func TestRC5StaticGatesBypasses(t *testing.T) {
+	dir := t.TempDir()
+	plant := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant("tokens.css", ":root { --line: #ccc; }\n")
+	plant("multi.css", ".a { color: var(\n  --nope-multi\n); }\n")
+	plant("ghost.css", "/* --ghost: removed */\n.b { color: var(--ghost); }\n")
+	plant("ghost.js", "console.log(\"--ghost2: missing\");\nel.style.color = \"var(--ghost2)\";\n")
+	plant("single.html", "<i style='padding:0; border:1px solid red'></i>\n")
+
+	vars := strings.Join(cssVarViolations(filepath.Join(dir, "tokens.css"), dir), "\n")
+	for _, want := range []string{"multi.css:1: undefined CSS variable --nope-multi", "ghost.css:2: undefined CSS variable --ghost", "ghost.js:2: undefined CSS variable --ghost2"} {
+		if !strings.Contains(vars, want) {
+			t.Errorf("css var gate missed %q; got:\n%s", want, vars)
+		}
+	}
+	if inl := strings.Join(inlineVisualStyleViolations(dir), "\n"); !strings.Contains(inl, "single.html:1") {
+		t.Errorf("single-quoted style attribute not checked; got:\n%s", inl)
 	}
 }
 

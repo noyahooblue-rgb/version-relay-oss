@@ -1574,6 +1574,9 @@
           runSearch();
         }
       } else if (ev.key === "Escape") {
+        // Close the search only: a drawer underneath also closes on
+        // Escape (antigravity P2-4).
+        ev.stopPropagation();
         close();
         setOpen(false);
         inp.blur();
@@ -1585,7 +1588,9 @@
     document.addEventListener("click", function (ev) {
       if (wrap.contains(ev.target)) return;
       close();
-      if (!inp.value.trim()) setOpen(false);
+      // Below 1280 px the open box covers the bar: a click elsewhere
+      // folds it back even with text typed (antigravity P2-3).
+      setOpen(false);
     });
   })();
 })();
