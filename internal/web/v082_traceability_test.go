@@ -55,7 +55,7 @@ func TestS152DownloadNeverServesRawOSFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(data)
+	src := strings.ReplaceAll(string(data), "\r\n", "\n") // Windows checkouts use CRLF
 	i := strings.Index(src, "func (s *Server) serveFile(")
 	if i < 0 {
 		t.Fatal("serveFile moved; re-pin this gate")
