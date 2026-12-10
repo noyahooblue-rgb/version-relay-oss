@@ -153,33 +153,48 @@ func (s *Store) Close() error {
 // store. On success the store leaves degraded mode; the layers sealed in
 // the meantime are then available from TakePausedLayers.
 func (s *Store) RetryMigration() error {
+	retried, err := s.retryBackend()
+	if err != nil || !retried {
+		return err
+	}
+	// A degraded start skipped this; run it now, exactly as a normal
+	// start would (review P2-5c). It takes s.mu itself.
+	s.ReconcileLegacyChains()
+	return nil
+}
+
+func (s *Store) retryBackend() (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.degraded {
-		return nil
+		return false, nil
 	}
 	var (
 		db  *sql.DB
 		err error
 	)
-	if fileExists(dbPathFor(s.dir)) {
+	switch {
+	case fileExists(dbPathFor(s.dir)):
 		db, err = vrdb.Open(dbPathFor(s.dir))
-	} else {
+	case fileExists(s.statePath()):
 		var ev *MigrationEvent
 		ev, db, err = migrateLegacy(s.dir, time.Now())
 		s.migEvent = ev
+	default:
+		// Fresh install whose vr.db could not be created (review P2-5a).
+		db, err = vrdb.Open(dbPathFor(s.dir))
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	st, err := loadStateDB(db)
 	if err != nil {
 		db.Close()
-		return err
+		return false, err
 	}
 	s.db, s.state = db, st
 	s.degraded, s.degradeReason = false, ""
-	return nil
+	return true, nil
 }
 
 // NotePausedLayer remembers a layer sealed while new snapshots are paused.

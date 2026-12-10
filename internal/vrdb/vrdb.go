@@ -13,6 +13,9 @@ package vrdb
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
@@ -23,7 +26,30 @@ const FileName = "vr.db"
 // SchemaVersion is stored in PRAGMA user_version.
 const SchemaVersion = 1
 
-const dsnPragmas = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
+const dsnPragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
+
+// fileURI turns a file path into a SQLite "file:" URI with every path
+// segment percent-escaped, so a data_dir holding '#', '?' or '%' can
+// neither cut the pragmas off nor name a different file (review P2-5b).
+// Windows "C:\a\b" becomes "file:///C:/a/b".
+func fileURI(path, query string) string {
+	p := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" && !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		if i == 1 && filepath.VolumeName(path) != "" && strings.HasSuffix(seg, ":") {
+			continue // drive letter "C:" stays as is
+		}
+		segs[i] = url.PathEscape(seg)
+	}
+	p = strings.Join(segs, "/")
+	if strings.HasPrefix(p, "/") {
+		p = "//" + p
+	}
+	return "file:" + p + "?" + query
+}
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS meta(
@@ -62,7 +88,7 @@ CREATE TABLE IF NOT EXISTS blobs(
 // its schema to SchemaVersion. A database written by a NEWER schema
 // is refused rather than guessed at.
 func Open(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+dsnPragmas)
+	db, err := sql.Open("sqlite", fileURI(path, dsnPragmas))
 	if err != nil {
 		return nil, fmt.Errorf("打开 %s 失败: %w", FileName, err)
 	}

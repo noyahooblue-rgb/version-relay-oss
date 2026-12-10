@@ -492,6 +492,12 @@ func (s *Server) auditDiffMigration() {
 				fmt.Sprintf("快照 %d、报告 %d、卡片 %d；升级前备份 %s", ev.Snapshots, ev.Reports, ev.Cards, backup))
 		}
 	}
+	// Orphan chain baselines dropped by ReconcileLegacyChains, which runs
+	// at start or, after a degraded start, on a successful retry.
+	for _, db := range s.diffs.TakeDroppedBaselines() {
+		s.auditOp("system", "-", "比对基线迁移清理", db.OldKey,
+			"丢弃孤儿手动基线 baseline="+db.BaselineID+"（"+db.Reason+"）")
+	}
 	for _, layer := range s.diffs.TakePausedLayers() {
 		s.auditOp("system", "-", "比对数据补拍", layer, "迁移暂停期间封版的类型层，补拍快照并比对")
 		s.triggerSealedLayerDiffs(layer)
