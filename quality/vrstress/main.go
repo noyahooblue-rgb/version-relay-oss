@@ -7,6 +7,11 @@
 //	    state.json -> vr.db migration, n times; after every kill the
 //	    legacy state.json and its backups are unchanged and any vr.db
 //	    passes diff-fsck; a final start completes the migration.
+//	vrstress gckill     -exe X -fixture DIR -work DIR [-n 10]
+//	    Grace period 0: on start the service recycles every snapshot no
+//	    baseline needs. Kill it at random points of that pass n times;
+//	    after every kill diff-fsck is clean; a final start finishes the
+//	    pass with exactly the needed snapshots left on disk.
 //	vrstress concurrent -exe X -work DIR -ip IP [-port 18760]
 //	    Start degraded (corrupt state.json); downloads, seals and
 //	    snapshot reads run while the administrator fixes the data and
@@ -41,6 +46,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"version-relay/internal/diffstore"
 	"version-relay/internal/vrdb"
 )
 
@@ -55,6 +61,8 @@ func main() {
 		err = killLoop(os.Args[2:])
 	case "concurrent":
 		err = concurrent(os.Args[2:])
+	case "gckill":
+		err = gcKill(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown scenario %q", os.Args[1])
 	}
@@ -721,5 +729,136 @@ func concurrent(args []string) error {
 		return fmt.Errorf("%d failure(s)", len(failures))
 	}
 	fmt.Println("CONCURRENT PASS")
+	return nil
+}
+
+// ---------- gckill ----------
+
+func snapshotFiles(data string) int {
+	m, _ := filepath.Glob(filepath.Join(data, "diff", "snapshots", "*.json.gz"))
+	return len(m)
+}
+
+func recycledCount(dbPath string) (int, int, error) {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer db.Close()
+	var all, rec int
+	if err := db.QueryRow("SELECT COUNT(*) FROM snapshots").Scan(&all); err != nil {
+		return 0, 0, err
+	}
+	err = db.QueryRow(`SELECT COUNT(*) FROM snapshots WHERE json_extract(meta, '$.retain_state') = 'recycled'`).Scan(&rec)
+	return all, rec, err
+}
+
+func gcKill(args []string) error {
+	fs := flag.NewFlagSet("gckill", flag.ExitOnError)
+	exe := fs.String("exe", "", "version-relay exe")
+	fixture := fs.String("fixture", "", "legacy data_dir (one formal snapshot per batch)")
+	work := fs.String("work", "", "scratch directory (wiped)")
+	n := fs.Int("n", 10, "kills")
+	keep := fs.Int("keep", 2, "snapshots a baseline still needs (latest two batches)")
+	port := fs.Int("port", 18762, "listen port on 127.0.0.1")
+	_ = fs.Parse(args)
+	if *exe == "" || *fixture == "" || *work == "" {
+		return errors.New("-exe, -fixture and -work are required")
+	}
+	if err := removeAll(*work); err != nil {
+		return err
+	}
+	cfg, err := writeConfig(*work, fmt.Sprintf("127.0.0.1:%d", *port))
+	if err != nil {
+		return err
+	}
+	data := filepath.Join(*work, "data")
+	if err := copyTree(*fixture, data); err != nil {
+		return err
+	}
+	dc := diffstore.DefaultConfig()
+	dc.GraceDays = 0
+	raw, _ := json.Marshal(dc)
+	if err := os.WriteFile(filepath.Join(data, "diff", "config.json"), raw, 0o644); err != nil {
+		return err
+	}
+	dbPath := filepath.Join(data, "vr.db")
+	total := snapshotFiles(data)
+	logDir := filepath.Join(*work, "logs")
+	_ = os.MkdirAll(logDir, 0o755)
+	// Migrate first (no kill) so every kill below lands in the recycle
+	// pass, not in the migration (killloop covers that).
+	cmd, err := startServe(*exe, cfg, filepath.Join(logDir, "migrate.log"))
+	if err != nil {
+		return err
+	}
+	for i := 0; i < 600 && !exists(dbPath); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	kill(cmd)
+	fmt.Printf("fixture: %d snapshot files; vr.db present: %v\n", total, exists(dbPath))
+	var killedMid int
+	for i := 1; i <= *n; i++ {
+		before := snapshotFiles(data)
+		cmd, err := startServe(*exe, cfg, filepath.Join(logDir, fmt.Sprintf("gc-%02d.log", i)))
+		if err != nil {
+			return err
+		}
+		// Kill once files start disappearing (or after a short random wait).
+		start := time.Now()
+		limit := 50*time.Millisecond + randDur(400*time.Millisecond)
+		for time.Since(start) < limit {
+			if snapshotFiles(data) < before && randDur(10) < 3 {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		kill(cmd)
+		after := snapshotFiles(data)
+		if after < before && after > *keep {
+			killedMid++
+		}
+		if err := fsck(*exe, cfg); err != nil {
+			return fmt.Errorf("kill %d: %v", i, err)
+		}
+		all, rec, err := recycledCount(dbPath)
+		if err != nil {
+			return fmt.Errorf("kill %d: %v", i, err)
+		}
+		fmt.Printf("kill %2d at %6s: snapshot files %4d -> %4d, rows %d (recycled %d), fsck clean\n",
+			i, time.Since(start).Round(time.Millisecond), before, after, all, rec)
+		if after == *keep {
+			break // the pass finished before we could kill it again
+		}
+	}
+	cmd, err = startServe(*exe, cfg, filepath.Join(logDir, "final.log"))
+	if err != nil {
+		return err
+	}
+	if err := waitHealth(fmt.Sprintf("http://127.0.0.1:%d", *port), 60*time.Second); err != nil {
+		kill(cmd)
+		return err
+	}
+	for i := 0; i < 600 && snapshotFiles(data) > *keep; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	kill(cmd)
+	if err := fsck(*exe, cfg); err != nil {
+		return err
+	}
+	all, rec, err := recycledCount(dbPath)
+	if err != nil {
+		return err
+	}
+	left := snapshotFiles(data)
+	fmt.Printf("summary: %d kill(s) during the recycle pass; final: %d rows, %d recycled, %d files left (want %d), fsck clean\n",
+		killedMid, all, rec, left, *keep)
+	if left != *keep || all-rec != *keep {
+		return fmt.Errorf("after the final pass %d files and %d live rows, want %d", left, all-rec, *keep)
+	}
+	if killedMid == 0 {
+		return errors.New("no kill landed inside the recycle pass")
+	}
+	fmt.Println("GCKILL PASS")
 	return nil
 }
