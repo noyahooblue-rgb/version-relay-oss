@@ -197,6 +197,7 @@ jobs:
             $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' -and $_.AddressState -eq 'Preferred'
           } | Select-Object -First 1 -ExpandProperty IPAddress)
           if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
+          $env:PYTHONUTF8 = "1"
           python acceptance/rc5_acceptance.py --exe (Resolve-Path .\version-relay.exe) --host $runnerIP --scale ci --repo-root . --work (Join-Path $env:RUNNER_TEMP "vr-acceptance") --out-json acceptance-results.json
           if ($LASTEXITCODE -ne 0) { throw "Atlas acceptance failed ($LASTEXITCODE); see raw numbers above" }
 

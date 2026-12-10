@@ -59,6 +59,7 @@ import statistics
 import subprocess
 import sys
 import threading
+import traceback
 import time
 import urllib.parse
 import zipfile
@@ -851,6 +852,13 @@ def self_test():
 
 
 def main():
+    # Windows consoles default to a legacy code page; layer paths in
+    # printed details contain CJK and must not crash the run.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--exe", help="version-relay exe under test")
     ap.add_argument("--work", default="vr-acceptance-workdir",
@@ -914,6 +922,10 @@ def main():
             check_tamper(c, srv)
         if "sample" in only:
             check_samplepkg(c, srv, Path(args.repo_root).resolve())
+    except Exception:  # noqa: BLE001 - crash is a FAIL, never silent
+        traceback.print_exc()
+        record("acceptance harness completed without crash", False,
+               traceback.format_exc(limit=5)[-500:])
     finally:
         srv.stop()
     note("JFrog precheck digest-cache hit (#17)",
