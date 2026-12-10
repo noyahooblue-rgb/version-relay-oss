@@ -200,8 +200,12 @@ jobs:
           } | Select-Object -First 1 -ExpandProperty IPAddress)
           if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
           $env:PYTHONUTF8 = "1"
-          python acceptance/rc5_acceptance.py --exe (Resolve-Path .\version-relay.exe) --host $runnerIP --scale ci --repo-root . --work (Join-Path $env:RUNNER_TEMP "vr-acceptance") --out-json acceptance-results.json
+          python acceptance/rc5_acceptance.py --exe (Resolve-Path .\version-relay.exe) --host $runnerIP --scale ci --repo-root . --work (Join-Path $env:RUNNER_TEMP "vr-acceptance") --out-json acceptance-results.json > acceptance.log 2>&1
           $code = $LASTEXITCODE
+          Get-Content acceptance.log
+          # Surface B4/write-probe raw lines as annotations (readable
+          # without admin log access) for the qm7zsdrk report.
+          Get-Content acceptance.log | Where-Object { $_ -match '^(B4 |\[(PASS|FAIL)\] B4|\[(PASS|FAIL)\] B7 windows write)' } | ForEach-Object { Write-Host "::notice title=AtlasAcceptance::$_" }
           if (Test-Path acceptance-results.json) {
             "## Atlas acceptance results" | Out-File -Append $env:GITHUB_STEP_SUMMARY
             '```json' | Out-File -Append $env:GITHUB_STEP_SUMMARY
