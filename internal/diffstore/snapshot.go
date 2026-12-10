@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"database/sql"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -146,6 +147,14 @@ type Store struct {
 	cfg              Config
 	state            storeState
 	droppedBaselines []DroppedBaseline
+
+	// rc5 §12 persistence (dbstate.go): db is <data_dir>/vr.db; nil
+	// only for the legacy JSON backend (tests) or when degraded.
+	db            *sql.DB
+	legacyJSON    bool
+	degraded      bool
+	degradeReason string
+	migEvent      *MigrationEvent
 }
 
 // Open initializes or loads a diffstore rooted at dir (e.g. <data_dir>/diff).
@@ -153,7 +162,7 @@ func Open(dir string, shouldYield func() bool) (*Store, error) {
 	return openStore(dir, shouldYield, nil)
 }
 
-func openStore(dir string, shouldYield func() bool, reconcileHook func()) (*Store, error) {
+func openStore(dir string, shouldYield func() bool, reconcileHook func(), opts ...openOpts) (*Store, error) {
 	for _, sub := range []string{"", "blobs", "snapshots", "reports"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return nil, fmt.Errorf("创建比对存储目录失败: %w", err)
@@ -170,9 +179,18 @@ func openStore(dir string, shouldYield func() bool, reconcileHook func()) (*Stor
 			Cards:          make(map[string]*CardSummary),
 		},
 	}
+	for _, o := range opts {
+		s.legacyJSON = s.legacyJSON || o.legacyJSON
+	}
 	s.loadConfig()
-	s.loadState()
-	s.ReconcileLegacyChains()
+	if s.legacyJSON {
+		s.loadState()
+	} else {
+		s.openBackend()
+	}
+	if !s.degraded {
+		s.ReconcileLegacyChains()
+	}
 	return s, nil
 }
 
@@ -236,6 +254,15 @@ func (s *Store) loadState() {
 }
 
 func (s *Store) saveStateLocked() error {
+	if s.degraded {
+		return ErrDiffPaused
+	}
+	if s.db != nil {
+		return writeStateDB(s.db, s.state)
+	}
+	if !s.legacyJSON {
+		return errors.New("比对数据库未打开")
+	}
 	raw, err := json.MarshalIndent(s.state, "", "  ")
 	if err != nil {
 		return err
@@ -409,6 +436,9 @@ func (s *Store) LoadSnapshot(id string) (*Snapshot, error) {
 // CaptureFolder captures a deduplicated snapshot of a version folder on disk.
 // Source is "seal" or "baseline_upload".
 func (s *Store) CaptureFolder(versionRel, absDir, source string) (*Snapshot, error) {
+	if s.isDegraded() {
+		return nil, ErrDiffPaused
+	}
 	s.workSem <- struct{}{}
 	defer func() { <-s.workSem }()
 
@@ -453,6 +483,9 @@ func (s *Store) CaptureFolder(versionRel, absDir, source string) (*Snapshot, err
 // CaptureBaselineZip captures a deduplicated baseline snapshot directly from an
 // uploaded ZIP archive without placing it in the live version storage tree.
 func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapshot, error) {
+	if s.isDegraded() {
+		return nil, ErrDiffPaused
+	}
 	s.workSem <- struct{}{}
 	defer func() { <-s.workSem }()
 
@@ -1150,6 +1183,9 @@ func (s *Store) ReconcileLegacyChains() {
 func (s *Store) SetChainBaseline(chainKey, baselineID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.degraded {
+		return ErrDiffPaused
+	}
 	if baselineID == "" {
 		delete(s.state.ChainBaselines, chainKey)
 	} else {
@@ -1172,6 +1208,9 @@ func (s *Store) SetChainBaseline(chainKey, baselineID string) error {
 func (s *Store) SetProduction(snapshotID string, prod bool, actor string) (SnapshotMeta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.degraded {
+		return SnapshotMeta{}, ErrDiffPaused
+	}
 	for i := range s.state.Snapshots {
 		if s.state.Snapshots[i].ID == snapshotID {
 			s.state.Snapshots[i].Production = prod
@@ -1232,6 +1271,9 @@ func (s *Store) measureSnapshotDiskBytes() int64 {
 // exceeds MaxSpaceBytes (N9-05). Never deletes "已上生产" snapshots; sets an
 // admin alert if space still exceeds cap after cleaning all eligible snapshots.
 func (s *Store) EnforceRetention() (deletedIDs []string, alert bool) {
+	if s.isDegraded() {
+		return nil, false // never delete snapshot files while the metadata cannot be saved
+	}
 	maxBytes := s.Config().MaxSpaceBytes
 	used := s.measureSnapshotDiskBytes()
 	if used <= maxBytes {
@@ -1331,6 +1373,9 @@ func (s *Store) SetCardSummary(cs *CardSummary) error {
 	cs.UpdatedAt = time.Now().Unix()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.degraded {
+		return ErrDiffPaused
+	}
 	cp := *cs
 	s.state.Cards[key] = &cp
 	return s.saveStateLocked()

@@ -216,9 +216,11 @@ func TestStaticAPIContractGate(t *testing.T) {
 	// /api/admin/access/get, /api/admin/access/set) -> 71 (0.9 batches 3-5
 	// frontend catch-up) -> 74 (0.9.1 publish scope: admin.js gained
 	// /api/admin/tokens/list, /api/admin/tokens/create,
-	// /api/admin/tokens/revoke — registered routes, token admin UI).
-	if len(unique) != 74 {
-		t.Fatalf("API surface moved: %d unique paths extracted, pin is 74 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
+	// /api/admin/tokens/revoke — registered routes, token admin UI)
+	// -> 75 (rc5 batch 2 §12.3: diff.js gained /api/diff/migrate-retry,
+	// the sysadmin's retry of a failed diff-data migration; permAdmin).
+	if len(unique) != 75 {
+		t.Fatalf("API surface moved: %d unique paths extracted, pin is 75 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
 	}
 	if len(sites) < 30 {
 		t.Fatalf("API call extraction collapsed: only %d sites — the extractor is broken, not the surface", len(sites))

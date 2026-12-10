@@ -330,11 +330,10 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if n := s.cleanOrphanTmpFiles(); n > 0 {
 		log.Printf("tmpclean: 启动清理 %d 个孤儿临时文件", n)
 	}
-	// P2: audit any unmappable orphan ChainBaselines discarded during startup migration.
-	for _, db := range diffSt.TakeDroppedBaselines() {
-		s.auditOp("system", "-", "比对基线迁移清理", db.OldKey,
-			"丢弃孤儿手动基线 baseline="+db.BaselineID+"（"+db.Reason+"）")
-	}
+	// rc5 §12.3: audit the diff-data migration (or its failure), any
+	// orphan chain baselines dropped at startup (P2), and capture any
+	// layer sealed while new comparisons were paused.
+	s.auditDiffMigration()
 
 	// §14.3 restart rule: reservations live in memory only, so a
 	// restart has already cleared them all. Plain log line, not an
@@ -446,6 +445,7 @@ func (s *Server) Close() {
 	s.uploads.Close()
 	s.access.Close()
 	s.auditLog.Close()
+	_ = s.diffs.Close()
 	// Last: only once every store above is closed may another
 	// instance take over the data directory.
 	_ = s.instanceLock.Release()

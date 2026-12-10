@@ -88,6 +88,21 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" SMOKE_OUT="smoke-artifacts-candidate" node quality/browser-smoke.mjs
+      - name: rc5 batch 2 (degraded server, retry button)
+        env:
+          SMOKE_USER: smokeadmin
+        run: |
+          # A second server whose diff migration fails: corrupt diff/state.json before first start.
+          IP=$(hostname -I | awk '{print $1}')
+          mkdir -p /tmp/vr2-root/DEMO-PROJ /tmp/vr2-data/diff
+          printf '{"snapshots": [' > /tmp/vr2-data/diff/state.json
+          printf 'server:\n  listen: "%s:18100"\nstorage:\n  root: "/tmp/vr2-root"\n  data_dir: "/tmp/vr2-data"\n' "$IP" > /tmp/vr2.yaml
+          printf '%s\n' "$SMOKE_PASS" | /tmp/version-relay useradd -config /tmp/vr2.yaml --password-stdin smokeadmin
+          /tmp/version-relay user role -config /tmp/vr2.yaml smokeadmin admin
+          /tmp/version-relay user ip add -config /tmp/vr2.yaml smokeadmin "$IP"
+          /tmp/version-relay serve -config /tmp/vr2.yaml > /tmp/vr2.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf "http://${IP}:18100/api/health" && break; sleep 1; done
+          BASE_URL="http://${IP}:18100" node quality/rc5-batch2.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -70,6 +70,9 @@ func FormatCardSummary(added, modified, deleted, sqlChanges int) string {
 // Compare computes a complete file-level + third-party jar + SQL diff between two
 // snapshots and saves the resulting Report permanently on disk.
 func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
+	if s.isDegraded() {
+		return nil, ErrDiffPaused
+	}
 	s.workSem <- struct{}{}
 	defer func() { <-s.workSem }()
 

@@ -83,6 +83,7 @@ func TestSampleB44ToB4401MatchesExpectedDiffAndSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 
 	snapOld, err := st.CaptureFolder("DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.10", oldDir, "seal")
 	if err != nil {
@@ -172,6 +173,7 @@ func TestRetentionProtectsProductionAndAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	// Make 3 distinct baseline zips of ~450 KiB each (incompressible-ish via distinct content).
 	makeZip := func(tag string) []byte {
 		var buf bytes.Buffer

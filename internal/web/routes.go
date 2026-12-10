@@ -263,6 +263,7 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/diff/baseline", permUser, s.handleDiffBaseline)
 	reg.handle("POST", "/api/diff/production", permUser, s.handleDiffProduction)
 	reg.handle("POST", "/api/diff/baseline-upload", permUser, s.handleDiffBaselineUpload)
+	reg.handle("POST", "/api/diff/migrate-retry", permAdmin, s.handleDiffMigrateRetry)
 	reg.handle("POST", "/api/admin/diff/config/get", permAdmin, s.handleAdminDiffConfigGet)
 	reg.handle("POST", "/api/admin/diff/config/set", permAdmin, s.handleAdminDiffConfigSet)
 
