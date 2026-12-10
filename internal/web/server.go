@@ -128,6 +128,15 @@ type Server struct {
 	stopCleanup chan struct{}
 	cleanupDone chan struct{}
 
+	// rc5 §2.2(1) pre-delete capture: trashMu is held shared by a
+	// deletion while it claims, registers and moves, and exclusively
+	// by trash emptying, the retention purge and the pending pass
+	// while they look at sessions.
+	trashMu     sync.RWMutex
+	pendingRun  sync.Mutex
+	pendingKick chan struct{}
+	pendingDone chan struct{}
+
 	// instanceLock is the exclusive data-directory lock taken as the
 	// first step of New (0.8.6 pre-tag fix 2) and dropped by Close.
 	instanceLock *instancelock.Lock
@@ -323,6 +332,8 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		sanitizer:   newPathSanitizer(cfg),
 		stopCleanup: make(chan struct{}),
 		cleanupDone: make(chan struct{}),
+		pendingKick: make(chan struct{}, 1),
+		pendingDone: make(chan struct{}),
 	}
 
 	// N9-03: remove orphan .tmp files left under data_dir by a prior crash
@@ -415,6 +426,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.instanceLock = lk
 	built = true
 	go s.cleanupLoop()
+	go s.pendingLoop()
 	go s.diffs.RunRetention()
 	return s, nil
 }
@@ -445,6 +457,7 @@ func (s *Server) HashCache() *hashcache.Cache { return s.cache }
 func (s *Server) Close() {
 	close(s.stopCleanup)
 	<-s.cleanupDone
+	<-s.pendingDone
 	s.flushRejectAgg()
 	s.jfrog.Close()
 	s.sessions.Flush()
@@ -571,7 +584,9 @@ func (s *Server) cleanupLoop() {
 // condition C-4). Extracted from cleanupLoop so tests can drive
 // one pass directly. Returns how many sessions were removed.
 func (s *Server) purgeTrashRetention(now time.Time) int {
-	removed := upload.CleanupTrashSessions(s.trashDir, s.cfg.Storage.TrashRetentionDays, now)
+	s.trashMu.Lock()
+	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, s.diffs.PendingBusy)
+	s.trashMu.Unlock()
 	for _, name := range removed {
 		s.filemeta.DropTrashSession(name)
 		s.trashIdx.forget(name)

@@ -612,7 +612,7 @@
       }).then(function (ok) {
         if (!ok) return;
         C.api("/api/trash/empty", { confirm: "删除" }).then(function (resp) {
-          C.toast("已清空回收区（" + (resp.emptied || 0) + " 项）");
+          C.toast("已清空回收区（" + (resp.emptied || 0) + " 项）" + (resp.busy ? "；" + resp.message : ""));
           load();
         }).catch(function (e) { C.toast("清空失败：" + e.message, { error: true }); });
       });

@@ -36,7 +36,6 @@ import (
 
 	"version-relay/internal/seal"
 	"version-relay/internal/store"
-	"version-relay/internal/upload"
 	"version-relay/internal/users"
 )
 
@@ -911,7 +910,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	deletedSize, _ := dirSize(abs)
 	// The version moves to the trash area (§6.3: retention window,
 	// physical removal only by the cleanup task) — never erased here.
-	dst, err := upload.MoveToTrash(s.trashDir, abs, rel, "del")
+	dst, err := s.trashMove(abs, rel)
 	if err != nil {
 		s.auditOp(ac.User, clientIP(r), "删除", rel, "失败: "+err.Error())
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
