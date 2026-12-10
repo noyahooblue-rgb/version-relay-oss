@@ -136,6 +136,11 @@ type Server struct {
 	pendingRun  sync.Mutex
 	pendingKick chan struct{}
 	pendingDone chan struct{}
+	// bgWG tracks one-shot background work (capture after restore,
+	// startup retention) that Close must wait for before it closes the
+	// audit log and the diff store: on Windows a handle still open in
+	// them keeps the data directory from being removed.
+	bgWG sync.WaitGroup
 
 	// instanceLock is the exclusive data-directory lock taken as the
 	// first step of New (0.8.6 pre-tag fix 2) and dropped by Close.
@@ -427,7 +432,11 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	built = true
 	go s.cleanupLoop()
 	go s.pendingLoop()
-	go s.diffs.RunRetention()
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		s.diffs.RunRetention()
+	}()
 	return s, nil
 }
 
@@ -458,6 +467,7 @@ func (s *Server) Close() {
 	close(s.stopCleanup)
 	<-s.cleanupDone
 	<-s.pendingDone
+	s.bgWG.Wait()
 	s.flushRejectAgg()
 	s.jfrog.Close()
 	s.sessions.Flush()
