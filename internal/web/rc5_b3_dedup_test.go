@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"version-relay/internal/diffstore"
+	sealpkg "version-relay/internal/seal"
+	"version-relay/internal/users"
 )
 
 // rc5 batch 3a (design-rc5-field-fixes §3.3-1, §3.2 API): seal ->
@@ -74,7 +76,9 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	}
 
 	// Change B44.02, reseal: new snapshot, older one superseded.
-	_ = srv.Seals().UnsealLayer(layer, m2User)
+	if err := srv.Seals().UnsealLayerMode(layer, users.Operator{Login: m2User}, sealpkg.UnsealDelete, filepath.Base(v2)); err != nil {
+		t.Fatal(err)
+	}
 	_ = os.WriteFile(filepath.Join(root, filepath.FromSlash(v2), "a.txt"), []byte("two-b"), 0o644)
 	if err := srv.DiffStore().SetCardSummary(&diffstore.CardSummary{VersionRel: v2, State: "pending"}); err != nil {
 		t.Fatal(err)
@@ -132,7 +136,9 @@ func TestRC5B3SameNameCardText(t *testing.T) {
 	}
 	srv.triggerSealedLayerDiffs(layer)
 	waitForCardReady(t, srv, rel)
-	_ = srv.Seals().UnsealLayer(layer, m2User)
+	if err := srv.Seals().UnsealLayerMode(layer, users.Operator{Login: m2User}, sealpkg.UnsealDelete, filepath.Base(rel)); err != nil {
+		t.Fatal(err)
+	}
 	_ = os.WriteFile(filepath.Join(d, "a.txt"), []byte("new"), 0o644)
 	if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
 		t.Fatal(err)

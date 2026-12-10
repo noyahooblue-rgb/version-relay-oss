@@ -160,6 +160,7 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	// history and the legacy-release entries came with it.
 	reg.handle("POST", "/api/seal", permUser, s.handleSeal)
 	reg.handle("POST", "/api/unseal", permUser, s.handleUnseal)
+	reg.handle("POST", "/api/seal/clear-abnormal", permAdmin, s.handleClearAbnormal)
 	reg.handle("POST", "/api/verify", permUser, s.handleVerify)
 	reg.handle("POST", "/api/seal/status", permUser, s.handleSealStatus)
 	reg.handle("POST", "/api/seal/layer-status", permUser, s.handleSealLayerStatus)

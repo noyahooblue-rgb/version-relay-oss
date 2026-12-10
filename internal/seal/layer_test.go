@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"version-relay/internal/store"
+	"version-relay/internal/users"
 )
 
 const (
@@ -187,7 +188,8 @@ func TestDigestSpecAndStability(t *testing.T) {
 	for _, fd := range rec1.Folders {
 		digests1[fd.Name] = fd.Digest
 	}
-	if err := ss.UnsealLayer(testLayer, "bob"); err != nil {
+	// P1c: changing an existing folder needs a delete unseal of it.
+	if err := ss.UnsealLayerMode(testLayer, users.Operator{Login: "bob"}, UnsealDelete, "V1.2.0B"); err != nil {
 		t.Fatal(err)
 	}
 	// Change ONLY folder B, reseal as another operator: A's digest
@@ -210,7 +212,7 @@ func TestDigestSpecAndStability(t *testing.T) {
 		}
 	}
 	// Rename inside a folder changes its digest.
-	if err := ss.UnsealLayer(testLayer, "bob"); err != nil {
+	if err := ss.UnsealLayerMode(testLayer, users.Operator{Login: "bob"}, UnsealDelete, "V1.2.0A"); err != nil {
 		t.Fatal(err)
 	}
 	old := filepath.Join(root, filepath.FromSlash(testVersion+"/app.bin"))
@@ -294,12 +296,16 @@ func TestLayerAbnormalEntryAndExits(t *testing.T) {
 	if info := ss.LayerStatus(testLayer); info.State != StateSealed {
 		t.Fatalf("after restore: state = %s, want sealed", info.State)
 	}
-	// Exit ②: change again, then unseal the whole layer.
+	// Exit ② (P1c, v1.5): change again; unseal is refused, only the
+	// admin clear leaves the abnormal state.
 	writeFile(t, root, testVersion+"/app.bin", "EVIL2")
 	if _, err := ss.VerifyLayer(testLayer); err != nil {
 		t.Fatal(err)
 	}
-	if err := ss.UnsealLayer(testLayer, "bob"); err != nil {
+	if err := ss.UnsealLayer(testLayer, "bob"); !errors.Is(err, ErrSealAbnormal) {
+		t.Fatalf("unseal of abnormal layer err = %v", err)
+	}
+	if err := ss.ClearAbnormalBy(testLayer, users.Operator{Login: "admin"}, "已核对"); err != nil {
 		t.Fatal(err)
 	}
 	if info := ss.LayerStatus(testLayer); info.State != StateUnsealed || info.Frozen {
