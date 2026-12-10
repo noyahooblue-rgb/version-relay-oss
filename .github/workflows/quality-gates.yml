@@ -111,6 +111,12 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" node quality/rc5-batch5.mjs
+      - name: "rc5 batch 6 (line diff: far change, hunks, line numbers)"
+        env:
+          SMOKE_USER: smokeadmin
+        run: |
+          python3 quality/rc5-batch6-seed.py /tmp/vr-root
+          BASE_URL="$BASE" SMOKE_OUT="." node quality/rc5-batch6.mjs
       - name: rc5 batch 2 (degraded server, retry button)
         env:
           SMOKE_USER: smokeadmin
