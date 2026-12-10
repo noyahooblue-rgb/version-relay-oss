@@ -1510,9 +1510,11 @@
       active = -1;
     }
     function note(t) { return '<div class="vr-search-note">' + VR.esc(t) + "</div>"; }
-    function render(list) {
-      if (!list.length) { show(note("无匹配结果")); return; }
-      var html = "";
+    function render(list, indexing) {
+      // rc5 §6.1: while the startup build runs, results may be partial.
+      var head = indexing ? note("索引建立中，结果可能不全") : "";
+      if (!list.length) { show(head + note("无匹配结果")); return; }
+      var html = head;
       GROUPS.forEach(function (g) {
         var items = list.filter(function (it) { return it.kind === g[0]; }).slice(0, 8);
         if (!items.length) return;
@@ -1536,7 +1538,7 @@
       show(note("正在搜索…"));
       VR.getJSON("/api/search?q=" + encodeURIComponent(q)).then(function (d) {
         if (mySeq !== reqSeq) return;
-        render((d && d.results) || []);
+        render((d && d.results) || [], !!(d && d.indexing));
       }).catch(function (err) {
         if (mySeq !== reqSeq) return;
         show(note("搜索失败：" + ((err && err.message) || "请稍后重试")));

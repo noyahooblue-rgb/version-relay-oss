@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/access"
@@ -159,6 +160,9 @@ type Server struct {
 	// N9-11: in-memory version/file/class search index.
 	searchOnce  sync.Once
 	searchIndex *versionSearchIndex
+	// rc5 §6.1: version folders walked to build search entries.
+	searchWalks atomic.Int64
+	searchDone  chan struct{}
 	// N9-13: Open API v1 token store & ingest/job manager.
 	tokens    *apitoken.Store
 	apiV1Once sync.Once
@@ -337,6 +341,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		sanitizer:   newPathSanitizer(cfg),
 		stopCleanup: make(chan struct{}),
 		cleanupDone: make(chan struct{}),
+		searchDone:  make(chan struct{}),
 		pendingKick: make(chan struct{}, 1),
 		pendingDone: make(chan struct{}),
 	}
@@ -431,6 +436,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.instanceLock = lk
 	built = true
 	go s.cleanupLoop()
+	go s.searchLoop()
 	go s.pendingLoop()
 	s.bgWG.Add(1)
 	go func() {
@@ -466,6 +472,7 @@ func (s *Server) HashCache() *hashcache.Cache { return s.cache }
 func (s *Server) Close() {
 	close(s.stopCleanup)
 	<-s.cleanupDone
+	<-s.searchDone
 	<-s.pendingDone
 	s.bgWG.Wait()
 	s.flushRejectAgg()

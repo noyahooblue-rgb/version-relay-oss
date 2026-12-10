@@ -158,7 +158,9 @@ func (s *Server) captureAndDiffVersionFolderDigest(verRel, verAbs, digest string
 	}
 
 	_ = s.diffs.SetCardSummary(cs)
-	s.refreshSearchIndex(true)
+	// rc5 §6.1: re-index this version now (the seal task runs off the
+	// request path) so its classes come from the new snapshot at once.
+	s.scanSearch(snap.Meta.VersionRel, true, false)
 }
 
 // handleDiffPage serves GET /diff and GET /diff/{id} (HTML diff report & snapshot console).
