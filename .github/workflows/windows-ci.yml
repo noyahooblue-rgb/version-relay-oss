@@ -153,6 +153,10 @@ jobs:
           if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
           & (Join-Path $stress "vrstress.exe") concurrent -exe (Resolve-Path .\version-relay.exe) -work (Join-Path $stress "conc") -ip $runnerIP -port 18760
           if ($LASTEXITCODE -ne 0) { throw "concurrency scenario failed" }
+          # rc5 batch 3c: delete never-sealed versions while the trash is
+          # emptied over and over; kill the service with captures pending.
+          & (Join-Path $stress "vrstress.exe") trashrace -exe (Resolve-Path .\version-relay.exe) -work (Join-Path $stress "trash") -ip $runnerIP -port 18764
+          if ($LASTEXITCODE -ne 0) { throw "trash race scenario failed" }
 
       - name: Exe smoke (health, browse, range download, folder zip, jfrog-ping)
         shell: pwsh
