@@ -23,6 +23,7 @@ package jfrog
 import (
 	"encoding/json"
 	"fmt"
+	pathpkg "path"
 	"strings"
 )
 
@@ -119,7 +120,8 @@ func CheckArtifactoryRequest(method, path string) error {
 		}
 		return err
 	}
-	p := strings.ToLower(cleanAPIPath(path))
+	// Trailing "/" so "/api/move" matches "/api/move/" as well.
+	p := strings.ToLower(cleanAPIPath(path)) + "/"
 	for _, bad := range artifactoryForbiddenPathParts {
 		if strings.Contains(p, bad) {
 			return fmt.Errorf("Artifactory HTTP 调用被封装层拒绝：路径 %q 属于删除/移动类接口", path)
@@ -138,12 +140,11 @@ var artifactoryForbiddenPathParts = []string{
 	"/api/versions/", "/api/system/", "/api/security/", "/api/repositories/",
 }
 
+// cleanAPIPath is the lexical path the server would route: rooted, no
+// empty segments, "." and ".." resolved (so "repo/../api/trash" is judged
+// as "/api/trash", not passed as a repository path).
 func cleanAPIPath(p string) string {
-	p = "/" + strings.TrimLeft(p, "/")
-	for strings.Contains(p, "//") {
-		p = strings.ReplaceAll(p, "//", "/")
-	}
-	return p
+	return pathpkg.Clean("/" + strings.TrimLeft(p, "/"))
 }
 
 // rc5 §16.1 (Path A): a folder's missing files go up in ONE

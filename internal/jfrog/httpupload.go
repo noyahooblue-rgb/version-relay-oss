@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -107,6 +108,7 @@ type HTTPUploader struct {
 	cfg    HTTPServerConfig
 	base   *url.URL
 	client *http.Client
+	mode   atomic.Int32 // credMode in use; see authMode
 }
 
 // NewHTTPUploader builds the uploader. The transport reads the system
@@ -149,6 +151,21 @@ func (u *HTTPUploader) artifactoryDo(ctx context.Context, method, repoPath strin
 	if err := CheckArtifactoryRequest(method, "/"+strings.TrimLeft(repoPath, "/")); err != nil {
 		return 0, "", err
 	}
+	mode := u.authMode()
+	status, text, err := u.send(ctx, method, repoPath, body, size, header, mode)
+	// A 401 on a bodiless request (the checksum deploy, which always comes
+	// first) switches to the other credential kind once and retries; the
+	// switch sticks, so the content PUT that may follow uses it directly.
+	if err == nil && status == http.StatusUnauthorized && body == nil {
+		if alt, ok := u.altMode(mode); ok {
+			u.mode.CompareAndSwap(int32(mode), int32(alt))
+			return u.send(ctx, method, repoPath, nil, 0, header, alt)
+		}
+	}
+	return status, text, err
+}
+
+func (u *HTTPUploader) send(ctx context.Context, method, repoPath string, body io.Reader, size int64, header http.Header, mode credMode) (int, string, error) {
 	target := u.base.JoinPath(splitEscapedPath(repoPath)...)
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
@@ -162,7 +179,7 @@ func (u *HTTPUploader) artifactoryDo(ctx context.Context, method, repoPath strin
 			req.Header.Add(k, v)
 		}
 	}
-	u.authorize(req)
+	u.authorize(req, mode)
 	resp, err := u.client.Do(req)
 	if err != nil {
 		return 0, "", err
@@ -185,14 +202,51 @@ func splitEscapedPath(p string) []string {
 	return out
 }
 
-func (u *HTTPUploader) authorize(req *http.Request) {
-	switch {
-	case u.cfg.AccessToken != "":
+// credMode is which kind of credential a request carries.
+type credMode int32
+
+const (
+	credPersistent credMode = iota // API key, or user + password
+	credBearer                     // access token
+)
+
+func (u *HTTPUploader) hasPersistent() bool {
+	return u.cfg.APIKey != "" || (u.cfg.User != "" && u.cfg.Password != "")
+}
+
+// authMode is the credential kind to use now. Persistent credentials win
+// when present: CLI 1.39.x keeps user/password next to a one-hour access
+// token (plus a refresh token Path B may not use — the token endpoint is
+// outside the request gate), so preferring the token would make every
+// upload fail with 401 an hour after "jfrog rt config".
+func (u *HTTPUploader) authMode() credMode {
+	return credMode(u.mode.Load())
+}
+
+func (u *HTTPUploader) altMode(m credMode) (credMode, bool) {
+	if m == credPersistent && u.hasPersistent() && u.cfg.AccessToken != "" {
+		return credBearer, true
+	}
+	if m == credBearer && u.hasPersistent() {
+		return credPersistent, true
+	}
+	return m, false
+}
+
+// authorize sets the credential header. Secrets go only into the header,
+// never into an error, a log line or the task record.
+func (u *HTTPUploader) authorize(req *http.Request, m credMode) {
+	if m == credBearer && u.cfg.AccessToken != "" {
 		req.Header.Set("Authorization", "Bearer "+u.cfg.AccessToken)
+		return
+	}
+	switch {
 	case u.cfg.APIKey != "":
 		req.Header.Set("X-JFrog-Art-Api", u.cfg.APIKey)
-	case u.cfg.User != "":
+	case u.cfg.User != "" && u.cfg.Password != "":
 		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(u.cfg.User+":"+u.cfg.Password)))
+	case u.cfg.AccessToken != "":
+		req.Header.Set("Authorization", "Bearer "+u.cfg.AccessToken)
 	}
 }
 
