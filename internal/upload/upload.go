@@ -144,6 +144,15 @@ type session struct {
 	file *os.File
 }
 
+// Digests is the digest triple of a landed file (red stub).
+type Digests struct{ SHA256, SHA1, MD5 string }
+
+// rereadHash is the full-file hash pass of Complete.
+var rereadHash = hashman.HashFile
+
+// SetHashSink (red stub).
+func (m *Manager) SetHashSink(func(rel, abs string, h Digests)) {}
+
 // Manager owns all upload sessions under the temp directory.
 type Manager struct {
 	tmpDir       string
@@ -511,7 +520,7 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	if err := sess.file.Sync(); err != nil {
 		return "", nil, fmt.Errorf("刷盘失败: %w", err)
 	}
-	sum, err := hashman.HashFile(m.partPath(meta.ID))
+	sum, err := rereadHash(m.partPath(meta.ID))
 	if err != nil {
 		return "", nil, fmt.Errorf("计算临时文件哈希失败: %w", err)
 	}

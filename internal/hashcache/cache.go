@@ -275,3 +275,6 @@ func (c *Cache) Len() int {
 	defer c.mu.Unlock()
 	return len(c.entries)
 }
+
+// Put is the rc5 batch 7a red stub.
+func (c *Cache) Put(abs, rel string, h Hashes) error { return nil }
