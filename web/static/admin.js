@@ -730,7 +730,7 @@
           var st = tk.revoked ? "已吊销" : "有效";
           var sc = (tk.scopes || []).join(", ");
           var btn = tk.revoked ? "" : ' <button type="button" class="btn btn-sm" data-revoke-tok="' + C.esc(tk.id) + '">吊销</button>';
-          return '<div class="row row-wrap" style="padding:6px 0;border-top:1px solid var(--sep)">' +
+          return '<div class="row row-wrap" style="padding:6px 0;border-top:1px solid var(--line)">' +
             '<b>' + C.esc(tk.name) + '</b> <span class="mono muted">' + C.esc(tk.prefix || tk.id) + '</span>' +
             ' <span class="muted">权限: ' + C.esc(sc) + '</span>' +
             ' <span class="grow"></span><span>' + st + '</span>' + btn + '</div>';

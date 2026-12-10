@@ -1734,7 +1734,7 @@
       var s = C.timeMs(sp.started_at), e = C.timeMs(sp.finished_at);
       var d = "";
       if (!isNaN(s) && !isNaN(e) && e >= s) d = esc(C.fmtDuration(e - s));
-      else if (isNaN(e) && task.state === "running" && !fr.outcome) d = "进行中 · 已用 " + C.elapsedHTML(sp.started_at);
+      else if (isNaN(e) && task.state === "running" && !fr.outcome) d = "进行中 · 已用 " + C.elapsedHTML(sp.started_at, sp.elapsed_ms);
       rows.push("<li><span>" + esc(sp.phase) + "</span>" + (d ? '<span class="muted">' + d + "</span>" : "") + "</li>");
     });
     if (!rows.length) return "";
@@ -1861,6 +1861,17 @@
   function clearOfflineNote() {
     if (resultEl.textContent === OFFLINE_TEXT) say("");
   }
+  // rc5 §5.2: timers never depend on this computer's clock, but a
+  // large difference is worth one line in the developer console for
+  // field diagnosis (info, never a dialog; once per page).
+  var skewNoted = false;
+  function noteClockSkew(serverNow) {
+    if (skewNoted || !serverNow) return;
+    var d = Date.now() - C.timeMs(serverNow);
+    if (isNaN(d) || Math.abs(d) <= 5000) return;
+    skewNoted = true;
+    if (window.console && console.info) console.info("[VersionRelay] 本机时钟与服务器相差约 " + Math.round(d / 1000) + " 秒（计时以服务器为准，不受影响）");
+  }
   function pollTask(id) {
     if (!id || polling[id]) return;
     // The task view said 「over」 a moment ago while the cards' own
@@ -1873,6 +1884,7 @@
     var tick = function () {
       api("/api/jfrog/status", { task_id: id }).then(function (task) {
         lost = 0;
+        noteClockSkew(task.server_now);
         clearOfflineNote();
         lastTask = task;
         if (sheetMode === "task") renderTask(task);

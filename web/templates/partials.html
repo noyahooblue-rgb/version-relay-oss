@@ -12,7 +12,9 @@
 {{/* 0.8.3 第二批 #1：顶栏按原型 topbar（design/source/build.py）——品牌 → 当前位置面包屑 → 搜索当前目录 → 主题 → 用户菜单；
      导航入口（JFrog 仓库路径 / 空间管理 / 版本管理员 / 审计日志）收进用户菜单。
      面包屑与搜索框的内容随页面而定，而各页传给本模板的数据结构不同（只有浏览页带 Crumbs），所以顶栏只放空槽位：
-     app.js 把页面 main 里的 nav.crumbs 与 #entry-filter 搬进来（没有面包屑的页面按 h1 合成「存储根 › …」）。
+     app.js 把页面 main 里的 nav.crumbs 搬进来（没有面包屑的页面按 h1 合成「存储根 › …」）。
+     rc5 第 1 项：搜索槽位只放全局搜索（每页都有，按 / 聚焦，下拉分组 版本/文件/类）；「筛选本页」留在列表卡片表头，不再搬进顶栏。
+     窄屏（<1280）收成放大镜按钮，点开后整行展开。
      空间提示（F7）与过渡账号胶囊（F8）是契约 §0.6 的顶栏元素，保留在搜索之后。 */}}
 <header class="topbar glass">
   <div class="container">
@@ -21,7 +23,11 @@
       <span class="brand-txt">版本中转站</span>
     </a>
     <nav class="crumbs" id="topbar-crumbs" aria-label="当前位置"></nav>
-    <span class="topbar-search" id="topbar-search"></span>
+    <div class="topbar-search" id="topbar-search" role="search">
+      <button type="button" class="btn btn-ghost btn-sm btn-icon search-toggle" id="vr-search-toggle" aria-label="搜索版本、文件、类名" aria-controls="vr-global-search" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg></button>
+      <span class="search search-global"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg><input type="search" id="vr-global-search" placeholder="搜索版本、文件、类名" aria-label="搜索版本、文件、类名" autocomplete="off" aria-controls="vr-global-search-results" aria-expanded="false"><kbd aria-hidden="true">/</kbd></span>
+      <div id="vr-global-search-results" class="search-pop glass glass-strong" role="listbox" aria-label="搜索结果" hidden></div>
+    </div>
     <a href="/diff" class="btn btn-ghost btn-sm" id="tb-diff">版本比对</a>
     {{if .LoggedIn}}
     {{/* 0.8.3 第三批 #5：服务端格式化的大小带 data-units，app.js 把 GiB/MiB/KiB 改写为 GB/MB/KB（数值不变）。

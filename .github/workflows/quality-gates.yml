@@ -88,11 +88,22 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" SMOKE_OUT="smoke-artifacts-candidate" node quality/browser-smoke.mjs
+      # rc5 batch 1 (design-rc5-field-fixes §1.4 / §5.3): one topbar search on every page,
+      # visible unfocused border/fill (light + dark), 「筛选本页」 in the card header, grouped
+      # results, narrow-screen toggle, stage timer under +60 s / +1 h / -60 s clock skew.
+      # Runs after the smoke: the class-name search needs the snapshot its seal step makes.
+      - name: G-A rc5 batch 1 browser checks
+        if: always()
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" SMOKE_OUT="rc5-b1-artifacts" node quality/rc5-batch1.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: smoke-screenshots-candidate
-          path: smoke-artifacts-candidate/
+          path: |
+            smoke-artifacts-candidate/
+            rc5-b1-artifacts/
           retention-days: 7
   artifactory-speed:
     runs-on: ubuntu-latest

@@ -220,6 +220,10 @@ type Task struct {
 	// the stopper's identity); set by the stop action when it lands.
 	StoppedBy  *users.Operator `json:"stopped_by,omitempty"`
 	Stopping   bool            `json:"stopping,omitempty"`
+	// ServerNow (rc5 §5.2) is the server clock at snapshot time, set
+	// only on status copies of running tasks (never persisted). The
+	// page compares it with its own clock to log a skew note.
+	ServerNow *time.Time `json:"server_now,omitempty"`
 	State      string          `json:"state"`
 	Message    string          `json:"message,omitempty"`
 	Files      []FileEntry     `json:"files"`
