@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"version-relay/internal/jfrog"
+	"version-relay/internal/seal"
 	"version-relay/internal/space"
 	"version-relay/internal/store"
 	"version-relay/internal/users"
@@ -218,6 +220,14 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, serr := os.Stat(dstAbs); serr == nil {
 		writeJSONError(w, http.StatusConflict, "原位置已存在同名内容「"+it.Rel+"」，恢复被拒绝（请先处理同名内容）")
+		return
+	}
+	// v1.5: restoring into an existing type layer is refused while
+	// the layer is frozen (sealed / sealing / 需要处理), publishing,
+	// or inside an unseal window that locks the target.
+	if msg := s.restoreLayerRefusal(it.Rel); msg != "" {
+		s.auditOp(ac.User, clientIP(r), "回收区恢复拒绝", it.Rel, msg)
+		writeCodedError(w, http.StatusConflict, "sealed", msg, "")
 		return
 	}
 	// Refusals carry the registry's specific codes (S5-6; the
@@ -506,4 +516,30 @@ func (ix *trashIndex) forget(session string) {
 		delete(ix.DeletedBy, session)
 		ix.saveLocked()
 	}
+}
+
+// restoreLayerRefusal is the v1.5 restore guard for items inside a
+// type layer ("" when the restore may go on). Restoring a whole layer
+// or anything above it is not affected (the layer comes back
+// unsealed, §14.4).
+func (s *Server) restoreLayerRefusal(rel string) string {
+	if s.seals == nil || relDepth(rel) < 4 {
+		return ""
+	}
+	layer, ok := seal.GoverningLayer(rel)
+	if !ok {
+		return ""
+	}
+	if s.seals.LayerFrozen(layer) {
+		return "目标类型层 " + layer + " 已封版、正在封版或处于“需要处理”，禁止恢复"
+	}
+	if s.jfrog != nil {
+		if p, found := s.jfrog.LatestPipelineForLayer(layer); found && p.State == jfrog.PublishStatePublishing {
+			return "目标类型层 " + layer + " 正在发布，禁止恢复"
+		}
+	}
+	if why := s.seals.WindowRefusal(rel); why != "" {
+		return why + "，禁止恢复"
+	}
+	return ""
 }

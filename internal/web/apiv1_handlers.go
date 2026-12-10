@@ -51,7 +51,9 @@ type apiV1IngestSession struct {
 	TokenName      string                   `json:"token_name"`
 	TargetPath     string                   `json:"target_path"`
 	IdempotencyKey string                   `json:"idempotency_key,omitempty"`
-	Status         string                   `json:"status"` // receiving / ingested / failed
+	ClientRef      string                   `json:"client_ref,omitempty"`
+	AttemptNo      int                      `json:"attempt_no,omitempty"`
+	Status         string                   `json:"status"` // receiving / ingested / failed / superseded
 	Files          map[string]*apiV1FileSpec `json:"files"`
 	TotalBytes     int64                    `json:"total_bytes"`
 	StagingDir     string                   `json:"-"`
@@ -70,12 +72,15 @@ type apiV1Job struct {
 	PipelineID     string `json:"pipeline_id,omitempty"`
 	TokenName      string `json:"token_name,omitempty"`
 	AlreadySealed  bool   `json:"already_sealed,omitempty"`
+	ClientRef      string `json:"client_ref,omitempty"`
+	AttemptNo      int    `json:"attempt_no,omitempty"`
 }
 
 type apiV1Manager struct {
 	mu          sync.Mutex
 	sessions    map[string]*apiV1IngestSession
 	byIdem      map[string]string // tokenID|idemKey -> sessionID
+	byRef       map[string]string // client_ref|target_path -> latest attempt's sessionID (not token-bound)
 	jobs        map[string]*apiV1Job
 	stagingRoot string
 }
@@ -85,6 +90,7 @@ func (s *Server) apiV1() *apiV1Manager {
 		s.apiV1Mgr = &apiV1Manager{
 			sessions:    make(map[string]*apiV1IngestSession),
 			byIdem:      make(map[string]string),
+			byRef:       make(map[string]string),
 			jobs:        make(map[string]*apiV1Job),
 			stagingRoot: filepath.Join(s.cfg.Storage.DataDir, "apiv1-staging"),
 		}
@@ -137,7 +143,9 @@ func (s *Server) guardAPIToken(w http.ResponseWriter, r *http.Request, scope, ta
 		case "ip_not_allowed":
 			msg = "来源 IP 不在该 API 令牌允许名单内"
 		case "scope_denied":
-			msg = "API 令牌缺少所需权限：" + scope
+			msg = "API 令牌缺少所需权限：" + scope + "（可选权限 ingest / seal / publish / read）"
+		case "publish_requires_ip":
+			msg = "含 publish 权限的令牌必须限定来源 IP，请管理员重新签发"
 		}
 		writeV1Error(w, status, errCode, msg)
 		return nil, false
@@ -185,6 +193,8 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 		TargetPath     string          `json:"target_path"`
 		Files          []apiV1FileSpec `json:"files"`
 		IdempotencyKey string          `json:"idempotency_key"`
+		ClientRef      string          `json:"client_ref"`
+		AttemptNo      int             `json:"attempt_no"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
 		// Still authenticate first so unauth calls return 401 and audit.
@@ -209,9 +219,49 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 		writeV1Error(w, http.StatusBadRequest, "empty_files", "文件清单不能为空")
 		return
 	}
+	clientRef, attemptNo, refErr := parseClientRef(req.ClientRef, req.AttemptNo)
+	if refErr != "" {
+		s.auditAPIV1(rec, r, targetRel, http.StatusBadRequest, 0)
+		writeV1Error(w, http.StatusBadRequest, "invalid_client_ref", refErr)
+		return
+	}
+	refKey := ""
+	if clientRef != "" {
+		refKey = clientRef + "|" + targetRel
+	}
 
 	mgr := s.apiV1()
 	mgr.mu.Lock()
+	// Phase 1: client_ref|target|attempt_no is the idempotency key, not
+	// bound to the token (a rotated token still finds its session); a
+	// newer attempt supersedes, an older one is refused.
+	if refKey != "" {
+		if sid, exists := mgr.byRef[refKey]; exists {
+			if prev, ok := mgr.sessions[sid]; ok {
+				switch {
+				case prev.AttemptNo == attemptNo:
+					cp := *prev
+					mgr.mu.Unlock()
+					s.auditAPIV1Ref(rec, r, targetRel, http.StatusOK, 0, cp.ClientRef, cp.AttemptNo)
+					writeJSON(w, http.StatusOK, map[string]any{
+						"session_id":  cp.ID,
+						"status":      cp.Status,
+						"target_path": cp.TargetPath,
+						"client_ref":  cp.ClientRef,
+						"attempt_no":  cp.AttemptNo,
+						"replayed":    true,
+					})
+					return
+				case prev.AttemptNo > attemptNo:
+					mgr.mu.Unlock()
+					s.auditAPIV1Ref(rec, r, targetRel, http.StatusConflict, 0, clientRef, attemptNo)
+					writeV1Error(w, http.StatusConflict, "attempt_superseded",
+						fmt.Sprintf("发版单 %s 的该子版本已有更新的尝试轮次 %d，旧轮次 %d 不再受理", clientRef, prev.AttemptNo, attemptNo))
+					return
+				}
+			}
+		}
+	}
 	// Idempotency replay check.
 	if req.IdempotencyKey != "" {
 		if sid, exists := mgr.byIdem[rec.ID+"|"+req.IdempotencyKey]; exists {
@@ -232,7 +282,8 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 	// Per-token concurrent ingest session limit (default <= 2).
 	activeCount := 0
 	for _, sess := range mgr.sessions {
-		if sess.TokenID == rec.ID && sess.Status == "receiving" {
+		// A session this request supersedes does not count.
+		if sess.TokenID == rec.ID && sess.Status == "receiving" && (refKey == "" || sess.ClientRef+"|"+sess.TargetPath != refKey) {
 			activeCount++
 		}
 	}
@@ -246,9 +297,10 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 
 	// Check 409 #1: layer/version already sealed.
 	layerRel := strings.Join(strings.Split(targetRel, "/")[:3], "/")
-	if s.seals != nil && s.seals.LayerFrozen(layerRel) {
-		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
-		writeV1Error(w, http.StatusConflict, "version_sealed", "目标版本层已封版，不允许再次入库或覆盖")
+	_ = layerRel
+	if st, code, msg := s.v1LayerGate(rec, r, targetRel, true); st != http.StatusOK {
+		s.auditAPIV1(rec, r, targetRel, st, 0)
+		writeV1Error(w, st, code, msg)
 		return
 	}
 
@@ -316,6 +368,8 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 		TokenName:      rec.Name,
 		TargetPath:     targetRel,
 		IdempotencyKey: req.IdempotencyKey,
+		ClientRef:      clientRef,
+		AttemptNo:      attemptNo,
 		Status:         "receiving",
 		Files:          filesMap,
 		TotalBytes:     totalBytes,
@@ -324,19 +378,50 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 		CreatedAt:      time.Now(),
 	}
 	mgr.mu.Lock()
+	if refKey != "" {
+		if prevID, exists := mgr.byRef[refKey]; exists {
+			if prev, ok := mgr.sessions[prevID]; ok && prev.AttemptNo > attemptNo {
+				// A newer attempt registered meanwhile: this one lost.
+				mgr.mu.Unlock()
+				s.releaseV1Session(&apiV1IngestSession{StagingDir: stagingDir, ReserveID: resID, Status: "receiving"})
+				s.auditAPIV1Ref(rec, r, targetRel, http.StatusConflict, 0, clientRef, attemptNo)
+				writeV1Error(w, http.StatusConflict, "attempt_superseded", "该子版本已有更新的尝试轮次，本轮不再受理")
+				return
+			} else if ok {
+				// The new attempt supersedes the old session(s).
+				for _, old := range mgr.sessions {
+					if old.ClientRef == clientRef && old.TargetPath == targetRel && old.Status != "superseded" {
+						wasReceiving := old.Status == "receiving"
+						old.Status = "superseded"
+						cp := *old
+						if wasReceiving {
+							defer s.releaseV1Session(&cp)
+						}
+						defer s.auditOp("token:"+rec.Name, clientIP(r), "APIv1", "入库会话作废",
+							fmt.Sprintf("target=%s session=%s client_ref=%s attempt=%d superseded_by=%d", targetRel, cp.ID, clientRef, cp.AttemptNo, attemptNo))
+					}
+				}
+			}
+		}
+		mgr.byRef[refKey] = sid
+	}
 	mgr.sessions[sid] = sess
 	if req.IdempotencyKey != "" {
 		mgr.byIdem[rec.ID+"|"+req.IdempotencyKey] = sid
 	}
 	mgr.mu.Unlock()
 
-	s.auditAPIV1(rec, r, targetRel, http.StatusCreated, 0)
-	writeJSON(w, http.StatusCreated, map[string]any{
+	s.auditAPIV1Ref(rec, r, targetRel, http.StatusCreated, 0, clientRef, attemptNo)
+	resp := map[string]any{
 		"session_id":  sid,
 		"status":      sess.Status,
 		"target_path": sess.TargetPath,
 		"replayed":    false,
-	})
+	}
+	if clientRef != "" {
+		resp["client_ref"], resp["attempt_no"] = clientRef, attemptNo
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 // handleAPIV1IngestPutFile handles PUT /api/v1/ingest/{id}/files/{file...} (permAPIToken, scope=ingest).
@@ -355,11 +440,11 @@ func (s *Server) handleAPIV1IngestPutFile(w http.ResponseWriter, r *http.Request
 	}
 	mgr := s.apiV1()
 	mgr.mu.Lock()
-	sess, exists := mgr.sessions[sid]
-	if !exists || sess.TokenID != rec.ID {
+	sess, status, code, msg := mgr.lookupLocked(sid, rec.ID)
+	if sess == nil {
 		mgr.mu.Unlock()
-		s.auditAPIV1(rec, r, sid, http.StatusNotFound, 0)
-		writeV1Error(w, http.StatusNotFound, "session_not_found", "未找到入库会话")
+		s.auditAPIV1(rec, r, sid, status, 0)
+		writeV1Error(w, status, code, msg)
 		return
 	}
 	if sess.Status != "receiving" {
@@ -451,11 +536,11 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 	}
 	mgr := s.apiV1()
 	mgr.mu.Lock()
-	sess, exists := mgr.sessions[sid]
-	if !exists || sess.TokenID != rec.ID {
+	sess, status, code, msg := mgr.lookupLocked(sid, rec.ID)
+	if sess == nil {
 		mgr.mu.Unlock()
-		s.auditAPIV1(rec, r, sid, http.StatusNotFound, 0)
-		writeV1Error(w, http.StatusNotFound, "session_not_found", "未找到入库会话")
+		s.auditAPIV1(rec, r, sid, status, 0)
+		writeV1Error(w, status, code, msg)
 		return
 	}
 	if sess.Status == "ingested" {
@@ -480,9 +565,10 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 
 	// Re-check sealed status before committing.
 	layerRel := strings.Join(strings.Split(targetRel, "/")[:3], "/")
-	if s.seals != nil && s.seals.LayerFrozen(layerRel) {
-		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
-		writeV1Error(w, http.StatusConflict, "version_sealed", "目标版本层已封版，拒绝入库")
+	_ = layerRel
+	if st, code, msg := s.v1LayerGate(rec, r, targetRel, false); st != http.StatusOK {
+		s.auditAPIV1(rec, r, targetRel, st, 0)
+		writeV1Error(w, st, code, msg)
 		return
 	}
 
@@ -503,6 +589,30 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 		}
 		totalBytes += gotSize
 	}
+
+	// A newer attempt may have superseded this session while the
+	// files were being verified: never commit a stale attempt.
+	mgr.mu.Lock()
+	superseded := sess.Status == "superseded"
+	if !superseded {
+		sess.Status = "committing"
+	}
+	mgr.mu.Unlock()
+	if superseded {
+		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
+		writeV1Error(w, http.StatusConflict, "session_superseded", "该入库会话已被更新的尝试轮次取代")
+		return
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			mgr.mu.Lock()
+			if sess.Status == "committing" {
+				sess.Status = "receiving"
+			}
+			mgr.mu.Unlock()
+		}
+	}()
 
 	// Commit staged files into target version directory.
 	targetAbs, err := s.store.Resolve(strings.Split(targetRel, "/"))
@@ -551,8 +661,11 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 		s.space.AddUsage(targetRel, totalBytes)
 	}
 
+	committed = true
 	mgr.mu.Lock()
-	sess.Status = "ingested"
+	if sess.Status == "committing" {
+		sess.Status = "ingested"
+	}
 	sess.CompletedAt = time.Now()
 	mgr.mu.Unlock()
 
@@ -572,8 +685,11 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 // (decision A: missing either returns 403 + audit).
 func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Path    string `json:"path"`
-		Publish bool   `json:"publish"`
+		Path      string   `json:"path"`
+		Publish   bool     `json:"publish"`
+		Folders   []string `json:"folders"`
+		ClientRef string   `json:"client_ref"`
+		AttemptNo int      `json:"attempt_no"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req)
 	rel, okPath := cleanV1RelPath(req.Path)
@@ -598,22 +714,41 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	layerRel := strings.Join(parts[:3], "/")
-	var folders []string
-	if len(parts) == 4 {
-		folders = []string{parts[3]}
+	folders, fstatus, fcode, fmsg := s.sealFolders(parts, req.Folders)
+	if fstatus != http.StatusOK {
+		s.auditAPIV1(rec, r, rel, fstatus, 0)
+		writeV1Error(w, fstatus, fcode, fmsg)
+		return
+	}
+	clientRef, attemptNo, refErr := parseClientRef(req.ClientRef, req.AttemptNo)
+	if refErr != "" {
+		s.auditAPIV1(rec, r, rel, http.StatusBadRequest, 0)
+		writeV1Error(w, http.StatusBadRequest, "invalid_client_ref", refErr)
+		return
 	}
 	op := users.Operator{Login: "token:" + rec.Name, Name: rec.Name, IP: clientIP(r)}
 
 	mgr := s.apiV1()
-	alreadySealed := s.seals != nil && s.seals.LayerFrozen(layerRel)
+	// v1.5: only StateSealed is "already sealed"; a sealing or
+	// abnormal layer is refused, never skipped past SealLayer and
+	// never answered with an old pipeline's state.
+	alreadySealed, refuse := s.v1LayerSealed(layerRel)
+	if refuse {
+		s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+		writeV1Error(w, http.StatusConflict, "layer_needs_attention", "类型层正在封版或处于“需要处理”，须系统管理员处理后再封版/发布")
+		return
+	}
 	if req.Publish && s.jfrog != nil {
 		// D1 (0.9.1): for an already-sealed layer with publish=true,
 		// return an active or already-published pipeline idempotently;
 		// otherwise StartOneClickPublish skips re-sealing and runs
 		// precheck -> upload -> reconcile.
 		if alreadySealed {
-			if existing, found := s.jfrog.LatestPipelineForLayer(layerRel); found &&
-				(existing.State == jfrog.PublishStatePublished || existing.State == jfrog.PublishStatePublishing) {
+			var sealedAt time.Time
+			if info := s.seals.LayerStatus(layerRel); info.Record != nil {
+				sealedAt = info.Record.SealedAt
+			}
+			if existing, found := s.jfrog.LatestPipelineForLayer(layerRel); found && pipelineReusable(existing, folders, sealedAt) {
 				job := &apiV1Job{
 					JobID:         existing.ID,
 					Path:          rel,
@@ -622,6 +757,8 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 					PipelineID:    existing.ID,
 					TokenName:     rec.Name,
 					AlreadySealed: true,
+					ClientRef:     clientRef,
+					AttemptNo:     attemptNo,
 				}
 				mgr.mu.Lock()
 				mgr.jobs[job.JobID] = job
@@ -644,11 +781,13 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 			PipelineID:    p.ID,
 			TokenName:     rec.Name,
 			AlreadySealed: alreadySealed,
+			ClientRef:     clientRef,
+			AttemptNo:     attemptNo,
 		}
 		mgr.mu.Lock()
 		mgr.jobs[job.JobID] = job
 		mgr.mu.Unlock()
-		s.auditAPIV1(rec, r, rel, http.StatusAccepted, 0)
+		s.auditAPIV1Ref(rec, r, rel, http.StatusAccepted, 0, clientRef, attemptNo)
 		writeJSON(w, http.StatusAccepted, job)
 		return
 	}
@@ -667,6 +806,10 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, seal.ErrAlreadySealed) {
 				alreadySealed = true
+			} else if errors.Is(err, seal.ErrResealMismatch) || errors.Is(err, seal.ErrSealAbnormal) {
+				s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+				writeV1Error(w, http.StatusConflict, "layer_needs_attention", s.sanitizePublic(err.Error()))
+				return
 			} else {
 				s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
 				writeV1Error(w, http.StatusConflict, "seal_failed", s.sanitizePublic(err.Error()))
@@ -710,11 +853,13 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 		PipelineID:     pipelineID,
 		TokenName:      rec.Name,
 		AlreadySealed:  alreadySealed,
+		ClientRef:      clientRef,
+		AttemptNo:      attemptNo,
 	}
 	mgr.mu.Lock()
 	mgr.jobs[job.JobID] = job
 	mgr.mu.Unlock()
-	s.auditAPIV1(rec, r, rel, http.StatusOK, 0)
+	s.auditAPIV1Ref(rec, r, rel, http.StatusOK, 0, clientRef, attemptNo)
 	writeJSON(w, http.StatusOK, job)
 }
 
@@ -744,8 +889,13 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 
 	if s.seals != nil {
 		info := s.seals.LayerStatus(layerRel)
-		if info.State == "sealed" || s.seals.LayerFrozen(layerRel) {
+		switch info.State {
+		case seal.StateSealed:
 			status = "sealed"
+		case seal.StateSealing:
+			status = "sealing"
+		case seal.StateAbnormal:
+			status = "needs_attention"
 		}
 		if info.Record != nil {
 			manifestSHA = info.Record.ManifestSHA256
@@ -755,9 +905,13 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 	var jfrogSummary any
 	if s.jfrog != nil {
 		if p, found := s.jfrog.LatestPipelineForLayer(layerRel); found {
-			status = p.State
-			if p.Reason != "" {
-				reasonCode = p.Reason
+			// v1.5: a sealing / abnormal layer never reports an
+			// older pipeline's state.
+			if status != "needs_attention" && status != "sealing" {
+				status = p.State
+				if p.Reason != "" {
+					reasonCode = p.Reason
+				}
 			}
 			jfrogSummary = map[string]any{
 				"pipeline_id": p.ID,
@@ -774,8 +928,7 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	s.auditAPIV1(rec, r, rel, http.StatusOK, 0)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"path":            rel,
 		"status":          status,
 		"reason_code":     reasonCode,
@@ -783,7 +936,16 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 		"file_count":      fileCount,
 		"diff_summary":    diffSummary,
 		"jfrog":           jfrogSummary,
-	})
+	}
+	if len(parts) == 4 {
+		// Phase 1: the version folder's own JFrog status (the
+		// layer status above aggregates every folder).
+		if fs := s.folderStatusOf(layerRel, parts[3]); fs != nil {
+			resp["folder"] = fs
+		}
+	}
+	s.auditAPIV1(rec, r, rel, http.StatusOK, 0)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleAPIV1JobStatus handles GET /api/v1/jobs/{id} (permAPIToken, scope=read).

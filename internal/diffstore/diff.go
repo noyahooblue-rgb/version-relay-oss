@@ -24,12 +24,17 @@ type FileDiff struct {
 	NewSHA256   string     `json:"new_sha256,omitempty"`
 	IsContainer bool       `json:"is_container,omitempty"`
 	LineDiff    []DiffLine `json:"line_diff,omitempty"`
+	// LineDiffNote says why there is no line diff (rc5 §6.2: too large).
+	LineDiffNote string `json:"line_diff_note,omitempty"`
 }
 
-// DiffLine is one line in a unified text diff.
+// DiffLine is one line in a unified text diff. "@" is a hunk header
+// (rc5 §6.2); OldLine/NewLine are 1-based, 0 when not on that side.
 type DiffLine struct {
-	Op   string `json:"op"` // " " | "+" | "-"
-	Text string `json:"text"`
+	Op      string `json:"op"` // " " | "+" | "-" | "@"
+	Text    string `json:"text"`
+	OldLine int    `json:"old_line,omitempty"`
+	NewLine int    `json:"new_line,omitempty"`
 }
 
 // JarDiff lists third-party jar changes separately (N9-05).
@@ -121,7 +126,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 			}
 			if nf.IsText && nf.HasBlob {
 				if raw, err := s.ReadBlob(nf.SHA256); err == nil {
-					fd.LineDiff = computeLineDiff("", string(decodeTextForDiff(raw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", string(decodeTextForDiff(raw)))
 				}
 			}
 			added = append(added, fd)
@@ -150,7 +155,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 				oldRaw, err1 := s.ReadBlob(of.SHA256)
 				newRaw, err2 := s.ReadBlob(nf.SHA256)
 				if err1 == nil && err2 == nil {
-					fd.LineDiff = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
 				}
 			}
 			modified = append(modified, fd)
@@ -181,7 +186,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 			}
 			if of.IsText && of.HasBlob {
 				if raw, err := s.ReadBlob(of.SHA256); err == nil {
-					fd.LineDiff = computeLineDiff(string(decodeTextForDiff(raw)), "")
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(raw)), "")
 				}
 			}
 			deleted = append(deleted, fd)
@@ -286,83 +291,4 @@ func (s *Store) LoadReport(id string) (*Report, error) {
 		return nil, err
 	}
 	return &rep, nil
-}
-
-// computeLineDiff produces a bounded LCS line-by-line diff for text files.
-func computeLineDiff(oldText, newText string) []DiffLine {
-	oldLines := splitLines(oldText)
-	newLines := splitLines(newText)
-
-	// Guard against huge quadratic DP on very large text files.
-	const maxLines = 400
-	if len(oldLines) > maxLines || len(newLines) > maxLines {
-		var out []DiffLine
-		for i, l := range oldLines {
-			if i >= 100 {
-				out = append(out, DiffLine{Op: "-", Text: "...（旧文件其余行已省略）"})
-				break
-			}
-			out = append(out, DiffLine{Op: "-", Text: l})
-		}
-		for i, l := range newLines {
-			if i >= 100 {
-				out = append(out, DiffLine{Op: "+", Text: "...（新文件其余行已省略）"})
-				break
-			}
-			out = append(out, DiffLine{Op: "+", Text: l})
-		}
-		return out
-	}
-
-	m, n := len(oldLines), len(newLines)
-	dp := make([][]int, m+1)
-	for i := range dp {
-		dp[i] = make([]int, n+1)
-	}
-	for i := m - 1; i >= 0; i-- {
-		for j := n - 1; j >= 0; j-- {
-			if oldLines[i] == newLines[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
-			}
-		}
-	}
-
-	var out []DiffLine
-	i, j := 0, 0
-	for i < m && j < n {
-		if oldLines[i] == newLines[j] {
-			out = append(out, DiffLine{Op: " ", Text: oldLines[i]})
-			i++
-			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
-			out = append(out, DiffLine{Op: "-", Text: oldLines[i]})
-			i++
-		} else {
-			out = append(out, DiffLine{Op: "+", Text: newLines[j]})
-			j++
-		}
-	}
-	for ; i < m; i++ {
-		out = append(out, DiffLine{Op: "-", Text: oldLines[i]})
-	}
-	for ; j < n; j++ {
-		out = append(out, DiffLine{Op: "+", Text: newLines[j]})
-	}
-	return out
-}
-
-func splitLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	lines := strings.Split(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
 }

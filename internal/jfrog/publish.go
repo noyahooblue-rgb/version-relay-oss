@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/seal"
 	"version-relay/internal/users"
 )
 
@@ -467,7 +468,17 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 		m.failPipeline(pid, "封版模块未初始化")
 		return
 	}
-	sealedAlready := m.seals.LayerFrozen(p.LayerRel)
+	// v1.5: only StateSealed counts as sealed; a sealing or abnormal
+	// layer stops the pipeline (the platform maps it to 需要处理).
+	layerState := seal.StateUnsealed
+	if lr := m.seals.LayerRecordOf(p.LayerRel); lr != nil {
+		layerState = lr.State
+	}
+	if layerState == seal.StateSealing || layerState == seal.StateAbnormal {
+		m.failPipeline(pid, "类型层正在封版或处于“需要处理”，已停止发布，远端零写入")
+		return
+	}
+	sealedAlready := layerState == seal.StateSealed
 	if sealedAlready {
 		// Verify existing seal integrity (catches N9-08 ② seal hash anomaly).
 		vr, verr := m.seals.VerifyLayer(p.LayerRel)

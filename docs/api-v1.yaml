@@ -1,12 +1,31 @@
 openapi: 3.0.3
 info:
   title: VersionRelay Open API v1
-  version: "0.9.0"
+  version: "1.1"
   description: |
     Standard machine-to-machine API for external release pipelines (N9-13).
     Authentication uses `Authorization: Bearer <token>` exclusively (API tokens
     cannot log into the Web UI, and Web session cookies are not accepted here).
     No DELETE, unseal, or overwrite endpoints exist by design.
+
+    1.1 (phase 1): ingest and seal accept client_ref (the release-order
+    number) + attempt_no. client_ref + target_path + attempt_no is the
+    idempotency key and is NOT bound to the token; a higher attempt_no
+    supersedes the older session (its writes then answer 409
+    session_superseded, a lower attempt_no answers 409 attempt_superseded).
+    Sessions do not survive a relay restart: on 404 session_not_found
+    rebuild with attempt_no+1 (staging is cleared at start). Tokens with
+    the publish scope must carry allowed_ips.
+
+    Seal guard (overall design v1.5): ingesting a NEW version into a
+    sealed type layer opens an append unseal window by itself; the
+    versions and loose root files present at that moment stay locked
+    (409 version_locked), a sealed version is never overwritten (409
+    version_sealed). Reseal checks the locked content against its
+    pre-unseal digests; a mismatch, a layer being sealed, or a layer in
+    "needs attention" answers 409 layer_needs_attention on ingest and
+    seal, and the version status reports needs_attention / sealing
+    instead of any older pipeline state.
 servers:
   - url: /
 security:
@@ -39,6 +58,15 @@ components:
           type: string
           minLength: 64
           maxLength: 64
+    ClientRef:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+      description: Release-order number; carried into the relay audit for reconciliation.
+      example: DEMO-REL-001
+    AttemptNo:
+      type: integer
+      minimum: 1
+      description: Required with client_ref. Increase by 1 on every redo of the same sub-version.
     IngestCreateRequest:
       type: object
       required: [target_path, files]
@@ -48,6 +76,11 @@ components:
           example: DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44
         idempotency_key:
           type: string
+          description: Legacy token-bound idempotency key (use client_ref + attempt_no instead).
+        client_ref:
+          $ref: '#/components/schemas/ClientRef'
+        attempt_no:
+          $ref: '#/components/schemas/AttemptNo'
         files:
           type: array
           items:
@@ -63,10 +96,32 @@ components:
           type: boolean
           default: false
           description: When true, runs N9-08 one-click publish (seal -> precheck -> upload -> reconcile).
+        folders:
+          type: array
+          items:
+            type: string
+          description: Optional, only with a 3-level layer path. The version folders this publish pushes (the whole layer is still sealed). A publish=true call is answered with an existing pipeline only when it covers the same folder set and finished after the layer's current seal (or is still running).
+        client_ref:
+          $ref: '#/components/schemas/ClientRef'
+        attempt_no:
+          $ref: '#/components/schemas/AttemptNo'
+    StatusResponse:
+      type: object
+      required: [version, api_version, active_downloads, max_streams]
+      properties:
+        version:
+          type: string
+        api_version:
+          type: string
+          example: "1.1"
+        active_downloads:
+          type: integer
+        max_streams:
+          type: integer
 paths:
   /api/v1/ingest:
     post:
-      summary: Create an ingest session (scope: ingest)
+      summary: "Create an ingest session (scope: ingest)"
       requestBody:
         required: true
         content:
@@ -82,13 +137,15 @@ paths:
           description: Unauthorized (missing/invalid/expired/revoked token)
         "403":
           description: Forbidden (IP denied or insufficient scope)
+        "400":
+          description: Invalid target, file list, or client_ref/attempt_no
         "409":
-          description: Conflict (target already sealed or same-name file with different content)
+          description: Conflict (version_sealed, version_locked, layer_needs_attention, same-name file with different content, or attempt_superseded)
         "429":
           description: Per-token concurrent ingest limit exceeded
   /api/v1/ingest/{id}/files/{file...}:
     put:
-      summary: Stream-upload one file in an ingest session with optional resume (scope: ingest)
+      summary: "Stream-upload one file in an ingest session with optional resume (scope: ingest)"
       parameters:
         - name: id
           in: path
@@ -114,10 +171,12 @@ paths:
         "403":
           description: Forbidden
         "404":
-          description: Session or manifest file not found
+          description: Session (session_not_found, e.g. after a relay restart) or manifest file not found
+        "409":
+          description: Session closed or session_superseded
   /api/v1/ingest/{id}/complete:
     post:
-      summary: Verify all uploaded file SHA-256 hashes and commit into target version (scope: ingest)
+      summary: "Verify all uploaded file SHA-256 hashes and commit into target version (scope: ingest)"
       parameters:
         - name: id
           in: path
@@ -127,13 +186,15 @@ paths:
       responses:
         "200":
           description: Ingested
+        "404":
+          description: session_not_found
         "409":
-          description: Target layer sealed before commit
+          description: Target layer sealed before commit, or session_superseded
         "422":
           description: SHA-256 or size mismatch
   /api/v1/seal:
     post:
-      summary: Seal a version/layer (scope: seal) and optionally run N9-08 one-click publish (requires scopes: seal + publish; missing either returns 403)
+      summary: "Seal a version/layer (scope: seal) and optionally run N9-08 one-click publish (requires scopes: seal + publish; missing either returns 403)"
       requestBody:
         required: true
         content:
@@ -142,16 +203,18 @@ paths:
               $ref: '#/components/schemas/SealRequest'
       responses:
         "200":
-          description: Sealed or already sealed (publish=false; D1 idempotent: returns current status with already_sealed=true instead of 409)
+          description: "Sealed or already sealed (publish=false; D1 idempotent: returns current status with already_sealed=true instead of 409)"
         "202":
-          description: Publish pipeline started or already active/published (publish=true; D1 idempotent: skips re-seal on already-sealed versions)
+          description: "Publish pipeline started or already active/published (publish=true; D1 idempotent: skips re-seal on already-sealed versions)"
         "401":
           description: Unauthorized
+        "400":
+          description: Invalid path, folders[] (invalid_folders / folder_not_found), or client_ref/attempt_no
         "403":
-          description: Forbidden (missing seal scope, or missing publish scope when publish=true)
+          description: Forbidden (missing seal scope, missing publish scope when publish=true, or publish_requires_ip)
   /api/v1/versions/{rest...}:
     get:
-      summary: Query version/layer status, manifest SHA-256, diff summary, and JFrog state (scope: read)
+      summary: "Query version/layer status, manifest SHA-256, diff summary, and JFrog state (scope: read)"
       parameters:
         - name: rest
           in: path
@@ -160,14 +223,14 @@ paths:
             type: string
       responses:
         "200":
-          description: Version status
+          description: Version status; for a 4-level version path also `folder`, that version folder's own JFrog status (status_key / status_text)
         "401":
           description: Unauthorized
         "403":
           description: Forbidden
   /api/v1/jobs/{id}:
     get:
-      summary: Poll seal/publish job status by job_id (scope: read)
+      summary: "Poll seal/publish job status by job_id (scope: read)"
       parameters:
         - name: id
           in: path
@@ -179,3 +242,17 @@ paths:
           description: Job status
         "404":
           description: Job not found
+  /api/v1/status:
+    get:
+      summary: "Relay version, API contract version, and download load (scope: read)"
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden
