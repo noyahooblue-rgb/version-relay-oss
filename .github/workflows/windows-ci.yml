@@ -441,6 +441,12 @@ jobs:
               if (-not (Test-Path (Join-Path $latestBak $inc))) { throw "whitelisted $inc missing from backup!" }
             }
             Write-Host "SCENARIO 1 WHITELIST/EXCLUSION PASS"
+            # rc5 §12.3: the new exe migrated diff\state.json into <data_dir>\vr.db,
+            # kept a migrate-backup-* copy and left state.json in place.
+            if (-not (Test-Path "$dataDir\vr.db")) { throw "rc5: vr.db not created by the migration" }
+            if (-not (Get-ChildItem $dataDir -Directory -Filter "migrate-backup-*")) { throw "rc5: migrate-backup-* missing" }
+            if (-not (Test-Path "$dataDir\diff\state.json")) { throw "rc5: state.json removed by the migration" }
+            Write-Host "SCENARIO 1 RC5 MIGRATION PASS"
 
             Write-Host "=== SERVICE SCENARIO 3: 回退.bat default service mode (new -> old, post-upgrade audit/seal warning + exe-only) ==="
             Start-Sleep -Seconds 2
@@ -460,6 +466,12 @@ jobs:
             $snaps = Get-ChildItem $appDir -Directory -Filter "pre-rollback-snapshot-*"
             if ($snaps.Count -lt 1) { throw "pre-rollback-snapshot-* missing!" }
             if (Test-Path (Join-Path $snaps[0].FullName "data\trash")) { throw "trash leaked into pre-rollback snapshot!" }
+            # rc5 §12.4: 回退.bat exported vr.db back to diff\state.json with the new
+            # exe before swapping, and kept vr.db renamed (never deleted).
+            if (($rbOut -join "`n") -notmatch "vr.db 已导出为") { throw "rc5: 回退.bat did not export vr.db" }
+            if (-not (Get-ChildItem $dataDir -File -Filter "vr.db.rolled-back-*")) { throw "rc5: vr.db not kept as vr.db.rolled-back-*" }
+            $st = Get-Content -Raw "$dataDir\diff\state.json" | ConvertFrom-Json
+            if ($null -eq $st.snapshots -and $null -eq $st.next_seq) { throw "rc5: exported state.json is not the legacy format" }
             Write-Host "SCENARIO 3 SERVICE ROLLBACK PASS"
 
             Write-Host "=== SERVICE SCENARIO 5: 升级.bat auto-rollback on broken exe start failure (real sc start fail -> restore old) ==="

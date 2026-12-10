@@ -216,7 +216,7 @@ if errorlevel 1 (
     exit /b 1
 )
 if exist "%DATA_DIR%" (
-    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json) do (
+    for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json vr.db vr.db-wal) do (
         if exist "%DATA_DIR%\%%F" (
             copy /Y "%DATA_DIR%\%%F" "%SNAP_DIR%\data\%%F" >> "%LOG_FILE%" 2>&1
             if errorlevel 1 (
@@ -270,6 +270,43 @@ call :stop_runtime
 if errorlevel 1 (
     call :log "[ERROR] 停止服务失败，回退中止。"
     exit /b 1
+)
+
+REM ============================================================================
+REM Step 2.5（rc5 §12.4）：比对数据库 vr.db 导出为旧版 diff\state.json
+REM   服务已停，用当前（新版）exe 的 export-legacy 导出；成功后把 vr.db 改名留存
+REM   （不删除），这样以后再升级会从 state.json 重新迁移，不会丢掉旧版运行期间的比对数据。
+REM   导出失败：用 migrate-backup-* 里升级前的 state.json，并醒目提示。
+REM ============================================================================
+if exist "%DATA_DIR%\vr.db" (
+    call :log "[2.5/4] 检测到比对数据库 vr.db，导出为旧版 diff\state.json ..."
+    "%EXE_CUR%" export-legacy -config "%CFG_FILE%" >> "%LOG_FILE%" 2>&1
+    if errorlevel 1 (
+        set "MIG_BAK="
+        for /f "delims=" %%B in ('dir /b /ad /o-n "%DATA_DIR%\migrate-backup-*" 2^>nul') do if not defined MIG_BAK set "MIG_BAK=%%B"
+        call :log "********************************************************************"
+        call :log "  [*** 醒目警示：vr.db 导出失败 ***]"
+        if defined MIG_BAK (
+            copy /Y "%DATA_DIR%\!MIG_BAK!\state.json" "%DATA_DIR%\diff\state.json" >> "%LOG_FILE%" 2>&1
+            if errorlevel 1 (
+                call :log "  [ERROR] 用升级前备份恢复 state.json 也失败，回退中止（旧 exe 尚未换回）。"
+                call :log "********************************************************************"
+                exit /b 1
+            )
+            attrib -R "%DATA_DIR%\diff\state.json" >> "%LOG_FILE%" 2>&1
+            call :log "  已改用升级前备份 !MIG_BAK!\state.json。"
+        ) else (
+            call :log "  没有找到 migrate-backup-* 升级前备份，旧版将看不到比对快照列表。"
+        )
+        call :log "  升级后新增的比对数据将丢失（文件与封版不受影响）。"
+        call :log "********************************************************************"
+    ) else (
+        call :log "      vr.db 已导出为 diff\state.json。"
+    )
+    for %%S in ("" "-wal" "-shm") do (
+        if exist "%DATA_DIR%\vr.db%%~S" ren "%DATA_DIR%\vr.db%%~S" "vr.db%%~S.rolled-back-%TS%" >> "%LOG_FILE%" 2>&1
+    )
+    call :log "      vr.db 已改名留存为 vr.db.rolled-back-%TS%（未删除）。"
 )
 
 REM ============================================================================
