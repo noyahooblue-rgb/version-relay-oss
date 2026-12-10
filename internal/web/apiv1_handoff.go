@@ -172,6 +172,9 @@ func (s *Server) handleAPIV1IngestClaim(w http.ResponseWriter, r *http.Request) 
 	fi, lerr := os.Lstat(stageFile)
 	nlink, v, reparse, ierr := handoffLinkInfo(stageFile)
 	if lerr != nil || ierr != nil || !fi.Mode().IsRegular() || reparse || nlink != 1 || v != vol || fi.Size() != fspec.Size {
+		// The platform hands files over read-only; on Windows a read-only
+		// file cannot be deleted until that attribute is cleared.
+		_ = os.Chmod(stageFile, 0o644)
 		_ = os.Remove(stageFile)
 		s.auditAPIV1(rec, r, targetPath+"/"+fileRel+" handoff="+handRel, http.StatusUnprocessableEntity, 0)
 		writeV1Error(w, http.StatusUnprocessableEntity, "handoff_rejected", "交接文件在移入时被替换或改动，已丢弃，请重新交接")
