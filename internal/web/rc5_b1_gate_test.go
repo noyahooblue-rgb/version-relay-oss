@@ -265,6 +265,31 @@ func TestRC5StaticGatesNegativeControl(t *testing.T) {
 	}
 }
 
+// antigravity P2-1 (PR #4 review, 12-10): the three gate bypasses.
+func TestRC5StaticGatesBypasses(t *testing.T) {
+	dir := t.TempDir()
+	plant := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant("tokens.css", ":root { --line: #ccc; }\n")
+	plant("multi.css", ".a { color: var(\n  --nope-multi\n); }\n")
+	plant("ghost.css", "/* --ghost: removed */\n.b { color: var(--ghost); }\n")
+	plant("ghost.js", "console.log(\"--ghost2: missing\");\nel.style.color = \"var(--ghost2)\";\n")
+	plant("single.html", "<i style='padding:0; border:1px solid red'></i>\n")
+
+	vars := strings.Join(cssVarViolations(filepath.Join(dir, "tokens.css"), dir), "\n")
+	for _, want := range []string{"multi.css:1: undefined CSS variable --nope-multi", "ghost.css:2: undefined CSS variable --ghost", "ghost.js:2: undefined CSS variable --ghost2"} {
+		if !strings.Contains(vars, want) {
+			t.Errorf("css var gate missed %q; got:\n%s", want, vars)
+		}
+	}
+	if inl := strings.Join(inlineVisualStyleViolations(dir), "\n"); !strings.Contains(inl, "single.html:1") {
+		t.Errorf("single-quoted style attribute not checked; got:\n%s", inl)
+	}
+}
+
 // §1.2 / §1.4-1: every page with a topbar renders exactly ONE global
 // search box, and it sits inside the topbar; the in-page filter stays
 // in the list card header and reads 「筛选本页」.

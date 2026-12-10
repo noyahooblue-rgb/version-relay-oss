@@ -214,6 +214,7 @@ type layerTree struct {
 // trash area never lives under the storage root, and upload temp
 // files live in the data dir, so neither can appear here.
 func (s *Store) collectLayer(abs string) (*layerTree, error) {
+	s.layerWalks.Add(1)
 	tree := &layerTree{Folders: map[string][]ManifestEntry{}}
 	des, err := os.ReadDir(abs)
 	if err != nil {
