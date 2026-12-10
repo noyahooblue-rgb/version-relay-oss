@@ -54,6 +54,11 @@ type FileRecord struct {
 	HasBlob         bool   `json:"has_blob,omitempty"`
 	IsOwnClass      bool   `json:"is_own_class,omitempty"`
 	IsThirdPartyJar bool   `json:"is_third_party_jar,omitempty"`
+	// rc5 §11.3: an entry of a third-party jar is taken from the zip
+	// central directory only (never decompressed). SHA256 then holds
+	// "crc32:<hex>" so older readers still see a change as a change.
+	CDOnly bool   `json:"cd_only,omitempty"`
+	CRC32  uint32 `json:"crc32,omitempty"`
 }
 
 // SnapshotMeta is the lightweight metadata stored in state.json for fast listing.

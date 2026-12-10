@@ -99,6 +99,15 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 	if kind == "" {
 		kind = "manual"
 	}
+	rep := s.compareSnapshots(oldSnap, newSnap, kind)
+	if err := s.saveReport(rep); err != nil {
+		return nil, err
+	}
+	return rep, nil
+}
+
+// compareSnapshots builds the report without saving it.
+func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Report {
 
 	oldMap := make(map[string]FileRecord, len(oldSnap.Files))
 	for _, f := range oldSnap.Files {
@@ -239,10 +248,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 		SQLLegacy:      sqlLegacy,
 		SummaryText:    summary,
 	}
-	if err := s.saveReport(rep); err != nil {
-		return nil, err
-	}
-	return rep, nil
+	return rep
 }
 
 func (s *Store) saveReport(rep *Report) error {
