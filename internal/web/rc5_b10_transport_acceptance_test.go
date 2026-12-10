@@ -180,3 +180,46 @@ func TestB10BannerAllTopBarPagesAuditOnce(t *testing.T) {
 		t.Fatalf("audit entries after repeat restart = %d, want 1", n)
 	}
 }
+
+// Criterion 10, Claude #460 expectations 2 and 3: a cured fallback
+// audits http->cli -> http once; removing the config audits
+// http -> cli once; repeat restarts in either state add nothing.
+func TestB10AuditStateTransitions(t *testing.T) {
+	root, dataDir := b10Dirs(t)
+	// Fallback (conf missing): one audit.
+	srv := b10ServerOn(t, root, dataDir, "http", "")
+	if n := b10AuditCount(t, srv); n != 1 {
+		t.Fatalf("fallback audit = %d, want 1", n)
+	}
+	srv.Close()
+	// Cured (good conf): one more audit, transport on.
+	srv = b10ServerOn(t, root, dataDir, "http", b10GoodConf)
+	if !srv.pathB.Load() {
+		t.Fatal("transport not on after conf cured")
+	}
+	if n := b10AuditCount(t, srv); n != 2 {
+		t.Fatalf("cured audit total = %d, want 2", n)
+	}
+	srv.Close()
+	// Repeat restart cured: no new audit.
+	srv = b10ServerOn(t, root, dataDir, "http", b10GoodConf)
+	if n := b10AuditCount(t, srv); n != 2 {
+		t.Fatalf("repeat cured audit total = %d, want 2", n)
+	}
+	srv.Close()
+	// Config removed: one more audit, transport off, no banner.
+	srv = b10ServerOn(t, root, dataDir, "", "")
+	if srv.pathB.Load() {
+		t.Fatal("transport still on after config removed")
+	}
+	if n := b10AuditCount(t, srv); n != 3 {
+		t.Fatalf("config-removed audit total = %d, want 3", n)
+	}
+	srv.Close()
+	// Repeat restart off: no new audit.
+	srv = b10ServerOn(t, root, dataDir, "", "")
+	defer srv.Close()
+	if n := b10AuditCount(t, srv); n != 3 {
+		t.Fatalf("repeat off audit total = %d, want 3", n)
+	}
+}
