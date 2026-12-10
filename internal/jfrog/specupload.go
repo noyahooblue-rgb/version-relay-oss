@@ -1,0 +1,420 @@
+package jfrog
+
+// rc5 §16.1 Path A: one `jfrog rt upload --spec=<file> --threads=4
+// --retries=3` per folder instead of one jfrog.exe per file. The spec
+// lists only the files the pre-transfer re-check found missing, each
+// with an explicit source and target and "flat": "true"; no wildcard,
+// regexp or overwrite material (ValidateUploadSpec). Files whose path
+// holds a character the CLI's pattern handling treats specially stay
+// on the per-file path.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SpecThreads / SpecRetries are the CLI flags of a spec upload (v1
+// 1.39.7: `rt upload` accepts --spec, --threads, --retries).
+const (
+	SpecThreads = 4
+	SpecRetries = 3
+)
+
+// SpecEntry is one generated file spec line.
+type SpecEntry struct {
+	Pattern string `json:"pattern"`
+	Target  string `json:"target"`
+	Flat    string `json:"flat"`
+}
+
+// BuildUploadSpec renders the spec JSON for entries (flat forced).
+func BuildUploadSpec(entries []SpecEntry) ([]byte, error) {
+	files := make([]SpecEntry, len(entries))
+	for i, e := range entries {
+		e.Flat = "true"
+		files[i] = e
+	}
+	data, err := json.MarshalIndent(struct {
+		Files []SpecEntry `json:"files"`
+	}{files}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateUploadSpec(data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// uploadingLinePrefix is the v1 CLI's INFO line at the start of each
+// file transfer ("[Info] [Thread N] Uploading artifact: <local path>").
+const uploadingLinePrefix = "Uploading artifact:"
+
+// lineTap forwards complete stderr lines to fn and keeps a capped copy.
+type lineTap struct {
+	mu   sync.Mutex
+	cap  *cappedWriter
+	part []byte
+	fn   func(line string)
+}
+
+func (w *lineTap) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, _ = w.cap.Write(p)
+	w.part = append(w.part, p...)
+	for {
+		i := strings.IndexByte(string(w.part), '\n')
+		if i < 0 {
+			break
+		}
+		line := strings.TrimRight(string(w.part[:i]), "\r")
+		w.part = w.part[i+1:]
+		if w.fn != nil {
+			w.fn(line)
+		}
+	}
+	if len(w.part) > 64<<10 {
+		w.part = w.part[len(w.part)-(64<<10):]
+	}
+	return len(p), nil
+}
+
+// UploadSpec runs one spec upload. onLine receives every stderr log
+// line (the per-file "Uploading artifact: <local path>" start line and
+// "[Thread N] Artifactory response: 403 …" refusals ride there) (heartbeat only: with 4 threads a start is
+// not a completion; the post-upload snapshot decides what landed). The
+// spec file is validated as read from disk right before the exec.
+func (c *Client) UploadSpec(ctx context.Context, specPath, dir string, onLine func(line string)) (string, error) {
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		return "", fmt.Errorf("读取上传清单失败: %w", err)
+	}
+	if err := ValidateUploadSpec(data); err != nil {
+		return "", err
+	}
+	args := c.withServer("rt", "upload", "--spec="+specPath,
+		fmt.Sprintf("--threads=%d", SpecThreads), fmt.Sprintf("--retries=%d", SpecRetries))
+	if err := validateSpecUploadArgs(args); err != nil {
+		return "", err
+	}
+	cmd := c.cmd(ctx, dir, args...)
+	// INFO level for this call only: the per-file "Uploading
+	// artifact" line is the heartbeat. It rides stderr; stdout keeps
+	// the JSON summary.
+	cmd.Env = append(cmd.Env, "JFROG_CLI_LOG_LEVEL=INFO")
+	var stdout strings.Builder
+	tap := &lineTap{cap: &cappedWriter{cap: stderrCap}, fn: func(line string) {
+		if onLine != nil {
+			onLine(line)
+		}
+	}}
+	cmd.Stdout = &stdout
+	cmd.Stderr = tap
+	runErr := cmd.Run()
+	text := strings.TrimRight(stdout.String(), "\n")
+	if runErr != nil {
+		tail := strings.TrimRight(tap.cap.String(), "\n")
+		if tail == "" {
+			tail = text
+		}
+		return text, fmt.Errorf("jfrog rt upload（批量）执行失败: %w（输出: %s）",
+			runErr, tailText(errorOutput(c.scrubText(tail)), 800))
+	}
+	return text, nil
+}
+
+// writeSpecFile writes data to a fresh file under dir and returns its
+// path; the caller removes it (a local scratch file, never remote).
+func writeSpecFile(dir, name string, data []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, name+"-*.json")
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(f, strings.NewReader(string(data))); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return filepath.Clean(f.Name()), nil
+}
+
+// maxSpecTimeout caps the timeout of one spec upload call.
+const maxSpecTimeout = 24 * time.Hour
+
+// specStopSettle bounds the read-only query that records what landed
+// when a stop interrupts a batch (the stop itself is already done:
+// the CLI process tree was killed with the task context).
+const specStopSettle = 5 * time.Second
+
+// threadTag extracts "[Thread N]" from a CLI log line ("" if none).
+func threadTag(line string) string {
+	i := strings.Index(line, "[Thread ")
+	if i < 0 {
+		return ""
+	}
+	j := strings.IndexByte(line[i:], ']')
+	if j < 0 {
+		return ""
+	}
+	return line[i : i+j+1]
+}
+
+// batchOutcome is what uploadBatch hands back to processFolder.
+type batchOutcome struct {
+	rest    []string               // still to upload one by one
+	settled map[string]remoteEntry // fresh post-batch snapshot (reusable as the verification when rest is empty)
+	res     pfResult
+	final   bool // folder (or task) decided; processFolder returns res
+}
+
+// uploadBatch is the Path A step of processFolder. It uploads the
+// spec-safe files of missing in one CLI call, then settles every one
+// of them against a FRESH remote snapshot: equal triple = uploaded;
+// present but different = the folder is intercepted (someone placed a
+// same-named file; never overwritten); absent = handed back, with the
+// spec-unsafe files, to the per-file loop (which keeps its retries and
+// 403 rule).
+func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderResult, missing []string, manifest map[string]fileCheck) batchOutcome {
+	var batch []string
+	var entries []SpecEntry
+	byLocal := map[string]string{}
+	for _, rel := range missing {
+		src := filepath.Join(folderAbs, filepath.FromSlash(rel))
+		target := fr.TargetPrefix + rel
+		if SpecSafePath(src) && SpecSafePath(target) {
+			batch = append(batch, rel)
+			entries = append(entries, SpecEntry{Pattern: src, Target: target})
+			byLocal[specLocalKey(src)] = rel
+		}
+	}
+	if len(batch) < 2 {
+		return batchOutcome{rest: missing}
+	}
+	data, err := BuildUploadSpec(entries)
+	if err != nil {
+		m.logTask(id, "批量上传清单未通过校验，改为逐个上传："+err.Error())
+		return batchOutcome{rest: missing}
+	}
+	specPath, err := writeSpecFile(filepath.Join(m.dir, "specs"), id, data)
+	if err != nil {
+		m.logTask(id, "批量上传清单写入失败，改为逐个上传："+err.Error())
+		return batchOutcome{rest: missing}
+	}
+	defer os.Remove(specPath)
+
+	m.logTask(id, fmt.Sprintf("文件夹 %s：%d 个文件批量上传（--threads=%d --retries=%d），其余 %d 个逐个上传",
+		fr.Name, len(batch), SpecThreads, SpecRetries, len(missing)-len(batch)))
+	// Heartbeat (§16.1: files done / total, no byte progress): a
+	// CLI thread starting its next file has finished its previous
+	// one. It is display only; the snapshot below decides.
+	var mu sync.Mutex
+	started, finished := 0, 0
+	current := map[string]string{} // CLI thread tag -> rel in flight
+	refused := map[string]bool{}   // rel answered "403 Forbidden"
+	onLine := func(line string) {
+		tag := threadTag(line)
+		i := strings.Index(line, uploadingLinePrefix)
+		if i < 0 {
+			if tag != "" && explicit403Forbidden(line) {
+				mu.Lock()
+				if rel := current[tag]; rel != "" {
+					refused[rel] = true
+				}
+				mu.Unlock()
+			}
+			return
+		}
+		rel, ok := byLocal[specLocalKey(strings.TrimSpace(line[i+len(uploadingLinePrefix):]))]
+		mu.Lock()
+		started++
+		if tag != "" {
+			if _, busy := current[tag]; busy {
+				finished++
+			}
+			current[tag] = rel
+		}
+		st, fin := started, finished
+		mu.Unlock()
+		m.mutateMemory(id, func(t *Task) {
+			r := &t.Folders[idx]
+			r.BatchTotal, r.BatchStarted, r.BatchDone = len(batch), st, fin
+			if ok {
+				r.CurrentFile = rel
+				r.CurrentFileSize = fileSizeOf(t, fr.Name+"/"+rel)
+				r.CurrentFileAttempt = 1
+				r.CurrentFileStartedAt = time.Now()
+			}
+		})
+	}
+	m.mutateMemory(id, func(t *Task) {
+		r := &t.Folders[idx]
+		r.BatchTotal, r.BatchStarted, r.BatchDone = len(batch), 0, 0
+	})
+	timeout := m.UploadTimeout * time.Duration(len(batch))
+	if timeout <= 0 || timeout > maxSpecTimeout {
+		timeout = maxSpecTimeout
+	}
+	start := time.Now()
+	ctx, cancel := m.taskCallCtx(id, timeout)
+	_, upErr := m.cli.UploadSpec(ctx, specPath, folderAbs, onLine)
+	cancel()
+	end := time.Now()
+	if m.aborted() {
+		return batchOutcome{res: pfShutdown, final: true}
+	}
+
+	landed := map[string]bool{}
+	markLanded := func(remote map[string]remoteEntry) (diff []string) {
+		for _, rel := range batch {
+			re, ok := remote[rel]
+			switch {
+			case ok && tripleEqual(manifest[rel], re):
+				landed[rel] = true
+			case ok:
+				diff = append(diff, rel)
+			}
+		}
+		m.mutate(id, func(t *Task) {
+			r := &t.Folders[idx]
+			for i := range t.Files {
+				f := &t.Files[i]
+				rel := strings.TrimPrefix(f.Rel, fr.Name+"/")
+				if f.Sub != fr.Name || f.State != FilePending || !landed[rel] {
+					continue
+				}
+				if refused[rel] {
+					// PUT refused (403) yet the identical file is
+					// there: already present, as on the per-file
+					// path (§5).
+					f.State = FileSkipped
+					f.Attempts = 1
+					r.Skipped++
+					r.DoneBytes += f.Size
+					t.DoneBytes += f.Size
+					m.logLocked(t, fmt.Sprintf("文件 %s 上传被拒（403）后重查远端三项比对一致，按已存在计", f.Rel))
+					continue
+				}
+				f.State = FileUploaded
+				setTransferWindow(f, start, end)
+				f.SentBytes = f.Size
+				f.Attempts = 1
+				r.Uploaded++
+				r.DoneBytes += f.Size
+				t.DoneBytes += f.Size
+			}
+			r.BatchStarted, r.BatchDone, r.BatchTotal = 0, 0, 0
+			r.CurrentFile = ""
+		})
+		return diff
+	}
+
+	if m.stopRequested(id) {
+		// The CLI and its process tree are gone (task context
+		// cancelled); an interrupted PUT leaves no artifact.
+		// Record what did land with one bounded read-only query
+		// so the folder reads 已停止（可续传） truthfully; if it
+		// fails, the resume pre-check finds it instead.
+		sctx, scancel := context.WithTimeout(m.ctx, specStopSettle)
+		remote, serr := m.snapshotFolder(sctx, fr.TargetPrefix)
+		scancel()
+		if serr == nil && !m.aborted() {
+			markLanded(remote)
+		}
+		if m.aborted() {
+			return batchOutcome{res: pfShutdown, final: true}
+		}
+		return batchOutcome{res: pfStopped, final: true}
+	}
+
+	sctx, scancel := m.taskCallCtx(id, m.SearchTimeout)
+	remote, serr := m.snapshotFolder(sctx, fr.TargetPrefix)
+	scancel()
+	if m.aborted() {
+		return batchOutcome{res: pfShutdown, final: true}
+	}
+	if m.stopRequested(id) {
+		return batchOutcome{res: pfStopped, final: true}
+	}
+	if serr != nil {
+		m.setFolderOutcome(id, idx, OutcomeUndetermined,
+			"批量上传后查询远端失败，无法判定（不判上传成功）: "+serr.Error(),
+			func(r *FolderResult) {
+				if tail := searchErrTail(serr); tail != "" {
+					r.Detail = m.scrubDetail(tail)
+				}
+			})
+		return batchOutcome{res: pfDone, final: true}
+	}
+	if diff := markLanded(remote); len(diff) > 0 {
+		local := map[string]fileCheck{}
+		rem := map[string]remoteEntry{}
+		names := make([]string, 0, len(diff))
+		for i, rel := range diff {
+			local[rel] = manifest[rel]
+			rem[rel] = remote[rel]
+			if i < 5 {
+				names = append(names, fr.Name+"/"+rel)
+			} else if i == 5 {
+				names = append(names, fmt.Sprintf("等 %d 个", len(diff)))
+			}
+		}
+		cls := remoteClass{State: ClassBlocked, Different: diff, local: local, remote: rem}
+		m.setBlockedReason(id, idx, cls,
+			fmt.Sprintf("远端已存在同名文件，已拒绝覆盖：%s 的远端内容与本地不一致，已拦截不上传；%s",
+				strings.Join(names, "、"), blockedNote))
+		return batchOutcome{res: pfDone, final: true}
+	}
+	var rest []string
+	for _, rel := range missing {
+		if !landed[rel] {
+			rest = append(rest, rel)
+		}
+	}
+	if upErr != nil || len(rest) > 0 {
+		msg := fmt.Sprintf("文件夹 %s：批量上传完成 %d/%d", fr.Name, len(landed), len(batch))
+		if upErr != nil {
+			msg += "（CLI 报错：" + m.scrubDetail(upErr.Error()) + "）"
+		}
+		if len(rest) > 0 {
+			msg += fmt.Sprintf("，剩余 %d 个逐个上传", len(rest))
+		}
+		m.logTask(id, msg)
+	}
+	out := batchOutcome{rest: rest, res: pfDone}
+	if len(rest) == 0 {
+		out.settled = remote
+	}
+	return out
+}
+
+// specLocalKey normalizes a local path for matching the CLI's
+// "Uploading artifact" line back to a file (case-insensitive on
+// Windows, separators unified).
+func specLocalKey(p string) string {
+	p = filepath.ToSlash(filepath.Clean(p))
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// logTask appends one line to the task log.
+func (m *Manager) logTask(id, line string) {
+	m.mutate(id, func(t *Task) { m.logLocked(t, m.scrubDetail(line)) })
+}
