@@ -179,12 +179,13 @@ func TestRC5B7aFallbackReread(t *testing.T) {
 // must not leak the background streamHash goroutine.
 func TestRC5B7aInitErrorNoGoroutineLeak(t *testing.T) {
 	m, _, _ := newMgr(t)
-	// Make tmpDir read-only so FreeSpace succeeds and os.OpenFile in Init
-	// fails deterministically right after newStreamHash().
-	if err := os.Chmod(m.tmpDir, 0o555); err != nil {
+	// Point tmpDir to a subpath under an existing regular file so Init
+	// fails deterministically under Linux (including root) and Windows.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(m.tmpDir, 0o755) })
+	m.tmpDir = filepath.Join(blocker, "sub")
 	runtime.GC()
 	time.Sleep(10 * time.Millisecond)
 	before := runtime.NumGoroutine()
@@ -192,7 +193,7 @@ func TestRC5B7aInitErrorNoGoroutineLeak(t *testing.T) {
 	for i := 0; i < attempts; i++ {
 		_, err := m.Init("alice", fmt.Sprintf("DEMO-演示项目/DEMO/正式版本/V1/fail-%d.bin", i), 1024, shaOf([]byte("x")), 4096, "")
 		if err == nil {
-			t.Fatalf("attempt %d: expected Init error when tmpDir removed", i)
+			t.Fatalf("attempt %d: expected Init error when tmpDir is under a regular file", i)
 		}
 	}
 	runtime.GC()
