@@ -11,6 +11,7 @@ import (
 	"crypto/sha1"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -44,6 +45,14 @@ type b7Sink struct {
 
 func (s *b7Sink) put(rel, abs string, h Digests) { s.rel, s.abs, s.h = rel, abs, h; s.calls++ }
 
+// b7SameFile compares paths by identity: on Windows the temp root
+// can come back in short (8.3) or long form.
+func b7SameFile(a, b string) bool {
+	fa, err1 := os.Stat(a)
+	fb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
+}
+
 func TestRC5B7aInOrderNoReread(t *testing.T) {
 	m, root, _ := newMgr(t)
 	sink := &b7Sink{}
@@ -59,8 +68,7 @@ func TestRC5B7aInOrderNoReread(t *testing.T) {
 		t.Fatalf("in-order upload read the file again %d time(s)", *rereads)
 	}
 	want := Digests{SHA256: shaOf(content), SHA1: fmt.Sprintf("%x", sha1.Sum(content)), MD5: fmt.Sprintf("%x", md5.Sum(content))}
-	if sink.calls != 1 || sink.h != want || sink.rel != target ||
-		sink.abs != filepath.Join(root, filepath.FromSlash(target)) {
+	if sink.calls != 1 || sink.h != want || sink.rel != target || !b7SameFile(sink.abs, filepath.Join(root, filepath.FromSlash(target))) {
 		t.Fatalf("hash sink got %+v (%d calls), want %+v for %s", sink, sink.calls, want, target)
 	}
 }
