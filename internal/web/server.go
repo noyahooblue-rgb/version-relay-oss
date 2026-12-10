@@ -334,6 +334,11 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// orphan chain baselines dropped at startup (P2), and capture any
 	// layer sealed while new comparisons were paused.
 	s.auditDiffMigration()
+	// rc5 §2.2(3) keep reason 5: the version folder is still there.
+	s.diffs.SetFolderExists(func(rel string) bool {
+		_, fi, _, err := s.resolveRel(rel)
+		return err == nil && fi.IsDir()
+	})
 
 	// §14.3 restart rule: reservations live in memory only, so a
 	// restart has already cleared them all. Plain log line, not an
@@ -410,6 +415,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.instanceLock = lk
 	built = true
 	go s.cleanupLoop()
+	go s.diffs.RunRetention()
 	return s, nil
 }
 
@@ -533,6 +539,9 @@ func (s *Server) cleanupLoop() {
 			}
 			s.sessions.Purge(now)
 			s.flushRejectAgg()
+			// rc5 §2.2(4): recompute keep reasons, recycle snapshots past
+			// the grace period (also run once at start, below).
+			s.diffs.RunRetention()
 			// §14.3: reservations idle past the configured window
 			// are released and their upload sessions aborted (the
 			// upload manager removes their temp files).

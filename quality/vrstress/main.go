@@ -739,6 +739,27 @@ func snapshotFiles(data string) int {
 	return len(m)
 }
 
+func canaries(data string, n int) []string {
+	m, _ := filepath.Glob(filepath.Join(data, "diff", "snapshots", "*.json.gz"))
+	if len(m) <= n {
+		return m
+	}
+	out := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, m[i*len(m)/n])
+	}
+	return out
+}
+
+func anyGone(paths []string) bool {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func recycledCount(dbPath string) (int, int, error) {
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
 	if err != nil {
@@ -804,14 +825,17 @@ func gcKill(args []string) error {
 		if err != nil {
 			return err
 		}
-		// Kill once files start disappearing (or after a short random wait).
+		// Kill as soon as the pass starts removing files. A full Glob of
+		// 1500 files is too slow to catch a fast disk, so watch a few
+		// canary files spread over the list and kill on the first one
+		// that is gone (or after a timeout if nothing moves).
+		canary := canaries(data, 48)
 		start := time.Now()
-		limit := 50*time.Millisecond + randDur(400*time.Millisecond)
-		for time.Since(start) < limit {
-			if snapshotFiles(data) < before && randDur(10) < 3 {
+		for time.Since(start) < 20*time.Second {
+			if anyGone(canary) {
 				break
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(200 * time.Microsecond)
 		}
 		kill(cmd)
 		after := snapshotFiles(data)

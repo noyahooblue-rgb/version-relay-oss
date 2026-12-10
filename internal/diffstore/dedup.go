@@ -191,7 +191,7 @@ func (s *Store) ListSnapshotsAll(chainKey string, includeSuperseded bool) []Snap
 	defer s.mu.RUnlock()
 	out := make([]SnapshotMeta, 0, len(s.state.Snapshots))
 	for _, m := range s.state.Snapshots {
-		if (chainKey != "" && m.ChainKey != chainKey) || (m.Superseded && !includeSuperseded) {
+		if (chainKey != "" && m.ChainKey != chainKey) || ((m.Superseded || recycled(m)) && !includeSuperseded) {
 			continue
 		}
 		out = append(out, m)
@@ -258,7 +258,7 @@ func (s *Store) sameNameBaselineLocked(snap SnapshotMeta) (SnapshotMeta, bool) {
 		if m.VersionRel != snap.VersionRel || m.ID == snap.ID || m.Seq > snap.Seq {
 			continue
 		}
-		if m.SourceDeletedAt == 0 && !m.Superseded {
+		if (m.SourceDeletedAt == 0 && !m.Superseded) || recycled(m) {
 			continue
 		}
 		if !found || m.Seq > best.Seq {

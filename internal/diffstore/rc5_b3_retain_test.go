@@ -269,3 +269,33 @@ func TestRC5B3FsckAfterRecycle(t *testing.T) {
 		t.Fatal("fsck did not notice a missing blob of a live snapshot")
 	}
 }
+
+// Found by vrstress gckill: a pass killed after its metadata save but
+// before the files are removed left the files of recycled rows behind
+// for good, because the next pass recycled nothing new and skipped GC.
+func TestRC5B3LeftoverFilesAfterKill(t *testing.T) {
+	s, clk := b3RetainStore(t)
+	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	raw, err := os.ReadFile(s.snapshotPath(g1.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RunRetention()
+	clk.t = clk.t.Add(8 * 24 * time.Hour)
+	s.RunRetention()
+	if metaByID(s, g1.ID).RetainState != "recycled" {
+		t.Fatal("B44.01 not recycled")
+	}
+	// Simulate the kill: the row says recycled, the file is still there.
+	if err := os.WriteFile(s.snapshotPath(g1.ID), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := s.RunRetention()
+	if r.Recycled != 0 {
+		t.Fatalf("recycled %d new snapshots, want 0", r.Recycled)
+	}
+	if _, err := os.Stat(s.snapshotPath(g1.ID)); !os.IsNotExist(err) {
+		t.Fatal("leftover file of a recycled row not removed by the next pass")
+	}
+}

@@ -169,10 +169,10 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 	ch := s.chrome(r)
 	data := struct {
 		pageChrome
-		ReportID       string
-		CanViewSQL     bool
-		CanManageDiff  bool
-		DiffPaused     string
+		ReportID      string
+		CanViewSQL    bool
+		CanManageDiff bool
+		DiffPaused    string
 	}{
 		pageChrome:    ch,
 		ReportID:      reportID,
@@ -211,10 +211,13 @@ func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
 		rep = &cp
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"report":      rep,
-		"can_sql":     canSQL,
-		"sql_count":   len(rep.SQLChanges),
-		"space":       s.diffs.SpaceSummary(),
+		"report":  rep,
+		"can_sql": canSQL,
+		// rc5 §2.2(4): the report stays readable after its snapshots
+		// are recycled, but no new comparison can start from them.
+		"snapshot_recycled": s.diffs.ReportSnapshotsRecycled(rep),
+		"sql_count":         len(rep.SQLChanges),
+		"space":             s.diffs.SpaceSummary(),
 	})
 }
 
@@ -494,7 +497,7 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var cfg diffstore.Config
+	cfg := s.diffs.Config() // fields the form does not send keep their value
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&cfg); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
@@ -503,9 +506,9 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
 		return
 	}
-	_, _ = s.diffs.EnforceRetention()
+	s.diffs.RunRetention()
 	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
-		fmt.Sprintf("prefixes=%s max_bytes=%d", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes))
+		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config": s.diffs.Config(),
 		"space":  s.diffs.SpaceSummary(),
