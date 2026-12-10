@@ -117,6 +117,9 @@
           <label>可回收宽限（天）
             <input type="number" id="inp-cfg-grace" class="input" min="0" max="365" step="1">
           </label>
+          <label title="命中的包只做文件级比对，不进 SQL 清单；逗号分隔，* 匹配任意字符，不分大小写">SQL 清单排除包
+            <input type="text" id="inp-cfg-sqlexcl" class="input" placeholder="database-*.zip">
+          </label>
           <button type="button" class="btn btn-primary" id="btn-save-diff-cfg">保存规则</button>
         </div>
       </div>

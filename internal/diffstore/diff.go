@@ -202,13 +202,17 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 	sort.Slice(modified, func(i, j int) bool { return modified[i].Path < modified[j].Path })
 	sort.Slice(thirdParty, func(i, j int) bool { return thirdParty[i].Path < thirdParty[j].Path })
 
-	// rc5 §4.3: a baseline captured under older SQL rules has no
-	// statement identities; its SQL list is not compared (batch 4b
-	// re-extracts it from the stored mapper blobs).
-	var sqlChanges, sqlDDL []SQLChange
-	sqlLegacy := oldSnap.Meta.SQLVersion < SQLRulesVersion || newSnap.Meta.SQLVersion < SQLRulesVersion
-	if !sqlLegacy {
-		sqlChanges, sqlDDL = DiffSQL(oldSnap.SQLEntries, newSnap.SQLEntries)
+	// rc5 §4.3(8): a side captured under older SQL rules is re-extracted
+	// from its stored mapper blobs; SQLLegacy says only that something
+	// could not be recovered.
+	oldSQL, oldOK := s.sqlEntriesOf(oldSnap)
+	newSQL, newOK := s.sqlEntriesOf(newSnap)
+	sqlLegacy := !oldOK || !newOK
+	sqlChanges, sqlDDL := DiffSQL(oldSQL, newSQL)
+	sqlPartial := len(newSnap.SQLUnscanned)+len(oldSnap.SQLUnscanned) > 0
+	summary := FormatCardSummary(len(added), len(modified), len(deleted), len(sqlChanges))
+	if sqlPartial || sqlLegacy {
+		summary += "（SQL 部分未扫描）"
 	}
 
 	rep := &Report{
@@ -223,12 +227,12 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 		ThirdPartyJars: thirdParty,
 		SQLChanges:     sqlChanges,
 		SQLDDLChanges:  sqlDDL,
-		SQLModules:     sqlModules(newSnap.SQLEntries),
+		SQLModules:     sqlModules(newSQL),
 		SQLUnparsable:  newSnap.SQLUnparsable,
 		SQLUnscanned:   newSnap.SQLUnscanned,
-		SQLPartial:     len(newSnap.SQLUnscanned)+len(oldSnap.SQLUnscanned) > 0,
+		SQLPartial:     sqlPartial,
 		SQLLegacy:      sqlLegacy,
-		SummaryText:    FormatCardSummary(len(added), len(modified), len(deleted), len(sqlChanges)),
+		SummaryText:    summary,
 	}
 	if err := s.saveReport(rep); err != nil {
 		return nil, err
