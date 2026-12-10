@@ -111,3 +111,33 @@ func TestRC5B2RetryReconcilesLegacyChains(t *testing.T) {
 		t.Fatalf("dropped baselines after retry = %+v, want the orphan", dropped)
 	}
 }
+
+// Found by quality/vrstress concurrent: a legacy state.json whose lists
+// are present but empty ("snapshots": [], e.g. after retention removed
+// every snapshot) must migrate, not fail verification forever.
+func TestRC5B2MigratesEmptyLegacyLists(t *testing.T) {
+	for _, raw := range []string{
+		`{"next_seq":1,"snapshots":[],"chain_baselines":{},"cards":{}}`,
+		`{"next_seq":7,"snapshots":null}`,
+		`{}`,
+	} {
+		dataDir := t.TempDir()
+		diffDir := filepath.Join(dataDir, "diff")
+		_ = os.MkdirAll(diffDir, 0o755)
+		if err := os.WriteFile(filepath.Join(diffDir, "state.json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(diffDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deg, why := s.Degraded()
+		s.Close()
+		if deg {
+			t.Errorf("%s: degraded: %s", raw, why)
+		}
+		if _, err := os.Stat(filepath.Join(dataDir, "vr.db")); err != nil {
+			t.Errorf("%s: vr.db not created: %v", raw, err)
+		}
+	}
+}
