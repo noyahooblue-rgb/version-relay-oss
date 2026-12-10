@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
 	"version-relay/internal/store"
 )
@@ -118,6 +119,11 @@ type Store struct {
 	// afterHashHook runs after the hash pass, before the manifest is
 	// final (rc5 §11.2 tests: change files between the two passes).
 	afterHashHook func()
+
+	// cache, when set, serves digests of files whose identity has not
+	// changed since they were hashed (rc5 §11.2), and is filled by
+	// every seal pass.
+	cache *hashcache.Cache
 
 	mu    sync.Mutex // serializes record file writes
 	locks *keyedMutex

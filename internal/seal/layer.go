@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"version-relay/internal/atomicfile"
@@ -199,6 +198,9 @@ type ManifestEntry struct {
 	SHA1 string
 	MD5  string
 	Abs  string // filesystem path (not serialized)
+	// ident is the file's identity recorded around its seal hash
+	// (rc5 §11.2, not serialized).
+	ident hashcache.Identity
 }
 
 // layerTree is one full collection pass over a type layer.
@@ -338,8 +340,6 @@ func (s *Store) collectLayer(abs string) (*layerTree, error) {
 func hashTree(tree *layerTree, onFile func(size int64)) error {
 	hash := func(list []ManifestEntry) error {
 		for i := range list {
-			sealReadHook(list[i].Abs)
-			contentReads.Add(1)
 			sum, sha1Hex, md5Hex, err := hashman.HashFileMulti(list[i].Abs)
 			if err != nil {
 				return fmt.Errorf("计算 %s 的哈希失败: %w", list[i].Rel, err)
@@ -955,7 +955,8 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		return fail(fmt.Errorf("%w: %s", ErrNoVersionFolders, rel))
 	}
 	// P6 progress (see SealLayerBy): denominator = the collected
-	// file count; both hash passes report through onFile.
+	// file count; the one content pass reports through onFile
+	// (rc5 §11.2: the second pass reads no contents).
 	var onFile func(size int64)
 	if progress != nil {
 		total := len(tree.Root)
@@ -966,7 +967,7 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		hashed := 0
 		onFile = func(size int64) {
 			hashed++
-			done := hashed / 2
+			done := hashed
 			if done > total {
 				done = total
 			}
@@ -976,7 +977,9 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	if s.hashHook != nil {
 		s.hashHook()
 	}
-	if err := hashTree(tree, onFile); err != nil {
+	// rc5 §11.2: one content pass, each file opened without write
+	// sharing and its identity recorded around the hash.
+	if err := s.hashTreeOnce(rel, tree, onFile); err != nil {
 		return fail(err)
 	}
 	text := hashman.Render(manifestPairs(tree))
@@ -994,16 +997,12 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		os.Remove(tmpAbs)
 		return fail(fmt.Errorf("落位封版清单失败: %w", err))
 	}
-	// Second pass: the tree must not have changed while hashing.
-	tree2, err := s.collectLayer(abs)
-	if err != nil {
+	// Second pass (rc5 §11.2): re-walk the layer without reading
+	// contents; the file set must be the same and every file's
+	// identity unchanged (a file without a real change time is read
+	// again instead).
+	if err := s.recheckTree(abs, tree); err != nil {
 		return fail(err)
-	}
-	if err := hashTree(tree2, onFile); err != nil {
-		return fail(err)
-	}
-	if hashman.Render(manifestPairs(tree2)) != text {
-		return fail(fmt.Errorf("封版复核不一致：文件集合或内容在封版期间发生变化，请重试"))
 	}
 
 	folders, rootDigest, fileCount, totalSize := summarize(tree)
@@ -1047,15 +1046,15 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		ManifestSHA: rec.ManifestSHA256, FolderCount: len(folders), FileCount: fileCount,
 	})
 
-	for _, list := range tree.Folders {
+	for name, list := range tree.Folders {
 		for _, e := range list {
-			if err := setReadOnly(e.Abs, true); err != nil {
+			if err := s.setReadOnlyKeep(e.Abs, rel+"/"+name+"/"+e.Rel, true); err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s 设置只读失败: %v", e.Rel, err))
 			}
 		}
 	}
 	for _, e := range tree.Root {
-		if err := setReadOnly(e.Abs, true); err != nil {
+		if err := s.setReadOnlyKeep(e.Abs, rel+"/"+e.Rel, true); err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s 设置只读失败: %v", e.Rel, err))
 		}
 	}
@@ -1089,13 +1088,13 @@ func (s *Store) UnsealLayerBy(rel string, op users.Operator) error {
 	}
 	if abs, err := s.resolveLayerDir(rel); err == nil {
 		if tree, err := s.collectLayer(abs); err == nil {
-			for _, list := range tree.Folders {
+			for name, list := range tree.Folders {
 				for _, e := range list {
-					_ = setReadOnly(e.Abs, false)
+					_ = s.setReadOnlyKeep(e.Abs, rel+"/"+name+"/"+e.Rel, false)
 				}
 			}
 			for _, e := range tree.Root {
-				_ = setReadOnly(e.Abs, false)
+				_ = s.setReadOnlyKeep(e.Abs, rel+"/"+e.Rel, false)
 			}
 		}
 	}
@@ -1379,15 +1378,3 @@ func (s *Store) ReconcileStartup() (int, error) {
 	}
 	return n, nil
 }
-
-// rc5 batch 7b red stubs.
-var sealReadHook = func(abs string) {}
-
-var contentReads atomic.Int64
-
-// ContentReads counts file content reads made by seal passes.
-func ContentReads() int64 { return contentReads.Load() }
-
-func (s *Store) SetHashCache(c *hashcache.Cache) {}
-
-func (s *Store) SetAfterHashHook(f func()) { s.afterHashHook = f }

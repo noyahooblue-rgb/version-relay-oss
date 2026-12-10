@@ -11,9 +11,11 @@
 //
 // Trust boundary (§6.4/§6.5, stated plainly): a file whose content
 // changed while every key field stayed identical would defeat this
-// cache. That is accepted for the display/on-demand layer only — the
-// seal and verify paths never consult this cache; they always recompute
-// in full.
+// cache. That was first accepted for the display/on-demand layer only.
+// rc5 §11.2 lets the seal take a file's digests from here too, but only
+// through LookupID with a real change time (identity.go) and with the
+// seal's own second-pass identity check; "校验完整性" (VerifyLayer)
+// still recomputes everything.
 //
 // One concrete way every field can stay identical on Windows: the
 // change stamp is the NTFS ChangeTime, whose values come from the
