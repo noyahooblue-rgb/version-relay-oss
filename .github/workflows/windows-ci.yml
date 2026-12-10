@@ -199,7 +199,14 @@ jobs:
           if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
           $env:PYTHONUTF8 = "1"
           python acceptance/rc5_acceptance.py --exe (Resolve-Path .\version-relay.exe) --host $runnerIP --scale ci --repo-root . --work (Join-Path $env:RUNNER_TEMP "vr-acceptance") --out-json acceptance-results.json
-          if ($LASTEXITCODE -ne 0) { throw "Atlas acceptance failed ($LASTEXITCODE); see raw numbers above" }
+          $code = $LASTEXITCODE
+          if (Test-Path acceptance-results.json) {
+            "## Atlas acceptance results" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            '```json' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            Get-Content acceptance-results.json | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          }
+          if ($code -ne 0) { throw "Atlas acceptance failed ($code); see raw numbers above" }
 
       - name: Upload Atlas acceptance results
         if: always()
