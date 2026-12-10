@@ -49,9 +49,24 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 	if err != nil {
 		return
 	}
+	layerRel = strings.Trim(strings.ReplaceAll(layerRel, "\\", "/"), "/")
+	// rc5 §3.2: a version whose current snapshot already matches the
+	// seal record's folder digest (same rules) is neither captured
+	// again nor has its card recomputed.
+	digests := map[string]string{}
+	if s.seals != nil {
+		if rec := s.seals.LayerStatus(layerRel).Record; rec != nil {
+			for _, fd := range rec.Folders {
+				digests[fd.Name] = fd.Digest
+			}
+		}
+	}
 	var folders []string
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			if s.diffs.Reusable(layerRel+"/"+e.Name(), digests[e.Name()]) {
+				continue
+			}
 			folders = append(folders, e.Name())
 		}
 	}
@@ -60,7 +75,6 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 	}
 
 	// Immediately mark each folder's card as "pending" ("比对中") before spawning async work.
-	layerRel = strings.Trim(strings.ReplaceAll(layerRel, "\\", "/"), "/")
 	for _, name := range folders {
 		verRel := layerRel + "/" + name
 		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
@@ -75,7 +89,7 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 		for _, name := range folders {
 			verRel := layerRel + "/" + name
 			verAbs := filepath.Join(abs, name)
-			s.captureAndDiffVersionFolder(verRel, verAbs)
+			s.captureAndDiffVersionFolderDigest(verRel, verAbs, digests[name])
 		}
 	}()
 }
@@ -84,8 +98,15 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 // runs automatic chain comparison (plus formal-vs-last-feature comparison when
 // applicable), updating its N9-07 card summary.
 func (s *Server) captureAndDiffVersionFolder(verRel, verAbs string) {
+	s.captureAndDiffVersionFolderDigest(verRel, verAbs, "")
+}
+
+// captureAndDiffVersionFolderDigest is captureAndDiffVersionFolder with
+// the seal record's folder digest (empty: computed while capturing).
+func (s *Server) captureAndDiffVersionFolderDigest(verRel, verAbs, digest string) {
 	_, _, _, verName := diffstore.ParseLayerFromVersionRel(verRel)
-	snap, err := s.diffs.CaptureFolder(verRel, verAbs, "seal")
+	// Reuse was ruled out above; capture, keeping the seal digest.
+	snap, _, err := s.diffs.CaptureFolderDigest(verRel, verAbs, "seal", digest)
 	if err != nil {
 		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
 			VersionRel:  verRel,
@@ -119,6 +140,10 @@ func (s *Server) captureAndDiffVersionFolder(verRel, verAbs string) {
 			cs.DeletedCount = len(rep.Deleted)
 			cs.SQLChangeCount = len(rep.SQLChanges)
 			cs.SummaryText = rep.SummaryText
+			if prev.VersionRel == snap.Meta.VersionRel {
+				// §2.2(5): compared with the earlier upload of the same name.
+				cs.SummaryText = "比上一次上传的同名版本：" + rep.SummaryText
+			}
 		}
 	}
 
@@ -249,8 +274,27 @@ func (s *Server) handleDiffSnapshotsAPI(w http.ResponseWriter, r *http.Request) 
 	if _, ok := s.guardFeatureRead(w, r, access.FeatureDiff, "diff-snapshots", false); !ok {
 		return
 	}
+	// rc5 §3.2: current snapshots only (one per version); system
+	// administrators may add include_superseded=1 to investigate. Each
+	// entry names its default baseline (v1.6 rules) for "与…比对".
+	all := r.URL.Query().Get("include_superseded") == "1" && s.chrome(r).IsAdmin
+	type item struct {
+		diffstore.SnapshotMeta
+		DefaultBaselineID string `json:"default_baseline_id,omitempty"`
+	}
+	list := s.diffs.ListSnapshotsAll(chain, all)
+	out := make([]item, 0, len(list))
+	for _, m := range list {
+		it := item{SnapshotMeta: m}
+		if !m.Superseded {
+			if prev, ok := s.diffs.FindPreviousInChain(m); ok {
+				it.DefaultBaselineID = prev.ID
+			}
+		}
+		out = append(out, it)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"snapshots": s.diffs.ListSnapshots(chain),
+		"snapshots": out,
 		"space":     s.diffs.SpaceSummary(),
 	})
 }
@@ -497,6 +541,11 @@ func (s *Server) auditDiffMigration() {
 	for _, db := range s.diffs.TakeDroppedBaselines() {
 		s.auditOp("system", "-", "比对基线迁移清理", db.OldKey,
 			"丢弃孤儿手动基线 baseline="+db.BaselineID+"（"+db.Reason+"）")
+	}
+	// rc5 §3.2 one-time merge of duplicate snapshots per version.
+	if n := s.diffs.TakeSupersededByMerge(); n > 0 {
+		s.auditOp("system", "-", "比对快照归并", "diff",
+			fmt.Sprintf("同一版本的重复快照 %d 份已标为“已被替代”（文件未删除，按保留规则回收）", n))
 	}
 	for _, layer := range s.diffs.TakePausedLayers() {
 		s.auditOp("system", "-", "比对数据补拍", layer, "迁移暂停期间封版的类型层，补拍快照并比对")

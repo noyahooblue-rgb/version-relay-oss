@@ -61,6 +61,15 @@ func generateBothSampleVersions(t *testing.T, dstDir string) (oldDir, newDir, ex
 		expectedMD
 }
 
+func renameSampleOld(t *testing.T, oldDir string) string {
+	t.Helper()
+	dst := filepath.Join(filepath.Dir(oldDir), "DEMO-G-APP_V01.1Y_B44.00")
+	if err := os.Rename(oldDir, dst); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
 func parseExpectedDiffFile(t *testing.T, mdPath string) (added, deleted, modified []string) {
 	t.Helper()
 	raw, err := os.ReadFile(mdPath)
@@ -169,10 +178,11 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 		t.Fatal(err)
 	}
 	oldDir, newDir, mdPath := generateBothSampleVersions(t, layerAbs)
+	oldDir = renameSampleOld(t, oldDir) // rc5 §2.3-7 build order, see renameSampleOld
 	expAdded, expDeleted, expModified := parseExpectedDiffFile(t, mdPath)
 
 	// Capture B44.10 first (old), then B44.01 (new) on the same feature chain (v1.6: same batch + same subversion).
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.10"
+	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)
@@ -421,8 +431,12 @@ func TestN9_06_SQLChangeListAllSourcesAndNormalization(t *testing.T) {
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRel))
 	_ = os.MkdirAll(layerAbs, 0o755)
 	oldDir, newDir, _ := generateBothSampleVersions(t, layerAbs)
+	// rc5 §2.3-7: feature baselines follow the build number, so the
+	// sample's "old" folder (named B44.10) must carry a lower build
+	// than the "new" B44.01 to stay its baseline.
+	oldDir = renameSampleOld(t, oldDir)
 
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.10"
+	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)
@@ -476,8 +490,12 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRel))
 	_ = os.MkdirAll(layerAbs, 0o755)
 	oldDir, newDir, _ := generateBothSampleVersions(t, layerAbs)
+	// rc5 §2.3-7: feature baselines follow the build number, so the
+	// sample's "old" folder (named B44.10) must carry a lower build
+	// than the "new" B44.01 to stay its baseline.
+	oldDir = renameSampleOld(t, oldDir)
 
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.10"
+	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)

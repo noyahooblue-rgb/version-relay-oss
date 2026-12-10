@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
-	"database/sql"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,9 +74,17 @@ type SnapshotMeta struct {
 	ProductionBy  string `json:"production_by,omitempty"`
 	ProductionAt  int64  `json:"production_at,omitempty"`
 	FileCount     int    `json:"file_count"`
-	DeltaBytes    int64  `json:"delta_bytes"`     // new deduplicated bytes written on disk for this snapshot
-	SnapshotBytes int64  `json:"snapshot_bytes"`  // size of snapshots/<id>.json.gz
+	DeltaBytes    int64  `json:"delta_bytes"`    // new deduplicated bytes written on disk for this snapshot
+	SnapshotBytes int64  `json:"snapshot_bytes"` // size of snapshots/<id>.json.gz
 	BlobRefs      int    `json:"blob_refs"`
+
+	// rc5 §3.2 reuse fingerprint and §2.2 state.
+	ContentDigest   string `json:"content_digest,omitempty"`  // §1.9 folder digest
+	SQLVersion      int    `json:"sql_version,omitempty"`     // SQLRulesVersion at capture
+	SQLConfigHash   string `json:"sql_config_hash,omitempty"` // Config.RulesHash at capture
+	Superseded      bool   `json:"superseded,omitempty"`      // a newer snapshot of the same folder exists
+	SourceDeletedAt int64  `json:"source_deleted_at,omitempty"`
+	ResealedAt      int64  `json:"resealed_at,omitempty"` // last seal that reused this snapshot
 }
 
 // Snapshot is the full persisted snapshot stored in snapshots/<id>.json.gz.
@@ -147,6 +155,7 @@ type Store struct {
 	cfg              Config
 	state            storeState
 	droppedBaselines []DroppedBaseline
+	mergedSuperseded int
 
 	// rc5 §12 persistence (dbstate.go): db is <data_dir>/vr.db; nil
 	// only for the legacy JSON backend (tests) or when degraded.
@@ -189,6 +198,7 @@ func openStore(dir string, shouldYield func() bool, reconcileHook func(), opts .
 		s.openBackend()
 	}
 	if !s.degraded {
+		s.mergeDuplicates()
 		s.ReconcileLegacyChains()
 	}
 	return s, nil
@@ -436,6 +446,13 @@ func (s *Store) LoadSnapshot(id string) (*Snapshot, error) {
 // CaptureFolder captures a deduplicated snapshot of a version folder on disk.
 // Source is "seal" or "baseline_upload".
 func (s *Store) CaptureFolder(versionRel, absDir, source string) (*Snapshot, error) {
+	return s.captureFolder(versionRel, absDir, source, "")
+}
+
+// captureFolder captures unconditionally; digest, when known (seal
+// record), is stored as the content digest instead of the one computed
+// from the captured files.
+func (s *Store) captureFolder(versionRel, absDir, source, digest string) (*Snapshot, error) {
 	if s.isDegraded() {
 		return nil, ErrDiffPaused
 	}
@@ -451,8 +468,10 @@ func (s *Store) CaptureFolder(versionRel, absDir, source string) (*Snapshot, err
 	}
 
 	c := &snapCapturer{
-		store: s,
-		cfg:   cfg,
+		store:      s,
+		cfg:        cfg,
+		fromFolder: true,
+		digest:     digest,
 	}
 
 	err := filepath.WalkDir(absDir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -568,24 +587,32 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 
 	now := time.Now()
 	meta := SnapshotMeta{
-		ID:           newShortID(),
-		VersionRel:   strings.Trim(strings.ReplaceAll(versionRel, "\\", "/"), "/"),
-		VersionName:  versionName,
-		Project:      project,
-		Batch:        batch,
-		LayerType:    layerType,
-		Region:       parsed.Region,
-		App:          parsed.App,
-		SubVersion:   parsed.SubVersion,
-		ChainKey:     chainKey,
-		Unrecognized: parsed.Unrecognized,
-		CreatedAt:    now.Unix(),
-		SealedAt:     now.UnixNano(),
-		Seq:          seq,
-		Source:       source,
-		FileCount:    len(c.files),
-		DeltaBytes:   c.deltaBytes,
-		BlobRefs:     c.blobRefs,
+		ID:            newShortID(),
+		VersionRel:    strings.Trim(strings.ReplaceAll(versionRel, "\\", "/"), "/"),
+		VersionName:   versionName,
+		Project:       project,
+		Batch:         batch,
+		LayerType:     layerType,
+		Region:        parsed.Region,
+		App:           parsed.App,
+		SubVersion:    parsed.SubVersion,
+		ChainKey:      chainKey,
+		Unrecognized:  parsed.Unrecognized,
+		CreatedAt:     now.Unix(),
+		SealedAt:      now.UnixNano(),
+		Seq:           seq,
+		Source:        source,
+		FileCount:     len(c.files),
+		DeltaBytes:    c.deltaBytes,
+		BlobRefs:      c.blobRefs,
+		SQLVersion:    SQLRulesVersion,
+		SQLConfigHash: c.cfg.RulesHash(),
+	}
+	if c.fromFolder {
+		meta.ContentDigest = c.digest
+		if meta.ContentDigest == "" {
+			meta.ContentDigest = digestOfRecords(c.files)
+		}
 	}
 	snap := &Snapshot{
 		Meta:       meta,
@@ -600,6 +627,7 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 	snap.Meta.DeltaBytes += snapBytes
 
 	s.mu.Lock()
+	s.supersedeLocked(snap.Meta.VersionRel, snap.Meta.ID)
 	s.state.Snapshots = append(s.state.Snapshots, snap.Meta)
 	if err := s.saveStateLocked(); err != nil {
 		s.mu.Unlock()
@@ -619,6 +647,8 @@ type snapCapturer struct {
 	sqlEntries []SQLEntry
 	deltaBytes int64
 	blobRefs   int
+	fromFolder bool   // captured from a version folder on disk
+	digest     string // seal-record folder digest, if known
 }
 
 func isZipExt(name string) bool {
@@ -855,7 +885,7 @@ func (s *Store) ListSnapshots(chainKey string) []SnapshotMeta {
 	defer s.mu.RUnlock()
 	out := make([]SnapshotMeta, 0, len(s.state.Snapshots))
 	for _, m := range s.state.Snapshots {
-		if chainKey != "" && m.ChainKey != chainKey {
+		if (chainKey != "" && m.ChainKey != chainKey) || m.Superseded {
 			continue
 		}
 		out = append(out, m)
@@ -925,7 +955,7 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 	found := false
 	if snap.LayerType == "正式版本" {
 		for _, m := range s.state.Snapshots {
-			if m.ID == snap.ID || m.VersionRel == snap.VersionRel {
+			if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded {
 				continue
 			}
 			if m.Unrecognized || m.LayerType != "正式版本" {
@@ -946,24 +976,36 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 				found = true
 			}
 		}
-		return prev, found
+		if found {
+			return prev, true
+		}
+		return s.sameNameBaselineLocked(snap)
 	}
 
+	// Feature releases: the previous BUILD of the same batch and
+	// sub-version (B44.9 < B44.10), not the previous capture (§2.2(5)).
+	keys := s.buildKeysLocked()
+	me := keys[snap.VersionRel]
 	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.VersionRel == snap.VersionRel {
+		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded {
 			continue
 		}
 		if m.Unrecognized || m.ChainKey != snap.ChainKey || m.Batch != snap.Batch || !sameSubVersion(m, snap) {
 			continue
 		}
-		if m.Seq < snap.Seq {
-			if !found || m.Seq > prev.Seq {
-				prev = m
-				found = true
-			}
+		k := keys[m.VersionRel]
+		if !k.less(me) {
+			continue
+		}
+		if !found || keys[prev.VersionRel].less(k) {
+			prev = m
+			found = true
 		}
 	}
-	return prev, found
+	if found {
+		return prev, true
+	}
+	return s.sameNameBaselineLocked(snap)
 }
 
 // FindLastFeatureInBatch finds the latest "功能版本" snapshot in the same project+batch
@@ -977,7 +1019,7 @@ func (s *Store) FindLastFeatureInBatch(snap SnapshotMeta) (SnapshotMeta, bool) {
 	var best SnapshotMeta
 	found := false
 	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.Unrecognized {
+		if m.ID == snap.ID || m.Unrecognized || m.Superseded {
 			continue
 		}
 		if m.Project == snap.Project && m.Batch == snap.Batch && m.LayerType == "功能版本" {
