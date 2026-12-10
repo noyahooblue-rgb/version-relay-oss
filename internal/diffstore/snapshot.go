@@ -160,18 +160,18 @@ type DroppedBaseline struct {
 
 // Store manages snapshots, content-addressed blobs, reports, chains, and card summaries.
 type Store struct {
-	dir           string
-	shouldYield   func() bool
-	workSem       chan struct{}
-	yields        atomic.Int64
+	dir         string
+	shouldYield func() bool
+	workSem     chan struct{}
+	yields      atomic.Int64
 	// rc5 §4.4-10: mapper parse-cache counters.
 	sqlCacheHits   atomic.Int64
 	sqlCacheMisses atomic.Int64
 	sqlMemMu       sync.Mutex
 	sqlMem         map[string]*sqlMemEntry
 	sqlMemBytes    int64
-	reconcileWG   sync.WaitGroup
-	reconcileHook func() // test-only hook invoked inside background reconcile before Compare
+	reconcileWG    sync.WaitGroup
+	reconcileHook  func() // test-only hook invoked inside background reconcile before Compare
 
 	mu               sync.RWMutex
 	cfg              Config

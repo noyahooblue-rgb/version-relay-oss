@@ -158,7 +158,7 @@ func (s *Store) Create(spec CreateSpec) (Record, string, error) {
 		return Record{}, "", errors.New("令牌名称不能为空")
 	}
 	if len(spec.Scopes) == 0 {
-		return Record{}, "", errors.New("至少需要选择一项权限（ingest / seal / read）")
+		return Record{}, "", errors.New("至少需要选择一项权限（ingest / seal / publish / read）")
 	}
 	seen := make(map[string]bool)
 	var scopes []string
@@ -188,6 +188,12 @@ func (s *Store) Create(spec CreateSpec) (Record, string, error) {
 			return Record{}, "", fmt.Errorf("无效 IP %q", raw)
 		}
 		ips = append(ips, raw)
+	}
+
+	// Overall design phase 1: a publish token (it can start a push to
+	// JFrog) must be pinned to its source addresses.
+	if seen[ScopePublish] && len(ips) == 0 {
+		return Record{}, "", errors.New("含 publish（可触发推送 JFrog）权限的令牌必须填写允许的来源 IP 或网段")
 	}
 
 	ttl := spec.TTLDays
@@ -304,6 +310,10 @@ func (s *Store) Verify(plaintext, clientIP, requiredScope string) (*Record, stri
 	}
 	if requiredScope != "" && !hasScope(rec.Scopes, requiredScope) {
 		return &cp, "scope_denied", http.StatusForbidden
+	}
+	if requiredScope == ScopePublish && len(rec.AllowedIPs) == 0 {
+		// A publish token created before the rule above.
+		return &cp, "publish_requires_ip", http.StatusForbidden
 	}
 	rec.LastUsedAt = now
 	return &cp, "", http.StatusOK
