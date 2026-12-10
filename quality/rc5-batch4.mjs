@@ -55,6 +55,23 @@ if (card) {
   await page.screenshot({ path: (process.env.SMOKE_OUT || ".") + "/rc5-b4-sql-tab.png", fullPage: true }).catch(() => {});
 }
 
+// §4.3(1): the excluded-packages rule is a setting on the page.
+await page.goto(base + "/diff", { waitUntil: "networkidle" });
+const exclSel = "#inp-cfg-sqlexcl";
+const hasExcl = (await page.$(exclSel)) !== null;
+check(hasExcl, "SQL 清单排除包 setting on the page");
+if (hasExcl) {
+  check((await page.inputValue(exclSel)).includes("database-*.zip"), "default exclude rule database-*.zip shown");
+  await page.fill(exclSel, "database-*.zip, demo-ddl-*.jar");
+  await page.click("#btn-save-diff-cfg");
+  await page.waitForTimeout(400);
+  await page.reload({ waitUntil: "networkidle" });
+  check((await page.inputValue(exclSel)).includes("demo-ddl-*.jar"), "exclude rule saved and shown after reload");
+  await page.fill(exclSel, "database-*.zip");
+  await page.click("#btn-save-diff-cfg");
+  await page.waitForTimeout(400);
+}
+
 for (const l of ok) console.log("PASS " + l);
 for (const l of fails) console.log("FAIL " + l);
 console.log(`${ok.length} passed, ${fails.length} failed`);
