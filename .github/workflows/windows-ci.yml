@@ -205,7 +205,7 @@ jobs:
           Get-Content acceptance.log
           # Surface B4/write-probe raw lines as annotations (readable
           # without admin log access) for the qm7zsdrk report.
-          Get-Content acceptance.log | Where-Object { $_ -match '^(B4 |\[(PASS|FAIL)\] B4|\[(PASS|FAIL)\] B7 windows write)' } | ForEach-Object { Write-Host "::notice title=AtlasAcceptance::$_" }
+          Get-Content acceptance.log | Where-Object { $_ -match '^(B4 |write_probe |\[(PASS|FAIL)\] B4|\[(PASS|FAIL)\] B7 windows write)' } | ForEach-Object { Write-Host "::notice title=AtlasAcceptance::$_" }
           if (Test-Path acceptance-results.json) {
             "## Atlas acceptance results" | Out-File -Append $env:GITHUB_STEP_SUMMARY
             '```json' | Out-File -Append $env:GITHUB_STEP_SUMMARY

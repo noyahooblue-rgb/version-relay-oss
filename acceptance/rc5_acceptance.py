@@ -69,6 +69,7 @@ USER, PASS = "accadmin", "Acc-Pass-2026-42!"
 HOT_LAYER = "DEMO-ACC/DEMO-HOT/正式版本"
 BIG_LAYER = "DEMO-ACC/DEMO-BIG/正式版本"
 SEAL_LAYER = "DEMO-ACC/DEMO-SEALX/正式版本"
+PROBE_LAYER = "DEMO-ACC/DEMO-PROBE/正式版本"
 TAMPER_LAYER = "DEMO-ACC/DEMO-TAMPER/正式版本"
 UP_LAYER = "DEMO-ACC/DEMO-UP/正式版本"
 SAMPLE_LAYER = "DEMO-ACC/DEMO-SAMPLE/正式版本"
@@ -588,6 +589,80 @@ def concurrent_downloads(c, rel, streams, each_bytes):
             "errors": errors}
 
 
+def check_write_probe_2gib(c, srv):
+    """#447 deterministic write-refusal probe: one >=2 GiB
+    incompressible file, so hashing holds it open (FILE_SHARE_READ
+    only) for seconds. Poll seal status; while running, repeatedly
+    open the file 'r+b' (no write) until winerror 32. Anything else
+    (seal finishes first, only winerror 5 from the read-only bit
+    after sealing) is a FAIL, never a pass."""
+    if platform.system() != "Windows":
+        note("B7 windows write during seal refused (2GiB probe)",
+             "NOT_COVERED on non-Windows (POSIX has no sharing modes)")
+        return
+    ver = "DEMO-G-PROBE_V01.1Y_B001.01"
+    d = srv.root / PROBE_LAYER / ver
+    d.mkdir(parents=True)
+    target = d / "probe-2gib.bin"
+    size = 2 << 30
+    t0 = time.perf_counter()
+    with open(target, "wb") as f:
+        left = size
+        while left > 0:
+            blk = os.urandom(min(8 << 20, left))
+            f.write(blk)
+            left -= len(blk)
+    print(f"write_probe fixture {size} bytes written in "
+          f"{time.perf_counter()-t0:.2f}s", flush=True)
+    code, task, _ = c.post_json("/api/seal", {"path": PROBE_LAYER})
+    if code != 202:
+        record("B7 windows write during seal refused (2GiB probe)", False,
+               f"seal HTTP {code} {task}")
+        return
+    attempts, refused_at, last = 0, None, {}
+    t0 = time.perf_counter()
+    while True:
+        code, st, _ = c.post_json("/api/seal/status",
+                                  {"task_id": task["task_id"]})
+        if code != 200:
+            record("B7 windows write during seal refused (2GiB probe)",
+                   False, f"seal status HTTP {code} {st}")
+            return
+        last = {k: st.get(k) for k in
+                ("state", "progress_done", "progress_total", "file_count")}
+        if st["state"] != "running":
+            break
+        attempts += 1
+        try:
+            f = open(target, "r+b")
+            f.close()
+        except OSError as e:
+            if getattr(e, "winerror", None) == 32:
+                refused_at = round(time.perf_counter() - t0, 3)
+                break
+        if time.perf_counter() - t0 > 1800:
+            break
+    # Drain the seal to a terminal state either way.
+    while last.get("state") == "running":
+        code, st, _ = c.post_json("/api/seal/status",
+                                  {"task_id": task["task_id"]})
+        if code != 200:
+            break
+        last = {k: st.get(k) for k in
+                ("state", "progress_done", "progress_total", "file_count")}
+        if st["state"] != "running":
+            break
+        time.sleep(0.2)
+    probe = {"attempted": True, "refused": refused_at is not None,
+             "winerror": 32 if refused_at is not None else None,
+             "attempts": attempts, "refused_after_s": refused_at,
+             "file_bytes": size, "seal": last}
+    print(f"write_probe {json.dumps(probe)}", flush=True)
+    record("B7 windows write during seal refused (2GiB probe)",
+           refused_at is not None and last.get("state") == "done",
+           json.dumps(probe))
+
+
 def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal_mb):
     base = concurrent_downloads(c, big_rel, streams, each_bytes)
     print(f"B4 baseline {json.dumps(base)}", flush=True)
@@ -670,13 +745,10 @@ def check_concurrent_seal(c, srv, big_rel, streams, each_bytes, seal_files, seal
            f"streams={streams} each_bytes={each_bytes or 'full'} "
            f"baseline_MiB_s={base['mib_s']} during_MiB_s={during['mib_s']} "
            f"drop_pct={drop:.2f} seal={seal_result} errors={base['errors']+during['errors']}")
-    if platform.system() == "Windows":
-        record("B7 windows write during seal refused",
-               probe["attempted"] and probe["refused"] is True,
-               json.dumps(probe))
-    else:
-        note("B7 windows write during seal refused",
-             "NOT_COVERED on non-Windows (POSIX has no sharing modes)")
+    # #447: the in-B4 scan above is diagnostic only (seal window too
+    # short to hit deterministically); the gate is the 2 GiB probe.
+    note("B7 in-B4 write scan (diagnostic)", json.dumps(probe))
+    check_write_probe_2gib(c, srv)
     if before is None or after is None:
         note("B4 server cpu/memory", "NOT_COVERED: counters unavailable")
     else:
