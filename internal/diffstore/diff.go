@@ -24,13 +24,21 @@ type FileDiff struct {
 	NewSHA256   string     `json:"new_sha256,omitempty"`
 	IsContainer bool       `json:"is_container,omitempty"`
 	LineDiff    []DiffLine `json:"line_diff,omitempty"`
+	// LineDiffNote says why there is no line diff (rc5 §6.2: too large).
+	LineDiffNote string `json:"line_diff_note,omitempty"`
 }
 
-// DiffLine is one line in a unified text diff.
+// DiffLine is one line in a unified text diff. "@" is a hunk header
+// (rc5 §6.2); OldLine/NewLine are 1-based, 0 when not on that side.
 type DiffLine struct {
-	Op   string `json:"op"` // " " | "+" | "-"
-	Text string `json:"text"`
+	Op      string `json:"op"` // " " | "+" | "-" | "@"
+	Text    string `json:"text"`
+	OldLine int    `json:"old_line,omitempty"`
+	NewLine int    `json:"new_line,omitempty"`
 }
+
+// lineEdits is the rc5 §6.2 full edit script (red stub).
+func lineEdits(a, b []string) []DiffLine { return nil }
 
 // JarDiff lists third-party jar changes separately (N9-05).
 type JarDiff struct {
@@ -121,7 +129,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 			}
 			if nf.IsText && nf.HasBlob {
 				if raw, err := s.ReadBlob(nf.SHA256); err == nil {
-					fd.LineDiff = computeLineDiff("", string(decodeTextForDiff(raw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", string(decodeTextForDiff(raw)))
 				}
 			}
 			added = append(added, fd)
@@ -150,7 +158,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 				oldRaw, err1 := s.ReadBlob(of.SHA256)
 				newRaw, err2 := s.ReadBlob(nf.SHA256)
 				if err1 == nil && err2 == nil {
-					fd.LineDiff = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
 				}
 			}
 			modified = append(modified, fd)
@@ -181,7 +189,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 			}
 			if of.IsText && of.HasBlob {
 				if raw, err := s.ReadBlob(of.SHA256); err == nil {
-					fd.LineDiff = computeLineDiff(string(decodeTextForDiff(raw)), "")
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(raw)), "")
 				}
 			}
 			deleted = append(deleted, fd)
@@ -289,7 +297,11 @@ func (s *Store) LoadReport(id string) (*Report, error) {
 }
 
 // computeLineDiff produces a bounded LCS line-by-line diff for text files.
-func computeLineDiff(oldText, newText string) []DiffLine {
+func computeLineDiff(oldText, newText string) ([]DiffLine, string) {
+	return computeLineDiffOld(oldText, newText), ""
+}
+
+func computeLineDiffOld(oldText, newText string) []DiffLine {
 	oldLines := splitLines(oldText)
 	newLines := splitLines(newText)
 
