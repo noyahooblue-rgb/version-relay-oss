@@ -168,6 +168,9 @@ type Server struct {
 	tokens    *apitoken.Store
 	apiV1Once sync.Once
 	apiV1Mgr  *apiV1Manager
+	// Same-machine handoff root (P1b); "" when disabled.
+	handoffOnce sync.Once
+	handoffDir  string
 }
 
 // New builds a Server (creating the log writers under data_dir/logs and

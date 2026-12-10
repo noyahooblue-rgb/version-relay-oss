@@ -192,6 +192,49 @@ paths:
           description: Target layer sealed before commit, or session_superseded
         "422":
           description: SHA-256 or size mismatch
+  /api/v1/ingest/{id}/claim:
+    post:
+      summary: "Same-machine handoff: move a file from the handoff root into the session (scope: ingest)"
+      description: >-
+        Optional fast path when the release platform runs on the relay's
+        machine. Enabled only when ingest.handoff_dir is configured on the
+        same volume as the relay's staging area; otherwise 409
+        handoff_disabled and the client uses PUT .../files/{file}. The file
+        must be a regular file with exactly one hard link, reached through
+        plain directories (no symlinks, junctions or other reparse points)
+        inside the handoff root. It is renamed into staging, so it no
+        longer exists at handoff_rel afterwards; complete re-hashes it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file, handoff_rel]
+              properties:
+                file:
+                  type: string
+                  description: The file's rel as declared when the session was created
+                handoff_rel:
+                  type: string
+                  description: Path under the handoff root, e.g. DEMO-REL-001/1/app.jar
+      responses:
+        "200":
+          description: Claimed (file, claimed, received, expected)
+        "400":
+          description: invalid_file
+        "404":
+          description: session_not_found, file_not_in_manifest, or handoff_not_found
+        "409":
+          description: handoff_disabled, session_closed, or session_superseded
+        "422":
+          description: handoff_rejected (link, reparse point, not regular, other volume) or size_mismatch
   /api/v1/seal:
     post:
       summary: "Seal a version/layer (scope: seal) and optionally run N9-08 one-click publish (requires scopes: seal + publish; missing either returns 403)"

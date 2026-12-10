@@ -223,8 +223,8 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 			}
 		}
 	}
-	// nAPIToken: 6 open-API routes + GET /api/v1/status (phase 1).
-	if nUser < 20 || nAdmin < 9 || nSessionGET != 5 || nFeatureRead != 12 || nAPIToken != 7 || nSelfGuarded != 2 {
+	// nAPIToken: 6 open-API routes + GET /api/v1/status + POST .../claim (phase 1).
+	if nUser < 20 || nAdmin < 9 || nSessionGET != 5 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
 		t.Fatalf("guard coverage shrank: user=%d admin=%d sessionGET=%d selfGuarded=%d publicGET=%d",
 			nUser, nAdmin, nSessionGET, nSelfGuarded, nPublic)
 	}

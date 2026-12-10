@@ -30,6 +30,12 @@ upload:
 seal:
   manifest_file_name: "SHA256SUMS.txt"  # 封版清单文件名（Q6 定版：可配置）
   read_limit_mb_s: 0       # 封版哈希读取限速 MB/s（0.8.0 §15 干扰防护）：0 = 不限速；仅当压测判据超标时开启（建议 60）
+# 同机交接（可选）：发版平台与中转站在同一台机器时，组包产物写进这个目录后
+# 经 POST /api/v1/ingest/{id}/claim 直接移入入库会话，免 HTTP 上传。
+# 必须与 data_dir 在同一个卷；不配置或不同卷时自动关闭，入库走 HTTP 上传。
+# ingest:
+#   handoff_dir: 'D:\DEMO-handoff'
+
 jfrog:
   cli_path: ""             # jfrog.exe 绝对路径（仅 v1，目标机 1.39.7）；空 = 在 PATH 中自动探测
   repo_name: ""            # 一键上传目标仓库名（原 JFROG_REPO_NAME）；空 = 未启用一键上传
