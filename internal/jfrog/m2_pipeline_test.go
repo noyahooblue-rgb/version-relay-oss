@@ -416,7 +416,7 @@ func TestM2DerivationLifecycle(t *testing.T) {
 	waitTask(t, fx.mgr, task.ID, StateDone)
 
 	// Change only B's content and reseal: A/C stay 已上传, B 待重传.
-	if err := fx.seals.UnsealLayer(testLayerRel, "tester"); err != nil {
+	if err := fx.seals.UnsealLayerMode(testLayerRel, users.Operator{Login: "tester"}, seal.UnsealDelete, "V1.2.0B"); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(fx.layerAbs, "V1.2.0B", "说明.txt")
