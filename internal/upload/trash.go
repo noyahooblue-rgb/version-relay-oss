@@ -32,6 +32,17 @@ import (
 // numeric suffix is appended ("<ts>-<tag>-2", "-3", …); the name
 // still starts with the 15-char timestamp every consumer parses.
 func MoveToTrash(trashDir, abs, rel, tag string) (string, error) {
+	session, err := NewTrashSession(trashDir, tag)
+	if err != nil {
+		return "", err
+	}
+	return MoveIntoTrashSession(trashDir, session, abs, rel)
+}
+
+// NewTrashSession claims a fresh, unique session folder (see
+// MoveToTrash). rc5 §2.2(1): split out so a caller can register the
+// session for its pre-delete capture before the move.
+func NewTrashSession(trashDir, tag string) (string, error) {
 	if err := os.MkdirAll(trashDir, 0o755); err != nil {
 		return "", fmt.Errorf("创建回收区目录失败: %w", err)
 	}
@@ -40,13 +51,17 @@ func MoveToTrash(trashDir, abs, rel, tag string) (string, error) {
 	for n := 2; ; n++ {
 		err := os.Mkdir(filepath.Join(trashDir, session), 0o755)
 		if err == nil {
-			break
+			return session, nil
 		}
 		if !os.IsExist(err) {
 			return "", fmt.Errorf("创建回收区目录失败: %w", err)
 		}
 		session = fmt.Sprintf("%s-%d", base, n)
 	}
+}
+
+// MoveIntoTrashSession moves abs to <trash>/<session>/<rel>.
+func MoveIntoTrashSession(trashDir, session, abs, rel string) (string, error) {
 	dst := filepath.Join(trashDir, session, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", fmt.Errorf("创建回收区目录失败: %w", err)
@@ -116,6 +131,13 @@ func CleanupTrash(trashDir string, retentionDays int, now time.Time) int {
 // walkthrough condition C-4; the manual empty/restore paths
 // always reconciled).
 func CleanupTrashSessions(trashDir string, retentionDays int, now time.Time) []string {
+	return CleanupTrashSessionsSkip(trashDir, retentionDays, now, nil)
+}
+
+// CleanupTrashSessionsSkip is CleanupTrashSessions leaving alone every
+// expired session skip reports busy (rc5 §2.2(1): a pre-delete capture
+// still reads it).
+func CleanupTrashSessionsSkip(trashDir string, retentionDays int, now time.Time, skip func(string) bool) []string {
 	if retentionDays < 0 {
 		return nil
 	}
@@ -138,6 +160,9 @@ func CleanupTrashSessions(trashDir string, retentionDays int, now time.Time) []s
 			continue
 		}
 		if ts.Before(cutoff) {
+			if skip != nil && skip(name) {
+				continue
+			}
 			if os.RemoveAll(filepath.Join(trashDir, name)) == nil {
 				removed = append(removed, name)
 			}

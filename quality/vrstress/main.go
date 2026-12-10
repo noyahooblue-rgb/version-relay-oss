@@ -12,6 +12,10 @@
 //	    baseline needs. Kill it at random points of that pass n times;
 //	    after every kill diff-fsck is clean; a final start finishes the
 //	    pass with exactly the needed snapshots left on disk.
+//	vrstress trashrace  -exe X -work DIR -ip IP [-port 18764]
+//	    Delete never-sealed versions while the trash is emptied over
+//	    and over, killing the service with captures pending; every
+//	    deleted version ends with a pre_delete snapshot (trashrace.go).
 //	vrstress concurrent -exe X -work DIR -ip IP [-port 18760]
 //	    Start degraded (corrupt state.json); downloads, seals and
 //	    snapshot reads run while the administrator fixes the data and
@@ -52,7 +56,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vrstress killloop|concurrent [flags]")
+		fmt.Fprintln(os.Stderr, "usage: vrstress killloop|gckill|trashrace|concurrent [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -63,6 +67,8 @@ func main() {
 		err = concurrent(os.Args[2:])
 	case "gckill":
 		err = gcKill(os.Args[2:])
+	case "trashrace":
+		err = trashRace(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown scenario %q", os.Args[1])
 	}

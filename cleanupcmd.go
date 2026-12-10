@@ -21,6 +21,7 @@ import (
 	"version-relay/internal/audit"
 	"version-relay/internal/cleanup"
 	"version-relay/internal/config"
+	"version-relay/internal/diffstore"
 	"version-relay/internal/seal"
 	"version-relay/internal/store"
 	"version-relay/internal/upload"
@@ -148,8 +149,21 @@ func cmdCleanup(args []string) int {
 	}
 	moved, failed := 0, 0
 	for _, v := range execSet {
-		dst, err := upload.MoveToTrash(trashDir, v.Abs, v.Rel, "cleanup")
+		// rc5 §2.2(1): claim the session and register its pre-delete
+		// capture before the move; the service captures it. This
+		// process never opens the diff store.
+		sess, err := upload.NewTrashSession(trashDir, "cleanup")
 		if err != nil {
+			fmt.Printf(" ✗ %s 移入回收区失败: %v\n", v.Rel, err)
+			failed++
+			continue
+		}
+		if rerr := diffstore.RegisterPendingCapture(filepath.Join(cfg.Storage.DataDir, "diff"), sess, v.Rel); rerr != nil {
+			fmt.Printf(" ⚠ %s 删除前补拍登记失败（不影响清理）: %v\n", v.Rel, rerr)
+		}
+		dst, err := upload.MoveIntoTrashSession(trashDir, sess, v.Abs, v.Rel)
+		if err != nil {
+			_ = os.Remove(filepath.Join(cfg.Storage.DataDir, "diff", "pending_capture", sess+".json"))
 			fmt.Printf(" ✗ %s 移入回收区失败: %v\n", v.Rel, err)
 			failed++
 			continue
