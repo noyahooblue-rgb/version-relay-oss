@@ -16,6 +16,7 @@ import (
 
 	"version-relay/internal/access"
 	"version-relay/internal/diffstore"
+	"version-relay/internal/ioprio"
 )
 
 func (s *Server) canReadFeature(r *http.Request, feature string) bool {
@@ -85,13 +86,13 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 		})
 	}
 
-	go func() {
+	go ioprio.Background("snapshot", func() {
 		for _, name := range folders {
 			verRel := layerRel + "/" + name
 			verAbs := filepath.Join(abs, name)
 			s.captureAndDiffVersionFolderDigest(verRel, verAbs, digests[name])
 		}
-	}()
+	})
 }
 
 // captureAndDiffVersionFolder captures a snapshot for one version folder and

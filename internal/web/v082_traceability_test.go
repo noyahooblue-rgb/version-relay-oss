@@ -14,7 +14,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,64 +39,49 @@ import (
 // behavior in TestN01TopbarChipShowsDisplayName
 // (v082_defect_fix_test.go).
 
-// ---------- §15 S15-2: TransmitFile evasion stays in place ----------
+// ---------- §15 S15-2, superseded by rc5 §14 (zero-copy downloads) ----------
 
-// §15.2 forbids handing the raw *os.File to http.ServeContent
-// (Go would answer via sendfile/TransmitFile and bypass the
-// stream accounting). The download handler hides the file behind
-// an anonymous struct exposing only io.ReadSeeker. This gate
-// scans the package's non-test sources: every ServeContent call
-// must pass that wrapper.
+// 0.8.2 §15.2 hid the *os.File from http.ServeContent so that
+// sendfile/TransmitFile could not bypass the stream accounting. rc5
+// §14 turns zero-copy on and keeps the accounting instead: every
+// wrapper passes ReadFrom on (statusWriter counts the bytes, the
+// progress writer hands the file over in segments and pushes the
+// write deadline out after each), the download slot is held until
+// ServeContent returns. This gate now pins that: every ServeContent
+// call goes through the progress writer, and the wrappers keep
+// ReadFrom. TestRC5B8DownloadReachesSendfile checks the behaviour.
 func TestS152DownloadNeverServesRawOSFile(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	data, err := os.ReadFile("server.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src := string(data)
-		for i := 0; ; {
-			j := strings.Index(src[i:], "http.ServeContent(")
-			if j < 0 {
-				break
-			}
-			start := i + j
-			depth, end := 0, -1
-			for k := start; k < len(src); k++ {
-				switch src[k] {
-				case '(':
-					depth++
-				case ')':
-					depth--
-					if depth == 0 {
-						end = k
-					}
-				}
-				if end >= 0 {
-					break
-				}
-			}
-			if end < 0 {
-				t.Fatalf("%s: unbalanced ServeContent call", name)
-			}
-			call := src[start : end+1]
-			calls++
-			if !strings.Contains(call, "struct{ io.ReadSeeker }") {
-				t.Fatalf("%s: ServeContent must hide the *os.File behind an io.ReadSeeker-only struct (§15 S15-2): %s", name, call)
-			}
-			i = end + 1
-		}
+	src := string(data)
+	i := strings.Index(src, "func (s *Server) serveFile(")
+	if i < 0 {
+		t.Fatal("serveFile moved; re-pin this gate")
 	}
-	if calls == 0 {
-		t.Fatal("no http.ServeContent call found — the download path moved; re-pin this gate")
+	body := src[i:]
+	body = body[:strings.Index(body, "\n}\n")]
+	pw := strings.Index(body, "w = s.progressWriter(w)")
+	sc := strings.Index(body, "http.ServeContent(")
+	if pw < 0 || sc < 0 || pw > sc {
+		t.Fatal("serveFile must wrap w in the progress writer before http.ServeContent (rc5 §14)")
+	}
+	var (
+		_ io.ReaderFrom = (*statusWriter)(nil)
+		_ io.ReaderFrom = (*sanitizingWriter)(nil)
+		_ io.ReaderFrom = (*progressWriter)(nil)
+	)
+	f, err := os.Open("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rec := httptest.NewRecorder()
+	sw := &statusWriter{ResponseWriter: rec}
+	n, err := sw.ReadFrom(&io.LimitedReader{R: f, N: 1000})
+	if err != nil || n != 1000 || sw.bytes != 1000 || sw.status != 200 {
+		t.Fatalf("statusWriter.ReadFrom: n=%d bytes=%d status=%d err=%v", n, sw.bytes, sw.status, err)
 	}
 }
 
