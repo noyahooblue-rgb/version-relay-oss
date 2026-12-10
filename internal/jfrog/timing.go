@@ -30,7 +30,10 @@ type PhaseSpan struct {
 	Phase      string    `json:"phase"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at,omitempty"`
-	ElapsedMS  int64     `json:"elapsed_ms,omitempty"`
+	// A pointer so an open span in its first millisecond still sends
+	// 0 (omitempty dropped a plain 0, the page flashed "—"); finished
+	// spans leave it nil (antigravity P2-2).
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
 }
 
 // enterPhase moves the folder into phase: the open span (if any) is
@@ -79,11 +82,11 @@ func (t *Task) fillLive(now time.Time) {
 			if !sp.FinishedAt.IsZero() || sp.StartedAt.IsZero() {
 				continue
 			}
+			var ms int64
 			if d := now.Sub(sp.StartedAt); d > 0 {
-				sp.ElapsedMS = d.Milliseconds()
-			} else {
-				sp.ElapsedMS = 0
+				ms = d.Milliseconds()
 			}
+			sp.ElapsedMS = &ms
 		}
 		if fr.Phase != PhaseUpload || fr.CurrentFile == "" || fr.CurrentFileStartedAt.IsZero() {
 			continue

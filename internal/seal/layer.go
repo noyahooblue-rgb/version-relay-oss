@@ -206,6 +206,70 @@ type layerTree struct {
 	EmptyDirs []string                   // version folders with no files at all
 }
 
+// --- sealed layer tree cache (rc5 §17) ---
+//
+// Every browse page of a sealed layer used to walk the whole layer
+// (LayerStatus, the manifest folder set and the card previews: up to
+// three walks per page, also for a version page). A sealed layer is
+// frozen, so its tree is kept in memory and reused while the seal
+// record and the manifest file (size and mtime) are unchanged. Write
+// events and the search reconcile call Invalidate; verify, seal and
+// unseal always walk (they call collectLayer directly).
+
+type sealedTree struct {
+	recKey  string
+	manSize int64
+	manMod  int64
+	tree    *layerTree
+}
+
+func sealedRecKey(rec *LayerRecord) string {
+	return rec.State + "|" + rec.ManifestSHA256 + "|" + rec.SealedAt.UTC().Format(time.RFC3339Nano)
+}
+
+// sealedTreeOf returns the layer tree, from the cache when rec is a
+// sealed record and nothing it depends on changed. The tree is shared:
+// callers must not modify it.
+func (s *Store) sealedTreeOf(rel, abs string, rec *LayerRecord) (*layerTree, error) {
+	if rec == nil || rec.State != StateSealed {
+		return s.collectLayer(abs)
+	}
+	mi, merr := os.Stat(filepath.Join(abs, s.manifestName))
+	key := sealedRecKey(rec)
+	if merr == nil {
+		s.treeMu.Lock()
+		c := s.treeCache[rel]
+		s.treeMu.Unlock()
+		if c != nil && c.recKey == key && c.manSize == mi.Size() && c.manMod == mi.ModTime().UnixNano() {
+			return c.tree, nil
+		}
+	}
+	tree, err := s.collectLayer(abs)
+	if err != nil || merr != nil {
+		return tree, err
+	}
+	s.treeMu.Lock()
+	if s.treeCache == nil {
+		s.treeCache = map[string]*sealedTree{}
+	}
+	s.treeCache[rel] = &sealedTree{recKey: key, manSize: mi.Size(), manMod: mi.ModTime().UnixNano(), tree: tree}
+	s.treeMu.Unlock()
+	return tree, nil
+}
+
+// Invalidate drops the cached tree of every layer under rel and of the
+// layer rel lies in (a project, batch, layer, version or file path).
+func (s *Store) Invalidate(rel string) {
+	rel = strings.Trim(strings.ReplaceAll(rel, "\\", "/"), "/")
+	s.treeMu.Lock()
+	defer s.treeMu.Unlock()
+	for k := range s.treeCache {
+		if rel == "" || k == rel || strings.HasPrefix(k, rel+"/") || strings.HasPrefix(rel, k+"/") {
+			delete(s.treeCache, k)
+		}
+	}
+}
+
 // collectLayer walks a layer directory once and buckets every file.
 // Exclusions (§1.8): the manifest file itself at the layer root; a
 // manifest-named file directly inside a version folder (a 0.7.0
@@ -519,7 +583,7 @@ func (s *Store) LayerStatus(rel string) LayerInfo {
 		info.StaleReason = "类型层目录不存在或不可访问"
 		return info
 	}
-	tree, err := s.collectLayer(abs)
+	tree, err := s.sealedTreeOf(rel, abs, rec)
 	if err != nil {
 		info.ManifestStale = true
 		info.StaleReason = "目录遍历失败: " + err.Error()
@@ -658,7 +722,8 @@ func (s *Store) FolderPreviews(rel string) (map[string][]PreviewFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	tree, err := s.collectLayer(abs)
+	rec, _ := s.loadLayerRecord(rel)
+	tree, err := s.sealedTreeOf(rel, abs, rec)
 	if err != nil {
 		return nil, err
 	}
