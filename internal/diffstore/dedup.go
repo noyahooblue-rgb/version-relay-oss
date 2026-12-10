@@ -21,7 +21,7 @@ import (
 // SQLRulesVersion is the SQL-extraction rules version recorded on
 // every snapshot (§3.2). Bump it whenever the extraction rules change,
 // so unchanged versions are captured again under the new rules.
-const SQLRulesVersion = 2
+const SQLRulesVersion = 3
 
 // RulesHash fingerprints the settings that change what a snapshot
 // holds: the own-jar prefixes and the version-name rule (§3.2
@@ -34,7 +34,15 @@ func (c Config) RulesHash() string {
 		}
 	}
 	sort.Strings(pre)
-	sum := sha256.Sum256([]byte("pattern=" + strings.TrimSpace(c.VersionPattern) + "\nown=" + strings.Join(pre, "\x00")))
+	ex := make([]string, 0, len(c.SQLExcludePackages))
+	for _, p := range c.SQLExcludePackages {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			ex = append(ex, p)
+		}
+	}
+	sort.Strings(ex)
+	sum := sha256.Sum256([]byte("pattern=" + strings.TrimSpace(c.VersionPattern) + "\nown=" + strings.Join(pre, "\x00") +
+		"\nsqlexclude=" + strings.Join(ex, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
 

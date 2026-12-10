@@ -55,7 +55,14 @@ type Report struct {
 	Modified       []FileDiff   `json:"modified"`
 	ThirdPartyJars []JarDiff    `json:"third_party_jars"`
 	SQLChanges     []SQLChange  `json:"sql_changes"`
-	SummaryText    string       `json:"summary_text"`
+	// rc5 §4.3(5)(7)(2)
+	SQLDDLChanges []SQLChange `json:"sql_ddl_changes,omitempty"`
+	SQLModules    []SQLModule `json:"sql_modules,omitempty"`
+	SQLUnparsable []string    `json:"sql_unparsable,omitempty"`
+	SQLUnscanned  []SQLSkip   `json:"sql_unscanned,omitempty"`
+	SQLPartial    bool        `json:"sql_partial,omitempty"`
+	SQLLegacy     bool        `json:"sql_legacy,omitempty"` // a side was captured under older SQL rules
+	SummaryText   string      `json:"summary_text"`
 }
 
 // FormatCardSummary produces the canonical N9-07 version card conclusion text.
@@ -195,7 +202,14 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 	sort.Slice(modified, func(i, j int) bool { return modified[i].Path < modified[j].Path })
 	sort.Slice(thirdParty, func(i, j int) bool { return thirdParty[i].Path < thirdParty[j].Path })
 
-	sqlChanges := DiffSQL(oldSnap.SQLEntries, newSnap.SQLEntries)
+	// rc5 §4.3: a baseline captured under older SQL rules has no
+	// statement identities; its SQL list is not compared (batch 4b
+	// re-extracts it from the stored mapper blobs).
+	var sqlChanges, sqlDDL []SQLChange
+	sqlLegacy := oldSnap.Meta.SQLVersion < SQLRulesVersion || newSnap.Meta.SQLVersion < SQLRulesVersion
+	if !sqlLegacy {
+		sqlChanges, sqlDDL = DiffSQL(oldSnap.SQLEntries, newSnap.SQLEntries)
+	}
 
 	rep := &Report{
 		ID:             newShortID(),
@@ -208,6 +222,12 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 		Modified:       modified,
 		ThirdPartyJars: thirdParty,
 		SQLChanges:     sqlChanges,
+		SQLDDLChanges:  sqlDDL,
+		SQLModules:     sqlModules(newSnap.SQLEntries),
+		SQLUnparsable:  newSnap.SQLUnparsable,
+		SQLUnscanned:   newSnap.SQLUnscanned,
+		SQLPartial:     len(newSnap.SQLUnscanned)+len(oldSnap.SQLUnscanned) > 0,
+		SQLLegacy:      sqlLegacy,
 		SummaryText:    FormatCardSummary(len(added), len(modified), len(deleted), len(sqlChanges)),
 	}
 	if err := s.saveReport(rep); err != nil {

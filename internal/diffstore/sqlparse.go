@@ -21,6 +21,11 @@ type SQLEntry struct {
 	Location   string `json:"location"`    // file path, xml#id, or class path
 	Raw        string `json:"raw"`
 	Normalized string `json:"normalized"`
+	// rc5 §4.3 (sql_version 3)
+	Key      string `json:"key,omitempty"`       // statement identity: namespace.id, or module!/path#id
+	Module   string `json:"module,omitempty"`    // version-free container chain, e.g. demo-svc-a/demo-app
+	StmtType string `json:"stmt_type,omitempty"` // query|insert|update|delete|merge|procedure|ddl|other
+	DupID    bool   `json:"dup_id,omitempty"`    // the same id twice in one mapper
 }
 
 // SQLChange represents one added, modified, or deleted SQL statement in a diff report.
@@ -30,20 +35,89 @@ type SQLChange struct {
 	Location   string `json:"location"`
 	Before     string `json:"before,omitempty"`
 	After      string `json:"after,omitempty"`
+	// rc5 §4.3(6)
+	Key      string   `json:"key,omitempty"`
+	StmtType string   `json:"stmt_type,omitempty"`
+	Modules  []string `json:"modules,omitempty"` // module chains the change appears in
+	DupID    bool     `json:"dup_id,omitempty"`
 }
 
-// NormalizeSQL canonicalizes a SQL string for comparison per N9-06:
-// strips SQL comments, collapses whitespace/newlines, trims trailing semicolons,
-// and uppercases keywords/identifiers so indentation/case-only edits are ignored.
+// SQLModule is one module holding mapper statements (§4.3(7)).
+type SQLModule struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SQLSkip is a file or package the SQL scan could not cover (§4.3(2)).
+type SQLSkip struct {
+	Location string `json:"location"`
+	Reason   string `json:"reason"`
+}
+
+// NormalizeSQL canonicalizes a statement for comparison (rc5 §4.3(4)):
+// comments go except Oracle hints (/*+ ... */), whitespace outside
+// quotes collapses to one space, a trailing semicolon goes, and case is
+// unified only outside quotes and #{...}/${...} placeholders, so a
+// changed literal still counts as a change.
 func NormalizeSQL(raw string) string {
-	cleaned := stripSQLComments(raw)
-	fields := strings.Fields(cleaned)
-	if len(fields) == 0 {
-		return ""
+	var out strings.Builder
+	out.Grow(len(raw))
+	space := func() {
+		if out.Len() > 0 {
+			if b := out.String(); b[len(b)-1] != ' ' {
+				out.WriteByte(' ')
+			}
+		}
 	}
-	joined := strings.Join(fields, " ")
-	joined = strings.TrimSpace(strings.TrimRight(joined, ";"))
-	return strings.ToUpper(joined)
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case c == '\'' || c == '"':
+			j := i + 1
+			for j < len(raw) && raw[j] != c {
+				j++
+			}
+			if j < len(raw) {
+				j++
+			}
+			out.WriteString(raw[i:j])
+			i = j - 1
+		case (c == '#' || c == '$') && i+1 < len(raw) && raw[i+1] == '{':
+			j := strings.IndexByte(raw[i:], '}')
+			if j < 0 {
+				j = len(raw) - i - 1
+			}
+			out.WriteString(raw[i : i+j+1])
+			i += j
+		case c == '-' && i+1 < len(raw) && raw[i+1] == '-':
+			for i < len(raw) && raw[i] != '\n' {
+				i++
+			}
+			space()
+		case c == '/' && i+1 < len(raw) && raw[i+1] == '*':
+			j := strings.Index(raw[i+2:], "*/")
+			end := len(raw)
+			if j >= 0 {
+				end = i + 2 + j + 2
+			}
+			if i+2 < len(raw) && raw[i+2] == '+' {
+				space()
+				out.WriteString(strings.ToUpper(strings.Join(strings.Fields(raw[i:end]), " ")))
+				space()
+			} else {
+				space()
+			}
+			i = end - 1
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			space()
+		default:
+			if c >= 'a' && c <= 'z' {
+				c -= 'a' - 'A'
+			}
+			out.WriteByte(c)
+		}
+	}
+	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(out.String()), ";"))
 }
 
 func stripSQLComments(s string) string {
@@ -284,140 +358,118 @@ func ExtractFromClass(location string, content []byte) []SQLEntry {
 	return out
 }
 
-// sqlAnchor extracts a rough statement anchor (verb + target table) to pair
-// modified statements at the same location cleanly.
-func sqlAnchor(norm string) string {
-	fields := strings.Fields(norm)
-	if len(fields) == 0 {
-		return ""
-	}
-	verb := fields[0]
-	for i := 0; i < len(fields)-1; i++ {
-		switch fields[i] {
-		case "FROM", "INTO", "TABLE":
-			return verb + ":" + strings.Trim(fields[i+1], "`\"()[]")
-		case "UPDATE":
-			return verb + ":" + strings.Trim(fields[i+1], "`\"()[]")
+// DiffSQL pairs statements by identity (rc5 §4.3(6)): the key and the
+// module chain must match; the same change in several modules (one own
+// jar shipped in several service packages) is listed once with every
+// module. DDL changes come back separately.
+func DiffSQL(oldEntries, newEntries []SQLEntry) (changes, ddl []SQLChange) {
+	type gk struct{ key, module string }
+	group := func(es []SQLEntry) map[gk][]SQLEntry {
+		m := map[gk][]SQLEntry{}
+		for _, e := range es {
+			k := gk{e.Key, e.Module}
+			m[k] = append(m[k], e)
 		}
+		return m
 	}
-	return verb
-}
-
-// DiffSQL compares old and new SQL entries, ignoring whitespace/case-only edits.
-func DiffSQL(oldEntries, newEntries []SQLEntry) []SQLChange {
-	type locKey struct {
-		kind string
-		loc  string
+	og, ng := group(oldEntries), group(newEntries)
+	keys := map[gk]bool{}
+	for k := range og {
+		keys[k] = true
 	}
-	oldByLoc := make(map[locKey][]SQLEntry)
-	newByLoc := make(map[locKey][]SQLEntry)
-	locSet := make(map[locKey]bool)
-
-	for _, e := range oldEntries {
-		k := locKey{e.SourceKind, e.Location}
-		oldByLoc[k] = append(oldByLoc[k], e)
-		locSet[k] = true
+	for k := range ng {
+		keys[k] = true
 	}
-	for _, e := range newEntries {
-		k := locKey{e.SourceKind, e.Location}
-		newByLoc[k] = append(newByLoc[k], e)
-		locSet[k] = true
-	}
-
-	keys := make([]locKey, 0, len(locSet))
-	for k := range locSet {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].kind != keys[j].kind {
-			return keys[i].kind < keys[j].kind
+	type ckey struct{ typ, key, before, after string }
+	merged := map[ckey]*SQLChange{}
+	var order []ckey
+	add := func(typ string, o, n *SQLEntry, module string) {
+		c := SQLChange{ChangeType: typ, SourceKind: SQLSourceMapperXML}
+		var ck ckey
+		if o != nil {
+			c.Key, c.Location, c.StmtType, c.Before, c.DupID = o.Key, o.Location, o.StmtType, o.Raw, o.DupID
+			ck.before = o.Normalized
 		}
-		return keys[i].loc < keys[j].loc
-	})
-
-	var changes []SQLChange
-	for _, k := range keys {
-		olds := oldByLoc[k]
-		news := newByLoc[k]
-
-		// Cancel exact normalized matches first (ignores indentation/casing).
+		if n != nil {
+			c.Key, c.Location, c.StmtType, c.After = n.Key, n.Location, n.StmtType, n.Raw
+			c.DupID = c.DupID || n.DupID
+			ck.after = n.Normalized
+		}
+		ck.typ, ck.key = typ, c.Key
+		if m, ok := merged[ck]; ok {
+			m.Modules = append(m.Modules, module)
+			return
+		}
+		c.Modules = []string{module}
+		merged[ck] = &c
+		order = append(order, ck)
+	}
+	for k := range keys {
+		olds, news := og[k], ng[k]
 		oldUsed := make([]bool, len(olds))
 		newUsed := make([]bool, len(news))
-		for oi, o := range olds {
-			for ni, n := range news {
-				if !newUsed[ni] && o.Normalized == n.Normalized {
-					oldUsed[oi] = true
-					newUsed[ni] = true
-					break
-				}
-			}
-		}
-
-		// Pair remaining unmatched statements at the same location with matching anchor as "modified".
-		for oi, o := range olds {
-			if oldUsed[oi] {
-				continue
-			}
-			oa := sqlAnchor(o.Normalized)
-			for ni, n := range news {
-				if newUsed[ni] {
-					continue
-				}
-				if oa != "" && oa == sqlAnchor(n.Normalized) {
-					oldUsed[oi] = true
-					newUsed[ni] = true
-					changes = append(changes, SQLChange{
-						ChangeType: "modified",
-						SourceKind: k.kind,
-						Location:   k.loc,
-						Before:     o.Raw,
-						After:      n.Raw,
-					})
-					break
-				}
-			}
-		}
-
-		// If a single unmatched old and single unmatched new remain at the same location, pair as modified.
-		remOld := make([]int, 0)
-		remNew := make([]int, 0)
 		for oi := range olds {
-			if !oldUsed[oi] {
-				remOld = append(remOld, oi)
+			for ni := range news {
+				if !newUsed[ni] && olds[oi].Normalized == news[ni].Normalized {
+					oldUsed[oi], newUsed[ni] = true, true
+					break
+				}
 			}
 		}
-		for ni := range news {
-			if !newUsed[ni] {
-				remNew = append(remNew, ni)
+		var ro, rn []int
+		for i := range olds {
+			if !oldUsed[i] {
+				ro = append(ro, i)
 			}
 		}
-		if len(remOld) == 1 && len(remNew) == 1 {
-			changes = append(changes, SQLChange{
-				ChangeType: "modified",
-				SourceKind: k.kind,
-				Location:   k.loc,
-				Before:     olds[remOld[0]].Raw,
-				After:      news[remNew[0]].Raw,
-			})
-			continue
+		for i := range news {
+			if !newUsed[i] {
+				rn = append(rn, i)
+			}
 		}
-
-		for _, oi := range remOld {
-			changes = append(changes, SQLChange{
-				ChangeType: "deleted",
-				SourceKind: k.kind,
-				Location:   k.loc,
-				Before:     olds[oi].Raw,
-			})
+		for len(ro) > 0 && len(rn) > 0 {
+			add("modified", &olds[ro[0]], &news[rn[0]], k.module)
+			ro, rn = ro[1:], rn[1:]
 		}
-		for _, ni := range remNew {
-			changes = append(changes, SQLChange{
-				ChangeType: "added",
-				SourceKind: k.kind,
-				Location:   k.loc,
-				After:      news[ni].Raw,
-			})
+		for _, i := range ro {
+			add("deleted", &olds[i], nil, k.module)
+		}
+		for _, i := range rn {
+			add("added", nil, &news[i], k.module)
 		}
 	}
-	return changes
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].key != order[j].key {
+			return order[i].key < order[j].key
+		}
+		return order[i].typ < order[j].typ
+	})
+	for _, ck := range order {
+		c := merged[ck]
+		sort.Strings(c.Modules)
+		if c.StmtType == "ddl" {
+			ddl = append(ddl, *c)
+		} else {
+			changes = append(changes, *c)
+		}
+	}
+	return changes, ddl
+}
+
+// sqlModules counts statements per module (last chain element), §4.3(7).
+func sqlModules(es []SQLEntry) []SQLModule {
+	cnt := map[string]int{}
+	for _, e := range es {
+		m := e.Module
+		if i := strings.LastIndexByte(m, '/'); i >= 0 {
+			m = m[i+1:]
+		}
+		cnt[m]++
+	}
+	out := make([]SQLModule, 0, len(cnt))
+	for n, c := range cnt {
+		out = append(out, SQLModule{Name: n, Count: c})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
