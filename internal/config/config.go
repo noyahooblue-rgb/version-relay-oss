@@ -91,6 +91,14 @@ type Config struct {
 	// (0.7.0) log.retention_days 已彻底移除：日志只按天切分、需手工
 	// 归档，不再有保留天数配置。旧配置残留该键时 Load 不报错、只打印
 	// 一条废弃警告后忽略（见 Load 中的检测）。
+	// Ingest (phase 1 P1b, same-machine handoff): HandoffDir is the
+	// root the release platform writes packages into before claiming
+	// them into an API ingest session. Empty disables the claim
+	// endpoint (clients fall back to HTTP upload). It must be on the
+	// same volume as data_dir; otherwise the claim stays disabled.
+	Ingest struct {
+		HandoffDir string `yaml:"handoff_dir"`
+	} `yaml:"ingest"`
 	Cleanup struct {
 		// DefaultKeepDays is the default age threshold (days since the
 		// newest file inside a version folder) for the cleanup
