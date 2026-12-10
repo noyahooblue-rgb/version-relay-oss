@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -130,5 +131,48 @@ func TestCachePersistsAcrossReopen(t *testing.T) {
 	hits, misses := c2.Stats()
 	if hits != 1 || misses != 0 {
 		t.Fatalf("reopened cache hits=%d misses=%d, want 1/0", hits, misses)
+	}
+}
+
+// rc5 §11.1: an upload's streamed digests are filed under the landed
+// file's identity, so the next Hashes() is a hit without reading it.
+func TestRC5B7aPutThenHit(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(filepath.Join(dir, "hashcache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "demo.bin")
+	if err := os.WriteFile(p, []byte("demo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := Hashes{SHA256: strings.Repeat("a", 64), SHA1: strings.Repeat("b", 40), MD5: strings.Repeat("c", 32)}
+	if err := c.Put(p, "x/demo.bin", fake); err != nil {
+		t.Fatal(err)
+	}
+	h, err := c.Hashes(p, "x/demo.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits, misses := c.Stats(); h != fake || hits != 1 || misses != 0 {
+		t.Fatalf("Hashes = %+v, hits %d misses %d", h, hits, misses)
+	}
+	if sum, _ := c.Hash(p, "x/demo.bin"); sum != fake.SHA256 {
+		t.Fatalf("Hash = %s", sum)
+	}
+	// Survives a reopen like any other entry.
+	c2, err := Open(filepath.Join(dir, "hashcache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := c2.Hashes(p, "x/demo.bin"); h != fake {
+		t.Fatalf("after reopen %+v", h)
+	}
+	// A sha256-only Put serves Hash but not the triple.
+	q := filepath.Join(dir, "only.bin")
+	_ = os.WriteFile(q, []byte("only"), 0o644)
+	_ = c.Put(q, "x/only.bin", Hashes{SHA256: strings.Repeat("d", 64)})
+	if sum, _ := c.Hash(q, "x/only.bin"); sum != strings.Repeat("d", 64) {
+		t.Fatalf("sha256-only Put not served: %s", sum)
 	}
 }
