@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"version-relay/internal/seal"
+	"version-relay/internal/users"
 )
 
 // ----------: the 0-byte rule ----------
@@ -345,7 +348,7 @@ func TestV082InterruptedResealGhostContinueRefused(t *testing.T) {
 		t.Fatalf("interrupted task state = %q, want %q", stopped.State, StateStopped)
 	}
 	// Unseal, delete the folder, reseal without it.
-	if err := fx.seals.UnsealLayer(testLayerRel, "tester"); err != nil {
+	if err := fx.seals.UnsealLayerMode(testLayerRel, users.Operator{Login: "tester"}, seal.UnsealDelete, "V1.2.0C"); err != nil {
 		t.Fatalf("unseal: %v", err)
 	}
 	if err := os.RemoveAll(filepath.Join(fx.layerAbs, "V1.2.0C")); err != nil {

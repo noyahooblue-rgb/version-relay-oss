@@ -301,11 +301,14 @@ func sealErrorStatus(err error) int {
 	case errors.Is(err, seal.ErrAlreadySealed), errors.Is(err, seal.ErrNotSealed),
 		errors.Is(err, seal.ErrManifestTampered), errors.Is(err, seal.ErrAlreadySealing),
 		errors.Is(err, seal.ErrSealAbnormal), errors.Is(err, seal.ErrHasLegacySeals),
-		errors.Is(err, seal.ErrNoVersionFolders):
+		errors.Is(err, seal.ErrNoVersionFolders), errors.Is(err, seal.ErrUnsealWindow),
+		errors.Is(err, seal.ErrResealMismatch), errors.Is(err, seal.ErrNotAbnormal):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrInvalid), errors.Is(err, seal.ErrNotVersionDir),
 		errors.Is(err, seal.ErrNotTypeLayer), errors.Is(err, seal.ErrTypeName),
-		errors.Is(err, seal.ErrNotLegacySeal), errors.Is(err, seal.ErrNoLegacySeal):
+		errors.Is(err, seal.ErrNotLegacySeal), errors.Is(err, seal.ErrNoLegacySeal),
+		errors.Is(err, seal.ErrUnsealMode), errors.Is(err, seal.ErrUnsealTarget),
+		errors.Is(err, seal.ErrClearReason):
 		return http.StatusBadRequest
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound
@@ -369,7 +372,18 @@ func (s *Server) beginLayerOp(w http.ResponseWriter, scope, kind string) (func()
 // caller's legacy branch.
 func (s *Server) refuseIfLayerFrozen(w http.ResponseWriter, r *http.Request, ac *authContext, rel, action string) bool {
 	layer, ok := seal.GoverningLayer(rel)
-	if !ok || !s.seals.LayerFrozen(layer) {
+	if !ok {
+		return false
+	}
+	if why := s.seals.WindowRefusal(rel); why != "" {
+		// v1.5: an open unseal window locks the layer root and the
+		// folders that existed at unseal time.
+		msg := why + "，禁止" + action
+		s.auditOp(ac.User, clientIP(r), "解封窗口拒绝", rel, msg)
+		writeCodedError(w, http.StatusForbidden, "sealed", msg, "")
+		return true
+	}
+	if !s.seals.LayerFrozen(layer) {
 		return false
 	}
 	msg := "该路径所在类型层" + layer + "已封版（或封版中/封版异常），禁止" + action + "；请先整层解封"
@@ -586,6 +600,11 @@ func (s *Server) handleSealStatus(w http.ResponseWriter, r *http.Request) {
 type unsealReq struct {
 	Path        string `json:"path"`
 	ConfirmName string `json:"confirm_name"`
+	// Mode is "append" (default: add new versions; version admins)
+	// or "delete" (open one version for delete + re-upload; system
+	// admins only, Target names the version). Overall design v1.5.
+	Mode   string `json:"mode"`
+	Target string `json:"target"`
 }
 
 func (s *Server) handleUnseal(w http.ResponseWriter, r *http.Request) {
@@ -614,13 +633,77 @@ func (s *Server) handleUnseal(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "二次确认失败：请输入类型层目录名「"+baseName(rel)+"」")
 		return
 	}
-	if err := s.seals.UnsealLayerBy(rel, ac.Operator(clientIP(r))); err != nil {
+	mode := strings.TrimSpace(req.Mode)
+	if mode == "" {
+		mode = seal.UnsealAppend
+	}
+	target := strings.TrimSpace(req.Target)
+	if mode == seal.UnsealDelete && !ac.IsAdmin() {
+		s.auditOp(ac.User, clientIP(r), "解封拒绝", rel, "删除解封只允许系统管理员")
+		writeCodedError(w, http.StatusForbidden, "forbidden", "删除解封只允许系统管理员操作", "")
+		return
+	}
+	if err := s.seals.UnsealLayerMode(rel, ac.Operator(clientIP(r)), mode, target); err != nil {
 		s.auditOp(ac.User, clientIP(r), "解封", rel, "失败: "+err.Error())
 		writeJSONError(w, sealErrorStatus(err), err.Error())
 		return
 	}
-	s.auditOp(ac.User, clientIP(r), "解封", rel, "成功（整层解封，已验证过的内容被修改有风险）")
-	writeJSON(w, http.StatusOK, map[string]any{"unsealed": rel})
+	detail := "成功（追加解封：已有版本和层根保持锁定，只能新建版本文件夹）"
+	if mode == seal.UnsealDelete {
+		detail = "成功（删除解封：只开放 " + target + "，其余版本和层根锁定）"
+	}
+	s.auditOp(ac.User, clientIP(r), "解封", rel, detail)
+	writeJSON(w, http.StatusOK, map[string]any{"unsealed": rel, "mode": mode, "target": target})
+}
+
+type clearAbnormalReq struct {
+	Path        string `json:"path"`
+	ConfirmName string `json:"confirm_name"`
+	Reason      string `json:"reason"`
+}
+
+// handleClearAbnormal is the permAdmin-only exit from “需要处理”
+// (overall design v1.5): unseal and verify cannot clear a reseal
+// mismatch. The layer goes back to unsealed with no guard; it is
+// then resealed from scratch.
+func (s *Server) handleClearAbnormal(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
+	var req clearAbnormalReq
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	rel := strings.TrimSpace(req.Path)
+	if !s.requireLayerDir(w, rel) {
+		return
+	}
+	if req.ConfirmName != baseName(rel) {
+		writeJSONError(w, http.StatusBadRequest, "二次确认失败：请输入类型层目录名「"+baseName(rel)+"」")
+		return
+	}
+	releaseOp, ok := s.beginLayerOp(w, rel, "清除需要处理")
+	if !ok {
+		return
+	}
+	defer releaseOp()
+	prev := s.seals.LayerStatus(rel)
+	before := ""
+	if prev.Record != nil {
+		before = prev.Record.AbnormalReason
+	}
+	if err := s.seals.ClearAbnormalBy(rel, ac.Operator(clientIP(r)), req.Reason); err != nil {
+		s.auditOp(ac.User, clientIP(r), "清除需要处理", rel, "失败: "+err.Error())
+		writeJSONError(w, sealErrorStatus(err), err.Error())
+		return
+	}
+	s.auditOp(ac.User, clientIP(r), "清除需要处理", rel, "成功；原状态原因："+before+"；清除原因："+strings.TrimSpace(req.Reason))
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": rel, "state": seal.StateUnsealed})
 }
 
 // ---------- layer status / history / legacy release (§7, §9) ----------

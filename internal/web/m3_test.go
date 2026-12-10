@@ -158,11 +158,17 @@ func TestSealFullChainHTTP(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unseal = %d: %s", rec.Code, rec.Body.String())
 	}
-	// Writable again.
+	// P1c (v1.5): the default unseal is an append window — the
+	// existing version stays locked, a new version folder is writable.
 	rec = authedReq(t, srv, "/api/upload/init", strings.NewReader(
 		fmt.Sprintf(initBody, versionRel+"/解封后.bin", sha)), cookie, writeHeaders(cookie, csrf))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("init into a locked version after append unseal = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	rec = authedReq(t, srv, "/api/upload/init", strings.NewReader(
+		fmt.Sprintf(initBody, layerRelOf+"/V9.9.9-DEMO/解封后.bin", sha)), cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("init after unseal = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("init into a new version after unseal = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

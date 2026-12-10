@@ -116,6 +116,9 @@ type LayerRecord struct {
 	FileCount      int            `json:"file_count"`
 	TotalSize      int64          `json:"total_size"`
 	AbnormalReason string         `json:"abnormal_reason,omitempty"`
+	// Guard is the open unseal window (v1.5), stored apart from the
+	// manifest fields above; nil when no window is open.
+	Guard *UnsealGuard `json:"unseal_guard,omitempty"`
 }
 
 // FolderCount is the number of non-empty version folders the seal
@@ -777,6 +780,11 @@ func (s *Store) FrozenForPath(dirRel string) bool {
 	if layer, ok := GoverningLayer(dirRel); ok && s.LayerFrozen(layer) {
 		return true
 	}
+	// v1.5: an open unseal window refuses writes into the layer root
+	// and the locked version folders.
+	if s.WindowRefusal(dirRel) != "" {
+		return true
+	}
 	if gov, ok := GoverningVersion(dirRel); ok {
 		if st := s.Status(gov); st.Sealed {
 			return true
@@ -909,7 +917,10 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 		case StateSealing:
 			return nil, nil, fmt.Errorf("%w: %s", ErrAlreadySealing, rel)
 		case StateAbnormal:
-			return nil, nil, fmt.Errorf("%w: %s（请先校验完整性或整层解封）", ErrSealAbnormal, rel)
+			if rec.Guard != nil {
+				return nil, nil, fmt.Errorf("%w: %s（重封校验不通过，须系统管理员核对后清除）", ErrSealAbnormal, rel)
+			}
+			return nil, nil, fmt.Errorf("%w: %s（请先校验完整性，或由系统管理员清除）", ErrSealAbnormal, rel)
 		}
 	}
 	// Pre-check before entering the sealing state: at least one
@@ -982,6 +993,22 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	if err := s.hashTreeOnce(rel, tree, onFile); err != nil {
 		return fail(err)
 	}
+	// v1.5: the reseal check lives here, so the web seal, the API
+	// seal and the pipeline's auto-seal all pass through it.
+	if g := rec.Guard; g != nil {
+		folders, rootDigest, _, _ := summarize(tree)
+		if bad := checkGuard(g, tree, folders, rootDigest); bad != "" {
+			rec.State = StateAbnormal
+			rec.AbnormalReason = "重封校验不通过：" + bad
+			rec.Folders = nil
+			rec.ManifestSHA256 = ""
+			_ = s.saveLayerRecord(rec)
+			_ = os.Remove(filepath.Join(abs, s.manifestName))
+			_ = s.appendHistory(rel, HistoryEvent{At: time.Now(), Action: "reseal_refused",
+				User: username, UserID: op.UserID, Name: op.Name, IP: op.IP, Detail: bad})
+			return nil, nil, fmt.Errorf("%w（%s）", ErrResealMismatch, bad)
+		}
+	}
 	text := hashman.Render(manifestPairs(tree))
 	if s.afterHashHook != nil {
 		s.afterHashHook()
@@ -1021,7 +1048,10 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	}
 	rec.FileCount = fileCount
 	rec.TotalSize = totalSize
+	guard := rec.Guard
+	rec.Guard = nil
 	if err := s.saveLayerRecord(rec); err != nil {
+		rec.Guard = guard
 		return fail(err)
 	}
 	// Remote-comparison sidecar: the
@@ -1061,59 +1091,18 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	return rec, warnings, nil
 }
 
-// UnsealLayer lifts a layer seal (whole-layer only, §1.2): the
-// record flips to unsealed, read-only attributes are cleared, the
-// manifest stays on disk as a stale artifact the next seal
-// regenerates. From the abnormal state this is exit ② of §3.
+// UnsealLayer opens an append unseal window (v1.5): existing
+// version folders and the layer root stay locked and read-only;
+// only new version folders may be added before the reseal.
 func (s *Store) UnsealLayer(rel, username string) error {
 	return s.UnsealLayerBy(rel, users.Operator{Login: username})
 }
 
 // UnsealLayerBy is UnsealLayer with the actor's frozen identity
-// (§13.4) recorded in the history event.
+// (§13.4) recorded in the history event. Abnormal layers refuse;
+// see ClearAbnormalBy.
 func (s *Store) UnsealLayerBy(rel string, op users.Operator) error {
-	username := op.Login
-	unlock := s.locks.Lock(rel)
-	defer unlock()
-
-	rec, err := s.loadLayerRecord(rel)
-	if err != nil {
-		return err
-	}
-	if rec == nil || (rec.State != StateSealed && rec.State != StateAbnormal) {
-		if rec != nil && rec.State == StateSealing {
-			return fmt.Errorf("%w: %s", ErrAlreadySealing, rel)
-		}
-		return fmt.Errorf("%w: %s", ErrNotSealed, rel)
-	}
-	if abs, err := s.resolveLayerDir(rel); err == nil {
-		if tree, err := s.collectLayer(abs); err == nil {
-			for name, list := range tree.Folders {
-				for _, e := range list {
-					_ = s.setReadOnlyKeep(e.Abs, rel+"/"+name+"/"+e.Rel, false)
-				}
-			}
-			for _, e := range tree.Root {
-				_ = s.setReadOnlyKeep(e.Abs, rel+"/"+e.Rel, false)
-			}
-		}
-	}
-	now := time.Now()
-	rec.State = StateUnsealed
-	rec.Folders = nil
-	rec.ManifestSHA256 = ""
-	rec.RootDigest = ""
-	rec.RootFileCount = 0
-	rec.RootTotalSize = 0
-	rec.FileCount = 0
-	rec.TotalSize = 0
-	rec.AbnormalReason = ""
-	if err := s.saveLayerRecord(rec); err != nil {
-		return err
-	}
-	s.DropLayerChecks(rel)
-	_ = s.appendHistory(rel, HistoryEvent{At: now, Action: "unseal", User: username, UserID: op.UserID, Name: op.Name, IP: op.IP})
-	return nil
+	return s.UnsealLayerMode(rel, op, UnsealAppend, "")
 }
 
 // LayerDiff is the outcome of a full layer verification (§3
@@ -1143,6 +1132,10 @@ func (s *Store) VerifyLayer(rel string) (*LayerDiff, error) {
 	}
 	if rec == nil || (rec.State != StateSealed && rec.State != StateAbnormal) {
 		return nil, fmt.Errorf("%w: %s", ErrNotSealed, rel)
+	}
+	if rec.State == StateAbnormal && rec.Guard != nil {
+		// v1.5: verify never clears a reseal mismatch.
+		return nil, fmt.Errorf("%w: %s", ErrResealMismatch, rel)
 	}
 	abs, err := s.resolveLayerDir(rel)
 	if err != nil {
