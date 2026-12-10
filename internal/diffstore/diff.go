@@ -1,8 +1,6 @@
 package diffstore
 
 import (
-	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"version-relay/internal/atomicfile"
 )
 
 // FileDiff describes one added, deleted, or modified file in a comparison report.
@@ -246,26 +242,12 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 }
 
 func (s *Store) saveReport(rep *Report) error {
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(gw).Encode(rep); err != nil {
-		_ = gw.Close()
+	raw, err := json.Marshal(rep)
+	if err != nil {
 		return err
 	}
-	if err := gw.Close(); err != nil {
-		return err
-	}
-	dst := s.reportPath(rep.ID)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := atomicfile.Replace(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	_, err = writeCompressed(s.reportPath(rep.ID), raw, ".tmp")
+	return err
 }
 
 // LoadReport loads a permanently saved comparison report by ID.
@@ -281,13 +263,12 @@ func (s *Store) LoadReport(id string) (*Report, error) {
 		return nil, err
 	}
 	defer f.Close()
-	gr, err := gzip.NewReader(f)
+	raw, err := decompressFrom(f)
 	if err != nil {
 		return nil, err
 	}
-	defer gr.Close()
 	var rep Report
-	if err := json.NewDecoder(gr).Decode(&rep); err != nil {
+	if err := json.Unmarshal(raw, &rep); err != nil {
 		return nil, err
 	}
 	return &rep, nil

@@ -1,0 +1,62 @@
+package diffstore
+
+// rc5 batch 6b rollback check (windows-ci). This file is copied into a
+// checkout of the pre-rc5 code (main 331d941, gzip only) and run with
+// VR_ZSTD_FIXTURE_DIR pointing at a diff directory that the new build
+// wrote as zstd and then exported with export-legacy. The old code
+// must list, load and compare everything, and open every report.
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRC5B6bOldExeReadsExport(t *testing.T) {
+	dir := os.Getenv("VR_ZSTD_FIXTURE_DIR")
+	if dir == "" {
+		t.Skip("VR_ZSTD_FIXTURE_DIR not set")
+	}
+	s, err := Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := s.ListSnapshots("")
+	if len(ms) < 2 {
+		t.Fatalf("old code lists %d snapshots, want 2", len(ms))
+	}
+	blobs := 0
+	for _, m := range ms {
+		snap, err := s.LoadSnapshot(m.ID)
+		if err != nil {
+			t.Fatalf("old code cannot load snapshot %s: %v", m.ID, err)
+		}
+		for _, f := range snap.Files {
+			if f.HasBlob {
+				if _, err := s.ReadBlob(f.SHA256); err != nil {
+					t.Fatalf("old code cannot read blob %s: %v", f.SHA256, err)
+				}
+				blobs++
+			}
+		}
+	}
+	reports, _ := filepath.Glob(filepath.Join(dir, "reports", "*.json.gz"))
+	if len(reports) == 0 {
+		t.Fatal("no reports in fixture")
+	}
+	for _, p := range reports {
+		id := strings.TrimSuffix(filepath.Base(p), ".json.gz")
+		if _, err := s.LoadReport(id); err != nil {
+			t.Fatalf("old code cannot open report %s: %v", id, err)
+		}
+	}
+	rep, err := s.Compare(ms[1].ID, ms[0].ID, "manual")
+	if err != nil {
+		t.Fatalf("old code cannot compare: %v", err)
+	}
+	if len(rep.Modified) != 1 {
+		t.Fatalf("old code compare: %d modified, want 1", len(rep.Modified))
+	}
+	t.Logf("old code read %d snapshots, %d blobs, %d reports and compared them", len(ms), blobs, len(reports))
+}

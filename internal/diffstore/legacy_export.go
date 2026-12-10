@@ -65,7 +65,44 @@ func ExportLegacy(diffDir string) (ExportResult, error) {
 		_ = os.Remove(tmp)
 		return ExportResult{}, err
 	}
-	return ExportResult{Snapshots: len(st.Snapshots), Cards: len(st.Cards), Reports: countReports(diffDir)}, nil
+	// §13: the old exe reads gzip only.
+	converted, err := convertTreeToGzip(diffDir)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	return ExportResult{Snapshots: len(st.Snapshots), Cards: len(st.Cards), Reports: countReports(diffDir), Converted: converted}, nil
+}
+
+// convertTreeToGzip rewrites every zstd file under snapshots/, reports/
+// and blobs/ as gzip. Running it again is harmless: gzip files are
+// skipped, so an interrupted export can simply be repeated.
+func convertTreeToGzip(diffDir string) (int, error) {
+	n := 0
+	for _, sub := range []string{"snapshots", "reports", "blobs"} {
+		err := filepath.WalkDir(filepath.Join(diffDir, sub), func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".gz") {
+				return nil
+			}
+			ok, err := toGzipFile(p)
+			if err != nil {
+				return fmt.Errorf("转回 gzip 失败 %s: %w", filepath.Base(p), err)
+			}
+			if ok {
+				n++
+			}
+			return nil
+		})
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // Fsck checks vr.db against the files of the diff store (read-only):
