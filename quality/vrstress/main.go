@@ -43,6 +43,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -423,6 +424,21 @@ func (c *client) do(method, path string, body []byte, hdr map[string]string) (in
 	return r.StatusCode, b, err
 }
 
+// doLen is a GET that also returns the announced Content-Length.
+func (c *client) doLen(method, p string) (int, int64, []byte, error) {
+	req, err := http.NewRequest(method, c.base+p, nil)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	r, err := c.hc.Do(req)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	defer r.Body.Close()
+	b, err := io.ReadAll(r.Body)
+	return r.StatusCode, r.ContentLength, b, err
+}
+
 func (c *client) api(path string, v any) (int, []byte, error) {
 	b, _ := json.Marshal(v)
 	return c.do("POST", path, b, map[string]string{"Content-Type": "application/json", "X-CSRF-Token": c.csrf})
@@ -556,20 +572,38 @@ func concurrent(args []string) error {
 		s := strings.ToLower(string(b))
 		return strings.Contains(s, "locked") || strings.Contains(s, "busy")
 	}
-	// 4 downloaders.
+	// 4 downloaders. rc5 batch 8: with zero-copy (TransmitFile) on,
+	// they rotate through a whole file, a resumed range and the
+	// folder zip, whose announced length must match what arrives.
 	for d := 0; d < 4; d++ {
 		wg.Add(1)
-		go func() {
+		go func(d int) {
 			defer wg.Done()
-			for !stop.Load() {
-				st, b, err := c.do("GET", "/dl/"+encPath(dlRel), nil, nil)
-				if err != nil || st != 200 || sha256.Sum256(b) != dlSHA {
-					fail("download: %d %v (len %d)", st, err, len(b))
-					continue
+			for i := d; !stop.Load(); i++ {
+				switch i % 3 {
+				case 0:
+					st, b, err := c.do("GET", "/dl/"+encPath(dlRel), nil, nil)
+					if err != nil || st != 200 || sha256.Sum256(b) != dlSHA {
+						fail("download: %d %v (len %d)", st, err, len(b))
+						continue
+					}
+				case 1:
+					from := (i * 104729) % len(payload)
+					st, b, err := c.do("GET", "/dl/"+encPath(dlRel), nil, map[string]string{"Range": fmt.Sprintf("bytes=%d-", from)})
+					if err != nil || st != 206 || !bytes.Equal(b, payload[from:]) {
+						fail("range download from %d: %d %v (len %d)", from, st, err, len(b))
+						continue
+					}
+				case 2:
+					st, n, b, err := c.doLen("GET", "/zip/"+encPath(path.Dir(dlRel)))
+					if err != nil || st != 200 || n != int64(len(b)) {
+						fail("zip download: %d %v (Content-Length %d, body %d)", st, err, n, len(b))
+						continue
+					}
 				}
 				nDL.Add(1)
 			}
-		}()
+		}(d)
 	}
 	// Snapshot list readers.
 	wg.Add(1)
@@ -726,7 +760,7 @@ func concurrent(args []string) error {
 	if err := os.Rename(data, data+"-moved"); err != nil {
 		fail("data dir still held after the service stopped: %v", err)
 	}
-	fmt.Printf("downloads %d (8 MiB each, all hashes match), snapshot reads %d, seals %d/%d (%d sealed before the retry succeeded), retries: %d failed before the fix, %d succeeded (first %s after the fix)\n",
+	fmt.Printf("downloads %d (8 MiB file whole / resumed range / folder zip with exact length, all match), snapshot reads %d, seals %d/%d (%d sealed before the retry succeeded), retries: %d failed before the fix, %d succeeded (first %s after the fix)\n",
 		nDL.Load(), nList.Load(), sealed.Load(), *seals, sealedAtRetry, retryFails.Load(), retryOK.Load(), tRetried.Sub(tFixed).Round(time.Millisecond))
 	if len(failures) > 0 {
 		for _, f := range failures {

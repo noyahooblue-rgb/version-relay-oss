@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"version-relay/internal/diffstore"
+	"version-relay/internal/ioprio"
 	"version-relay/internal/upload"
 )
 
@@ -169,7 +170,7 @@ func (s *Server) pendingLoop() {
 	defer tick.Stop()
 	for {
 		if !pendingManual.Load() {
-			s.processPendingCaptures()
+			ioprio.Background("recapture", s.processPendingCaptures)
 		}
 		select {
 		case <-s.stopCleanup:
