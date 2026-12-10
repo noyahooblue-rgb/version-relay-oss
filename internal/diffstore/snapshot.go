@@ -803,7 +803,11 @@ func (c *snapCapturer) addDiskFile(rel, absPath string) error {
 
 	if isZip && fi.Size() >= 22 {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			c.walkZipReader(f, fi.Size(), rel, 1)
+			if is3pJar {
+				c.walkZipCD(f, fi.Size(), rel)
+			} else {
+				c.walkZipReader(f, fi.Size(), rel, 1)
+			}
 		}
 	}
 	return nil
@@ -842,7 +846,50 @@ func (c *snapCapturer) addMemoryFile(fullPath string, data []byte, depth int) {
 	c.files = append(c.files, rec)
 
 	if isZip && depth < maxSnapArchiveDepth && len(data) >= 22 {
-		c.walkZipReader(bytes.NewReader(data), int64(len(data)), fullPath, depth+1)
+		if is3pJar {
+			c.walkZipCD(bytes.NewReader(data), int64(len(data)), fullPath)
+		} else {
+			c.walkZipReader(bytes.NewReader(data), int64(len(data)), fullPath, depth+1)
+		}
+	}
+}
+
+// cdToken is what a central-directory record keeps in its SHA256 field:
+// readers that predate rc5 §11.3 compare it as an opaque string, so a
+// changed entry still shows up as changed.
+func cdToken(crc uint32) string { return fmt.Sprintf("crc32:%08x", crc) }
+
+// walkZipCD records a third-party jar's entries from its central
+// directory only (rc5 §11.3): name, size and CRC-32, nothing is
+// decompressed, nested archives are not opened, no blobs, no SQL.
+func (c *snapCapturer) walkZipCD(ra io.ReaderAt, size int64, prefix string) {
+	zr, err := zip.NewReader(ra, size)
+	if err != nil {
+		return
+	}
+	for i, zf := range zr.File {
+		if i&255 == 0 {
+			c.store.maybeYield()
+		}
+		if zf.FileInfo().IsDir() || strings.HasSuffix(zf.Name, "/") {
+			continue
+		}
+		clean := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "/")
+		if clean == "" || strings.Contains(clean, "..") {
+			continue
+		}
+		if isBombEntry(zf.CompressedSize64, zf.UncompressedSize64) {
+			continue
+		}
+		c.files = append(c.files, FileRecord{
+			Path:        prefix + "!/" + clean,
+			Size:        zf.UncompressedSize64,
+			SHA256:      cdToken(zf.CRC32),
+			IsContainer: isZipExt(clean),
+			IsText:      isTextLikeExt(clean),
+			CDOnly:      true,
+			CRC32:       zf.CRC32,
+		})
 	}
 }
 

@@ -150,7 +150,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 			}
 			continue
 		}
-		if of.SHA256 != nf.SHA256 {
+		if recordChanged(of, nf, oldMap, newMap) {
 			fd := FileDiff{
 				Path:        nf.Path,
 				ChangeType:  "modified",
@@ -297,4 +297,25 @@ func (s *Store) LoadReport(id string) (*Report, error) {
 		return nil, err
 	}
 	return &rep, nil
+}
+
+// recordChanged says whether a path present on both sides changed. A
+// third-party jar entry is a central-directory record since rc5 §11.3
+// (CRC-32 + size) but a full sha256 in older snapshots: across the two
+// formats the entry follows its enclosing jar (unchanged jar, unchanged
+// entry), otherwise only a size change can be told; the jar-level row
+// still reports the jar as changed.
+func recordChanged(of, nf FileRecord, oldMap, newMap map[string]FileRecord) bool {
+	if of.CDOnly == nf.CDOnly {
+		return of.SHA256 != nf.SHA256 || (of.CDOnly && of.Size != nf.Size)
+	}
+	if i := strings.LastIndex(nf.Path, "!/"); i > 0 {
+		jar := nf.Path[:i]
+		oj, ok1 := oldMap[jar]
+		nj, ok2 := newMap[jar]
+		if ok1 && ok2 && oj.SHA256 != "" && oj.SHA256 == nj.SHA256 {
+			return false
+		}
+	}
+	return of.Size != nf.Size
 }
