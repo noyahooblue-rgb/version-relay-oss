@@ -397,7 +397,14 @@ func (m *Manager) backfillChecks(layerRel string, pairs []hashman.Pair, bodyHash
 	if err != nil {
 		return nil, err
 	}
-	out, entries, err := computeChecks(abs, pairs, m.hashFile, hook)
+	// The hash cache files entries under storage-root-relative paths
+	// (browse page, upload landing, seal); manifest pairs are
+	// layer-relative. rc5 §11.1: key them the same way so digests from
+	// an upload or a seal are reused here.
+	rootRel := func(path, rel string) (hashcache.Hashes, error) {
+		return m.hashFile(path, layerRel+"/"+rel)
+	}
+	out, entries, err := computeChecks(abs, pairs, rootRel, hook)
 	if err != nil {
 		return nil, err
 	}
