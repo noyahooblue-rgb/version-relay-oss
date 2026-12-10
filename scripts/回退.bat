@@ -303,8 +303,32 @@ if exist "%DATA_DIR%\vr.db" (
     ) else (
         call :log "      vr.db 已导出为 diff\state.json。"
     )
+    REM 改名结果逐个核对：被杀毒/备份等进程占用时 ren 会失败，必须中止，
+    REM 否则以后再升级会打开回退前的旧 vr.db，丢掉旧版运行期间的比对数据。
+    set "REN_FAIL="
     for %%S in ("" "-wal" "-shm") do (
-        if exist "%DATA_DIR%\vr.db%%~S" ren "%DATA_DIR%\vr.db%%~S" "vr.db%%~S.rolled-back-%TS%" >> "%LOG_FILE%" 2>&1
+        if exist "%DATA_DIR%\vr.db%%~S" (
+            ren "%DATA_DIR%\vr.db%%~S" "vr.db%%~S.rolled-back-%TS%" >> "%LOG_FILE%" 2>&1
+            if exist "%DATA_DIR%\vr.db%%~S" set "REN_FAIL=1"
+        )
+    )
+    if defined REN_FAIL (
+        REM 把已改名的改回原名，现场保持回退前的样子
+        for %%S in ("" "-wal" "-shm") do (
+            if exist "%DATA_DIR%\vr.db%%~S.rolled-back-%TS%" if not exist "%DATA_DIR%\vr.db%%~S" ren "%DATA_DIR%\vr.db%%~S.rolled-back-%TS%" "vr.db%%~S" >> "%LOG_FILE%" 2>&1
+        )
+        call :log "********************************************************************"
+        call :log "  [ERROR] vr.db 改名留存失败（文件被其他进程占用，如杀毒或备份软件），回退中止。"
+        call :log "  旧 exe 尚未换回；vr.db 保持原名未删除。正在重新启动当前版本服务..."
+        call :log "  处理：关闭占用 vr.db 的程序（或重启电脑）后，重新运行 回退.bat。"
+        call :log "********************************************************************"
+        call :start_runtime
+        if errorlevel 1 (
+            call :log "  [ERROR] 当前版本服务也没能启动，请查看日志: %LOG_FILE%"
+        ) else (
+            call :wait_health
+        )
+        exit /b 1
     )
     call :log "      vr.db 已改名留存为 vr.db.rolled-back-%TS%（未删除）。"
 )

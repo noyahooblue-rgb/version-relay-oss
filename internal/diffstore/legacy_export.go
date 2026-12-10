@@ -66,7 +66,7 @@ func Fsck(diffDir string) ([]string, error) {
 	if !fileExists(dbPath) {
 		return nil, fmt.Errorf("没有找到 %s", dbPath)
 	}
-	db, err := vrdb.Open(dbPath)
+	db, err := vrdb.OpenReadOnly(dbPath)
 	if err != nil {
 		return nil, err
 	}
