@@ -54,7 +54,7 @@ func b3cMustPost(t *testing.T, srv *Server, path, body string, ck *http.Cookie, 
 func b3cDeleteVersion(t *testing.T, srv *Server, rel string, ck *http.Cookie, csrf string) {
 	t.Helper()
 	tok := b3cMustPost(t, srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, rel), ck, csrf)["token"]
-	b3cMustPost(t, srv, "/api/delete", fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":%q}`, rel, tok, filepath.Base(rel)), ck, csrf)
+	b3cMustPost(t, srv, "/api/delete", fmt.Sprintf(`{"path":%q,"token":%q,"confirm_name":%q,"reason":"DEMO 删除原因"}`, rel, tok, filepath.Base(rel)), ck, csrf)
 }
 
 // §2.3-10: every way out of the storage root registers the deleted

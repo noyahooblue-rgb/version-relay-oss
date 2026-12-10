@@ -116,7 +116,8 @@ func Load(path string, explicit bool) (*Config, error) {
 	cfg.Download.WriteDeadlineSeconds = 120
 	cfg.Space.SafetyMarginGB = 1
 	cfg.Space.ReserveIdleMinutes = 10
-	cfg.Storage.TrashRetentionDays = 7
+	// Overall design v1.5: deleted versions stay restorable 30 days.
+	cfg.Storage.TrashRetentionDays = 30
 	cfg.Seal.ManifestFileName = "SHA256SUMS.txt"
 	cfg.Cleanup.DefaultKeepDays = 180
 	// M2 defaults (plan §8.2 / §5.2 / §5.4 / §4.2).

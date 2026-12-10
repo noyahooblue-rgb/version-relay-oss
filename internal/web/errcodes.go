@@ -65,6 +65,13 @@ var errorCodes = map[string]errorCodeInfo{
 	"confirm_mismatch":      {http.StatusBadRequest, "重确认输入与要求的名称不一致"},
 	"confirm_token_invalid": {http.StatusForbidden, "删除确认令牌无效或已过期"},
 
+	// Delete guard (overall design v1.5).
+	"reason_required":  {http.StatusBadRequest, "删除版本必须填写原因"},
+	"production":       {http.StatusConflict, "版本标了“已上生产”，须系统管理员先取消标记"},
+	"publishing":       {http.StatusConflict, "类型层正在发布，发布结束前不能删除"},
+	"remote_not_empty": {http.StatusConflict, "版本已发布到 JFrog，目标下仍有文件，须人先在 JFrog 上手工删除"},
+	"remote_unknown":   {http.StatusConflict, "暂时无法确认 JFrog 上该版本是否已清空"},
+
 	// Audit viewer (S8-2).
 	"audit_range_too_long": {http.StatusBadRequest, "审计查询时间范围超过最长 90 天"},
 }

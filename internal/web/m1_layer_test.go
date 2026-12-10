@@ -25,6 +25,7 @@ func layerStatusViaHTTP(t *testing.T, srv *Server, cookie *http.Cookie, csrf, la
 
 func TestM1LegacyReleaseFlowHTTP(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -97,6 +98,7 @@ func TestM1LegacyReleaseFlowHTTP(t *testing.T) {
 
 func TestM1ReleaseLegacyAllHTTP(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 

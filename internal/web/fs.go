@@ -175,6 +175,11 @@ func (s *Server) handleFSDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
+		return
+	}
 	_ = ac
 	var req fsPathReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -182,7 +187,7 @@ func (s *Server) handleFSDeletePrepare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	segs, err := store.SplitRel(req.Path)
-	if err != nil || store.IsHidden(segs) {
+	if err != nil || len(segs) == 0 || store.IsHidden(segs) {
 		writeJSONError(w, http.StatusBadRequest, "路径不合法")
 		return
 	}
@@ -218,6 +223,11 @@ func (s *Server) handleFSDeletePrepare(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
 	if !ok {
+		return
+	}
+	// Overall design v1.5: entries that make version content
+	// change or disappear are system-admin only.
+	if !s.requireAdmin(w, r, ac) {
 		return
 	}
 	var req fsPathReq

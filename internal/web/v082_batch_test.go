@@ -191,6 +191,7 @@ func TestPG4V082PublicEndpointsNoLoginOrIP(t *testing.T) {
 
 func TestF3V082DeleteProjectEndToEnd(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	projectRel := "DEMO-演示项目"
@@ -269,6 +270,7 @@ func blockBatchWithReservation(t *testing.T, srv *Server, cookie *http.Cookie, c
 // every selected batch is still on disk.
 func TestBR1V082DeleteBatchesNewBlockerRejectsWholeBatch(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)
@@ -314,6 +316,7 @@ func TestBR1V082DeleteBatchesNewBlockerRejectsWholeBatch(t *testing.T) {
 // blocked item and re-confirming the subset succeeds.
 func TestV082DeleteBatchesRetryWithoutBlockedSucceeds(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	freeBatch := seedSecondBatch(t, root)
@@ -346,6 +349,7 @@ func TestV082DeleteBatchesRetryWithoutBlockedSucceeds(t *testing.T) {
 
 func TestYF1V082DeletePreviewUnifiedFields(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 
@@ -388,6 +392,7 @@ func TestYF1V082DeletePreviewUnifiedFields(t *testing.T) {
 	// FS prepare for a plain file in an unsealed layer: the
 	// unified preview rides along, unblocked.
 	srv2, _, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv2)
 	cookie2 := login(t, srv2)
 	csrf2 := csrfFor(t, srv2, cookie2)
 	rec = post(t, srv2, "/api/fs/delete/prepare",

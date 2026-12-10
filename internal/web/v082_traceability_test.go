@@ -185,6 +185,7 @@ func TestN09AdminChangeRecordCarriesOperatorName(t *testing.T) {
 // v082_defect_fix_test.go.)
 func TestN08TrashRestoreAuditCarriesOperatorName(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
+	promoteTestAdmin(t, srv) // P1c-3a: delete/restore entries are admin-only
 	if err := srv.Users().SetDisplayName(m2User, "删除操作员"); err != nil {
 		t.Fatal(err)
 	}
