@@ -20,10 +20,17 @@ import (
 
 // PhaseSpan is one stretch of a folder's life in one phase.
 // FinishedAt is zero while the span is still open.
+//
+// ElapsedMS (rc5 §5.2) is filled on status snapshots only, for the
+// open span: the server-measured time spent in the phase so far. The
+// page ticks the live stage timer from it and never subtracts the
+// server's StartedAt from the browser clock (field: 5 s showed 1:05
+// with a one-minute clock difference). Never persisted.
 type PhaseSpan struct {
 	Phase      string    `json:"phase"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at,omitempty"`
+	ElapsedMS  int64     `json:"elapsed_ms,omitempty"`
 }
 
 // enterPhase moves the folder into phase: the open span (if any) is
@@ -58,12 +65,26 @@ func (fr *FolderResult) clearCurrent() {
 	fr.CurrentFileElapsedMS = 0
 }
 
-// fillLive computes the snapshot-time elapsed duration of the file in
-// flight on a COPY of a task. Nothing here is persisted or fed back into
-// the live task.
+// fillLive computes the snapshot-time elapsed durations (file in
+// flight, open phase spans) and the server clock on a COPY of a task.
+// Nothing here is persisted or fed back into the live task: the
+// caller deep-copies Folders and Spans first (Manager.getCopy).
 func (t *Task) fillLive(now time.Time) {
+	sn := now
+	t.ServerNow = &sn
 	for i := range t.Folders {
 		fr := &t.Folders[i]
+		for j := range fr.Spans {
+			sp := &fr.Spans[j]
+			if !sp.FinishedAt.IsZero() || sp.StartedAt.IsZero() {
+				continue
+			}
+			if d := now.Sub(sp.StartedAt); d > 0 {
+				sp.ElapsedMS = d.Milliseconds()
+			} else {
+				sp.ElapsedMS = 0
+			}
+		}
 		if fr.Phase != PhaseUpload || fr.CurrentFile == "" || fr.CurrentFileStartedAt.IsZero() {
 			continue
 		}

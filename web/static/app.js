@@ -164,15 +164,16 @@
   };
   // An elapsed-time span that keeps counting by itself: it carries
   // data-since-ms and the one-second ticker below rewrites it, so
-  // the seconds move between polls. The anchor is the server's own
-  // elapsedMs reading at snapshot time (immune to client/server
-  // clock skew); started_at is the fallback when the snapshot
-  // carries no elapsed reading. "" when neither is known.
+  // the seconds move between polls. The anchor is ALWAYS the
+  // server's own elapsedMs reading at snapshot time (rc5 §5.2: any
+  // 「已用/耗时」 starts from server-measured milliseconds). Without
+  // it the answer is 「—」: subtracting the server's start time from
+  // this computer's clock is exactly the rc4 field defect (a one-
+  // minute clock difference showed 5 s as 1:05). startedAt is kept
+  // in the signature for the callers' readability only.
   VR.elapsedHTML = function (startedAt, elapsedMs) {
-    var base;
-    if (typeof elapsedMs === "number" && elapsedMs >= 0) base = Date.now() - elapsedMs;
-    else base = VR.timeMs(startedAt);
-    if (isNaN(base)) return "";
+    if (typeof elapsedMs !== "number" || !(elapsedMs >= 0)) return "—";
+    var base = Date.now() - elapsedMs;
     return '<span class="num" data-since-ms="' + Math.round(base) + '">' + VR.fmtClock(Date.now() - base) + "</span>";
   };
   VR.tickElapsed = function (scope) {
@@ -582,14 +583,14 @@
   };
 
   // ---------- topbar: crumbs + search (0.8.3 batch 2 #1) ----------
-  // The prototype topbar reads brand → 当前位置 → 搜索当前目录 →
-  // theme → user menu. The topbar template is shared by pages whose
-  // data differ (only browse carries Crumbs), so it renders empty
-  // slots and the page's own nav.crumbs / #entry-filter move in
-  // here. The head script's `vr-js` class keeps the in-page copies
-  // hidden until then (app.css), so nothing jumps on first paint.
-  // browse.js binds #entry-filter by id and filters by selector,
-  // so moving the node keeps its behaviour.
+  // The topbar reads brand → 当前位置 → 全局搜索 → theme → user
+  // menu. The topbar template is shared by pages whose data differ
+  // (only browse carries Crumbs), so the crumbs slot renders empty
+  // and the page's own nav.crumbs moves in here. The head script's
+  // `vr-js` class keeps the in-page copy hidden until then
+  // (app.css), so nothing jumps on first paint. The global search
+  // is rendered by the server in every topbar (rc5 第 1 项); the
+  // page's #entry-filter (「筛选本页」) stays in its card header.
   (function () {
     // Top-bar capsules (0.8.3 第三批尾批): below 1440px wide they
     // show icon + number only (app.css .has-short), the full text
@@ -720,35 +721,23 @@
       }
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitCrumbs);
     }
-    var sslot = document.getElementById("topbar-search");
-    var filt = document.getElementById("entry-filter");
-    var swrap = filt && filt.closest(".search");
-    if (sslot && swrap) {
-      filt.setAttribute("placeholder", "搜索当前目录");
-      filt.setAttribute("aria-label", "搜索当前目录");
-      if (!swrap.querySelector("kbd")) {
-        var kbd = document.createElement("kbd");
-        kbd.setAttribute("aria-hidden", "true");
-        kbd.textContent = "/";
-        swrap.appendChild(kbd);
-      }
-      swrap.setAttribute("data-tip", "按名称过滤当前目录，按 / 键聚焦");
-      sslot.appendChild(swrap);
-    }
     // First crumbs fit: the bar now has its final content.
     if (VR.fitCrumbs) VR.fitCrumbs();
-    // 「/」 focuses the filter unless the user is typing somewhere
-    // or a dialog is open.
+    // rc5 第 1 项: the topbar search slot holds the global search,
+    // rendered by the server on every page; the page's own
+    // 「筛选本页」 field stays in its list card header (nothing is
+    // moved). 「/」 focuses the global search unless the user is
+    // typing somewhere or a dialog is open.
     document.addEventListener("keydown", function (e) {
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      var f = document.getElementById("entry-filter");
-      if (!f || !f.closest(".topbar")) return;
+      var g = document.getElementById("vr-global-search");
+      if (!g) return;
       var a = document.activeElement;
       if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
-      f.focus();
-      f.select();
+      if (VR.openGlobalSearch) VR.openGlobalSearch();
+      else g.focus();
     });
   })();
 
@@ -1485,68 +1474,116 @@
     return true;
   };
 
-  // ---------- N9-11 全局搜索框绑定 ----------
+  // ---------- N9-11 全局搜索（rc5 第 1 项：顶栏唯一搜索框） ----------
+  // One box in the topbar on every page. Results float under it,
+  // grouped 版本 / 文件 / 类; ↑↓ move, Enter opens the active (first)
+  // hit, Esc closes. Below 1280 px the box is folded into a
+  // magnifier button that opens it across the whole bar.
   (function initGlobalSearch() {
+    var wrap = document.getElementById("topbar-search");
     var inp = document.getElementById("vr-global-search");
     var box = document.getElementById("vr-global-search-results");
-    var btn = document.getElementById("vr-global-search-btn");
-    if (!inp || !box) return;
+    var toggle = document.getElementById("vr-search-toggle");
+    if (!wrap || !inp || !box) return;
     var timer = null;
     var reqSeq = 0;
+    var active = -1;
+    var GROUPS = [["version", "版本"], ["file", "文件"], ["class", "类"]];
+    function hits() { return box.querySelectorAll(".vr-search-hit"); }
+    function setActive(i) {
+      var list = hits();
+      active = list.length ? (i + list.length) % list.length : -1;
+      Array.prototype.forEach.call(list, function (a, k) {
+        a.classList.toggle("is-active", k === active);
+        a.setAttribute("aria-selected", k === active ? "true" : "false");
+      });
+      if (active >= 0) list[active].scrollIntoView({ block: "nearest" });
+    }
+    function show(html) {
+      box.innerHTML = html;
+      box.hidden = false;
+      inp.setAttribute("aria-expanded", "true");
+    }
+    function close() {
+      box.hidden = true;
+      inp.setAttribute("aria-expanded", "false");
+      active = -1;
+    }
+    function note(t) { return '<div class="vr-search-note">' + VR.esc(t) + "</div>"; }
+    function render(list) {
+      if (!list.length) { show(note("无匹配结果")); return; }
+      var html = "";
+      GROUPS.forEach(function (g) {
+        var items = list.filter(function (it) { return it.kind === g[0]; }).slice(0, 8);
+        if (!items.length) return;
+        html += '<div class="vr-search-group" role="presentation">' + g[1] + "</div>";
+        html += items.map(function (it) {
+          var href = it.download_url || it.permalink || "/browse/";
+          var tag = it.unrecognized ? "（未识别版本）" : "";
+          return '<a class="vr-search-hit" role="option" aria-selected="false" href="' + VR.esc(href) + '">' +
+            '<span class="m">' + VR.esc(it.match) + "</span>" +
+            (g[0] === "version" ? "" : '<span class="v">' + VR.esc((it.version_name || "") + tag) + "</span>") + "</a>";
+        }).join("");
+      });
+      show(html || note("无匹配结果"));
+      setActive(0);
+    }
     function runSearch() {
       clearTimeout(timer);
       var q = inp.value.trim();
-      if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+      if (!q) { close(); box.innerHTML = ""; return; }
       var mySeq = ++reqSeq;
-      box.hidden = false;
-      box.innerHTML = '<div class="muted t13" style="padding:8px 10px">正在搜索…</div>';
+      show(note("正在搜索…"));
       VR.getJSON("/api/search?q=" + encodeURIComponent(q)).then(function (d) {
         if (mySeq !== reqSeq) return;
-        var list = (d && d.results) || [];
-        if (!list.length) {
-          box.hidden = false;
-          box.innerHTML = '<div class="muted t13" style="padding:10px">无匹配结果</div>';
-          return;
-        }
-        var kindLabel = { version: "版本", file: "文件", class: "类" };
-        box.hidden = false;
-        box.innerHTML = list.slice(0, 20).map(function (it) {
-          var href = it.download_url || it.permalink || "/browse/";
-          var tag = it.unrecognized ? " [未识别版本]" : "";
-          var kText = kindLabel[it.kind] || it.kind || "";
-          return '<a class="vr-search-hit" style="display:block;padding:6px 8px;border-radius:6px;text-decoration:none" href="' + VR.esc(href) + '">' +
-            '<span class="vr-search-kind" style="font-size:12px;opacity:.75">[' + VR.esc(kText) + ']</span> ' +
-            '<strong>' + VR.esc(it.match) + '</strong>' +
-            '<span class="muted t12"> — ' + VR.esc(it.version_name + tag) + '</span></a>';
-        }).join("");
+        render((d && d.results) || []);
       }).catch(function (err) {
         if (mySeq !== reqSeq) return;
-        box.hidden = false;
-        box.innerHTML = '<div class="muted t13" style="padding:10px">搜索失败：' + VR.esc((err && err.message) || "请稍后重试") + '</div>';
+        show(note("搜索失败：" + ((err && err.message) || "请稍后重试")));
       });
     }
+    function setOpen(on) {
+      wrap.classList.toggle("is-open", on);
+      if (toggle) toggle.setAttribute("aria-expanded", on ? "true" : "false");
+    }
+    VR.openGlobalSearch = function () {
+      setOpen(true);
+      inp.focus();
+      inp.select();
+    };
+    if (toggle) toggle.addEventListener("click", VR.openGlobalSearch);
     inp.addEventListener("input", function () {
       clearTimeout(timer);
-      var q = inp.value.trim();
-      if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+      if (!inp.value.trim()) { close(); box.innerHTML = ""; return; }
       timer = setTimeout(runSearch, 180);
     });
     inp.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") {
+      if (ev.isComposing) return;
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        if (box.hidden || !hits().length) return;
         ev.preventDefault();
-        runSearch();
+        setActive(active + (ev.key === "ArrowDown" ? 1 : -1));
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        var list = hits();
+        if (!box.hidden && list.length) {
+          window.location.href = list[active >= 0 ? active : 0].getAttribute("href");
+        } else {
+          runSearch();
+        }
       } else if (ev.key === "Escape") {
-        box.hidden = true;
+        close();
+        setOpen(false);
+        inp.blur();
       }
     });
     inp.addEventListener("focus", function () {
-      if (inp.value.trim() && box.innerHTML) box.hidden = false;
+      if (inp.value.trim() && box.innerHTML) { box.hidden = false; inp.setAttribute("aria-expanded", "true"); }
     });
-    if (btn) btn.addEventListener("click", runSearch);
     document.addEventListener("click", function (ev) {
-      if (!box.hidden && ev.target !== inp && ev.target !== btn && !box.contains(ev.target)) {
-        box.hidden = true;
-      }
+      if (wrap.contains(ev.target)) return;
+      close();
+      if (!inp.value.trim()) setOpen(false);
     });
   })();
 })();

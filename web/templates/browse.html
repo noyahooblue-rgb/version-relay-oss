@@ -15,13 +15,6 @@
 {{$layerPage := and .IsLayerDir .TypeNameValid}}
 {{template "topbar" .}}
 <main class="container">
-  <section class="vr-search-wrap" aria-label="全局搜索" style="margin-bottom:14px">
-    <div style="display:flex;gap:8px;align-items:center;max-width:600px">
-      <input type="search" id="vr-global-search" class="sans" placeholder="搜索版本名、文件名或类名…" autocomplete="off" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--sep);background:var(--surface)">
-      <button type="button" id="vr-global-search-btn" class="btn btn-sm btn-soft">搜索</button>
-    </div>
-    <div id="vr-global-search-results" class="card" hidden style="margin-top:6px;padding:6px 10px"></div>
-  </section>
   {{if and (eq .Depth 0) .LatestChains}}
   <section class="card card-pad" id="vr-home-latest-chains" style="margin-bottom:16px">
     <h2 class="t17 semibold" style="margin:0 0 10px">最新发布（按版本链）</h2>
@@ -354,7 +347,7 @@
       <h2 id="h-cards">{{if eq .Depth 0}}全部项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</h2>
       {{if eq .Depth 1}}<span class="muted">点类型层直接进入发布页</span>{{else if eq .Depth 2}}<span class="muted">每个类型层是一个发布页：封版后整层上传到 JFrog</span>{{end}}
       <span class="grow"></span>
-      <span class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg><input type="search" id="entry-filter" placeholder="在本页筛选名称" aria-label="在本页筛选名称"></span>
+      <span class="search search-sm" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" placeholder="筛选本页" aria-label="筛选本页"></span>
     </div>
     {{if .LoggedIn}}<div id="delete-outcome" aria-live="polite"></div>{{end}}
     {{if $hasCard}}
@@ -416,7 +409,7 @@
       <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件 · <span data-count-of="#entries .frow[data-name]">0</span> 个{{else if .Path}}文件 · {{len .Entries}} 项{{else}}全部项目{{end}}</h2>
       {{if $layerPage}}<span class="muted">本层根目录下的散落文件会进封版清单并冻结，但不会上传到 JFrog</span>{{end}}
       {{if ge .Depth 3}}<span class="grow"></span>
-      <span class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/></svg><input type="search" id="entry-filter" placeholder="在本页筛选名称" aria-label="在本页筛选名称"></span>{{end}}
+      <span class="search search-sm" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" placeholder="筛选本页" aria-label="筛选本页"></span>{{end}}
     </div>
     <div class="card ftable" id="entries"{{if ge .Depth 4}} data-uploaders="{{.DirRel}}"{{end}}>
       {{if ge .Depth 4}}
