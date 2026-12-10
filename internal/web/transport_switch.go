@@ -39,21 +39,28 @@ func (s *Server) applyTransportSwitch(jm *jfrog.Manager, jfrogHome string) {
 			log.Printf("jfrog: 实验传输已开启（HTTP，先秒传）；默认传输为官方 CLI")
 		}
 	}
+	// The remembered state is "<wanted>-><effective>" (e.g. "http->cli" for a fallback),
+	// so a fallback that repeats on every restart is audited once, and turning the
+	// switch on, off, or a fallback being cured are each audited once.
+	state := want + "->" + effective
+	if want == "" || want == effective {
+		state = effective
+	}
 	statePath := filepath.Join(s.cfg.Storage.DataDir, transportStateFile)
 	prev := "cli"
 	if b, err := os.ReadFile(statePath); err == nil && strings.TrimSpace(string(b)) != "" {
 		prev = strings.TrimSpace(string(b))
 	}
-	if prev != effective || note != "" {
-		result := "传输方式 " + prev + " → " + effective
+	if prev != state {
+		result := "传输方式 " + prev + " → " + state
 		if note != "" {
 			result += "；" + note
 		}
 		s.auditOp("system", "-", "JFrog 实验传输开关", "jfrog.transport_experimental", result)
 	}
-	if prev != effective {
+	if prev != state {
 		tmp := statePath + ".tmp"
-		err := os.WriteFile(tmp, []byte(effective+"\n"), 0o644)
+		err := os.WriteFile(tmp, []byte(state+"\n"), 0o644)
 		if err == nil {
 			err = atomicfile.Replace(tmp, statePath)
 		}
