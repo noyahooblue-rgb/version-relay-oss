@@ -27,7 +27,10 @@
 package upload
 
 import (
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -139,9 +142,104 @@ func (m *Meta) chunkLen(index int) int64 {
 }
 
 type session struct {
-	meta Meta
-	mu   sync.Mutex
-	file *os.File
+	meta   Meta
+	mu     sync.Mutex
+	file   *os.File
+	stream *streamHash // nil after a restart: Complete reads again
+}
+
+// Digests is the digest triple of a landed file (rc5 §11.1). SHA1
+// and MD5 are empty when Complete had to read the file again.
+type Digests struct{ SHA256, SHA1, MD5 string }
+
+// rereadHash is Complete's full-file hash pass (a variable so tests
+// can count the passes).
+var rereadHash = hashman.HashFile
+
+// HashSink receives the digests of every landed file.
+type HashSink func(rel, abs string, h Digests)
+
+// SetHashSink installs the sink (the web layer files the digests in
+// the hash cache for the seal, prechecks and JFrog).
+func (m *Manager) SetHashSink(f HashSink) {
+	m.mu.Lock()
+	m.sink = f
+	m.mu.Unlock()
+}
+
+// streamHash hashes chunks as they are written, as long as they come
+// strictly in order (rc5 §11.1). The three digests run on a goroutine
+// of the session, so the chunk response does not wait for them
+// (SHA-256 + SHA-1 + MD5 of an 8 MB chunk is about 23 ms of CPU). Any
+// other order, a chunk sent twice or a restart (the state lives only
+// in memory) turns it off and Complete reads the file again, as
+// before. All methods run under the session mutex.
+type streamHash struct {
+	next  int
+	off   bool
+	ch    chan []byte
+	done  chan struct{}
+	res   Digests
+	final bool
+}
+
+func newStreamHash() *streamHash {
+	sh := &streamHash{ch: make(chan []byte, 4), done: make(chan struct{})}
+	go func(ch <-chan []byte) {
+		h256, h1, hm5 := sha256.New(), sha1.New(), md5.New()
+		for b := range ch {
+			h256.Write(b)
+			h1.Write(b)
+			hm5.Write(b)
+		}
+		sh.res = Digests{
+			SHA256: hex.EncodeToString(h256.Sum(nil)),
+			SHA1:   hex.EncodeToString(h1.Sum(nil)),
+			MD5:    hex.EncodeToString(hm5.Sum(nil)),
+		}
+		close(sh.done)
+	}(sh.ch)
+	return sh
+}
+
+// stop turns streaming off for good and lets the goroutine end.
+func (sh *streamHash) stop() {
+	if sh == nil || sh.off {
+		return
+	}
+	sh.off = true
+	if !sh.final {
+		close(sh.ch)
+	}
+}
+
+// add takes chunk index's data after it was written successfully. The
+// slice is not modified afterwards (each request reads a fresh one).
+func (sh *streamHash) add(index int, data []byte) {
+	if sh == nil || sh.off || sh.final {
+		return
+	}
+	if index != sh.next {
+		sh.stop()
+		return
+	}
+	sh.ch <- data
+	sh.next++
+}
+
+// result is the triple when every chunk came in order. It may be asked
+// again after a Complete that failed later (overwrite confirmation).
+func (sh *streamHash) result(total int) (Digests, bool) {
+	if sh == nil || sh.off || sh.next != total {
+		sh.stop()
+		return Digests{}, false
+	}
+	if !sh.final {
+		sh.final = true
+		close(sh.ch)
+	}
+	<-sh.done
+	return sh.res, true
 }
 
 // Manager owns all upload sessions under the temp directory.
@@ -160,6 +258,7 @@ type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	locks    *keyedMutex
+	sink     HashSink
 }
 
 // SetCommitGate installs the §3 commit-point gate.
@@ -363,6 +462,7 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 		State: "active", CreatedAt: time.Now(), LastActive: time.Now(),
 		SpaceID: spaceID, ExistedAtInit: existedAtInit,
 	}}
+	sess.stream = newStreamHash()
 	f, err := os.OpenFile(m.partPath(id), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("创建上传临时文件失败: %w", err)
@@ -443,8 +543,10 @@ func (m *Manager) Chunk(id, username string, index int, data []byte) (*Meta, err
 		return nil, fmt.Errorf("%w: 第 %d 块大小应为 %d 字节，实际 %d 字节", store.ErrInvalid, index, want, len(data))
 	}
 	if _, err := sess.file.WriteAt(data, int64(index)*meta.ChunkSize); err != nil {
+		sess.stream.stop()
 		return nil, fmt.Errorf("写上传临时文件失败: %w", err)
 	}
+	sess.stream.add(index, data)
 	b := []byte(meta.Bitmap)
 	b[index] = '1'
 	meta.Bitmap = string(b)
@@ -511,10 +613,17 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	if err := sess.file.Sync(); err != nil {
 		return "", nil, fmt.Errorf("刷盘失败: %w", err)
 	}
-	sum, err := hashman.HashFile(m.partPath(meta.ID))
-	if err != nil {
-		return "", nil, fmt.Errorf("计算临时文件哈希失败: %w", err)
+	// rc5 §11.1: chunks that all came in order were hashed while
+	// they were written; otherwise read the file once more.
+	dg, streamed := sess.stream.result(meta.TotalChunks)
+	if !streamed {
+		sum, err := rereadHash(m.partPath(meta.ID))
+		if err != nil {
+			return "", nil, fmt.Errorf("计算临时文件哈希失败: %w", err)
+		}
+		dg = Digests{SHA256: sum}
 	}
+	sum := dg.SHA256
 	if sum != meta.SHA256 {
 		meta.State = "hash_mismatch"
 		meta.LastActive = time.Now()
@@ -612,7 +721,11 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	os.Remove(m.metaPath(meta.ID))
 	m.mu.Lock()
 	delete(m.sessions, meta.ID)
+	sink := m.sink
 	m.mu.Unlock()
+	if sink != nil {
+		sink(meta.TargetRel, targetAbs, dg)
+	}
 	return meta.TargetRel, rep, nil
 }
 
@@ -641,6 +754,7 @@ func (m *Manager) Close() {
 			sess.file.Close()
 			sess.file = nil
 		}
+		sess.stream.stop()
 		sess.mu.Unlock()
 	}
 }
@@ -657,6 +771,7 @@ func (m *Manager) Abort(id, username string) error {
 		sess.file.Close()
 		sess.file = nil
 	}
+	sess.stream.stop()
 	os.Remove(m.partPath(id))
 	os.Remove(m.metaPath(id))
 	m.mu.Lock()
@@ -744,6 +859,7 @@ func (m *Manager) CleanupExpired(now time.Time, ttl time.Duration) int {
 			sess.file.Close()
 			sess.file = nil
 		}
+		sess.stream.stop()
 		os.Remove(m.partPath(sess.meta.ID))
 		os.Remove(m.metaPath(sess.meta.ID))
 		sess.mu.Unlock()
