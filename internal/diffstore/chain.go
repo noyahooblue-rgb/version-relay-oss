@@ -22,6 +22,9 @@ type Config struct {
 	VersionPattern string   `json:"version_pattern"`
 	OwnJarPrefixes []string `json:"own_jar_prefixes"`
 	MaxSpaceBytes  int64    `json:"max_space_bytes"`
+	// GraceDays: days a snapshot no baseline needs is kept before it is
+	// recycled (rc5 §2.2(4); 0 recycles at the next pass).
+	GraceDays int `json:"grace_days"`
 }
 
 // DefaultConfig returns N9-05 default settings (G3 compliant: demo- prefix).
@@ -30,6 +33,7 @@ func DefaultConfig() Config {
 		VersionPattern: DefaultVersionPattern,
 		OwnJarPrefixes: []string{"demo-"},
 		MaxSpaceBytes:  DefaultMaxSpaceBytes,
+		GraceDays:      DefaultGraceDays,
 	}
 }
 
@@ -44,6 +48,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxSpaceBytes < 1<<20 {
 		return fmt.Errorf("快照空间上限不能小于 1 MB")
+	}
+	if c.GraceDays < 0 || c.GraceDays > 365 {
+		return fmt.Errorf("快照宽限期须在 0–365 天之间")
 	}
 	return nil
 }
@@ -132,6 +139,7 @@ func ParseLayerFromVersionRel(rel string) (project, batch, layerType, versionNam
 // MakeChainKey builds the N9-05 / v1.6 chain identifier:
 //   - Formal releases ("正式版本") group across batches by project + layerType + region + app + subVersion.
 //   - Feature releases ("功能版本") and others stay isolated within the same batch + region + app + subVersion.
+//
 // Subversions (Y/O/M) are always separated so distinct subversions never compare against each other.
 func MakeChainKey(project, batch, layerType, region, app, subVersion string) string {
 	if region == "" {
