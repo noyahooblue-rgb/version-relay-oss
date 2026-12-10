@@ -250,7 +250,10 @@ func TestP1aSealFoldersAndFolderStatus(t *testing.T) {
 
 func TestP1aPipelineReuseNeedsSameFoldersAndSeal(t *testing.T) {
 	sealedAt := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
-	p := &jfrog.PublishPipeline{Folders: []string{"V2", "V1"}, CreatedAt: sealedAt.Add(time.Minute), State: jfrog.PublishStatePublished}
+	// A pipeline that sealed the layer itself was created before the
+	// seal, so "after the seal" is judged by when it finished.
+	p := &jfrog.PublishPipeline{Folders: []string{"V2", "V1"}, CreatedAt: sealedAt.Add(-time.Minute),
+		CompletedAt: sealedAt.Add(time.Minute), State: jfrog.PublishStatePublished}
 	if !pipelineReusable(p, []string{"V1", "V2"}, sealedAt) {
 		t.Fatal("same folder set (any order) after the seal must be reusable")
 	}
@@ -260,7 +263,11 @@ func TestP1aPipelineReuseNeedsSameFoldersAndSeal(t *testing.T) {
 	if pipelineReusable(p, []string{"V1", "V2"}, sealedAt.Add(time.Hour)) {
 		t.Fatal("a pipeline from before the current seal must not be returned")
 	}
-	all := &jfrog.PublishPipeline{CreatedAt: sealedAt.Add(time.Minute), State: jfrog.PublishStatePublished}
+	running := &jfrog.PublishPipeline{Folders: []string{"V1"}, State: jfrog.PublishStatePublishing}
+	if !pipelineReusable(running, []string{"V1"}, sealedAt) {
+		t.Fatal("a running pipeline for the same folders is the answer")
+	}
+	all := &jfrog.PublishPipeline{CompletedAt: sealedAt.Add(time.Minute), State: jfrog.PublishStatePublished}
 	if !pipelineReusable(all, nil, sealedAt) {
 		t.Fatal("whole-layer pipeline answers a whole-layer request")
 	}

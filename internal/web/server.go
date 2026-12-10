@@ -443,6 +443,12 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		defer s.bgWG.Done()
 		s.diffs.RunRetention()
 	}()
+	// Phase 1 (interface A): ingest sessions do not survive a
+	// restart, so their staging is cleared now and the release
+	// platform rebuilds with attempt_no+1.
+	if n := s.cleanAPIV1Staging(); n > 0 {
+		s.auditOp("system", "", "APIv1", "启动清理入库暂存", fmt.Sprintf("removed=%d（会话已随重启作废，只清本地暂存）", n))
+	}
 	return s, nil
 }
 
