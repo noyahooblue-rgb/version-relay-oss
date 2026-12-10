@@ -211,7 +211,7 @@ func TestN08VersionDeleteTrashListCarriesDeletedBy(t *testing.T) {
 		t.Fatalf("prepare returned no token: %s", rec.Body.String())
 	}
 	rec = post(t, srv, "/api/delete", fmt.Sprintf(
-		`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo"}`, versionRel, tok), cookie, csrf)
+		`{"path":%q,"token":%q,"confirm_name":"V1.0.0-demo","reason":"DEMO 删除原因"}`, versionRel, tok), cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
 	}

@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -643,6 +644,20 @@ func (s *Server) handleUnseal(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusForbidden, "forbidden", "删除解封只允许系统管理员操作", "")
 		return
 	}
+	remoteNote := ""
+	if mode == seal.UnsealDelete && target != "" {
+		// v1.5 删除守卫 runs before the window opens: 已上生产,
+		// publishing, and the read-only JFrog 0-file recheck.
+		if lr := s.seals.LayerRecordOf(rel); lr != nil && lr.State == seal.StateSealed && lr.HasFolder(target) {
+			st, code, msg, note := s.deleteGuard(r.Context(), rel, target)
+			if st != http.StatusOK {
+				s.auditOp(ac.User, clientIP(r), "解封拒绝", rel, "删除解封 "+target+"："+msg)
+				writeCodedError(w, st, code, msg, "")
+				return
+			}
+			remoteNote = "；" + note
+		}
+	}
 	if err := s.seals.UnsealLayerMode(rel, ac.Operator(clientIP(r)), mode, target); err != nil {
 		s.auditOp(ac.User, clientIP(r), "解封", rel, "失败: "+err.Error())
 		writeJSONError(w, sealErrorStatus(err), err.Error())
@@ -650,7 +665,7 @@ func (s *Server) handleUnseal(w http.ResponseWriter, r *http.Request) {
 	}
 	detail := "成功（追加解封：已有版本和层根保持锁定，只能新建版本文件夹）"
 	if mode == seal.UnsealDelete {
-		detail = "成功（删除解封：只开放 " + target + "，其余版本和层根锁定）"
+		detail = "成功（删除解封：只开放 " + target + "，其余版本和层根锁定" + remoteNote + "）"
 	}
 	s.auditOp(ac.User, clientIP(r), "解封", rel, detail)
 	writeJSON(w, http.StatusOK, map[string]any{"unsealed": rel, "mode": mode, "target": target})
@@ -957,6 +972,8 @@ type deleteReq struct {
 	Path        string `json:"path"`
 	Token       string `json:"token"`
 	ConfirmName string `json:"confirm_name"`
+	// Reason is mandatory (overall design v1.5 删除守卫).
+	Reason string `json:"reason"`
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -1002,6 +1019,21 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusForbidden, "sealed", "该版本已封版，禁止删除；如确需删除请先解封", "")
 		return
 	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		writeCodedError(w, http.StatusBadRequest, "reason_required", "删除版本必须填写原因", "")
+		return
+	}
+	layerRel, _ := seal.GoverningLayer(rel)
+	folder := baseName(rel)
+	beforeState := layerStateText(s.seals.LayerRecordOf(layerRel))
+	packing := s.packingDigestOf(layerRel, folder)
+	gst, gcode, gmsg, remoteNote := s.deleteGuard(r.Context(), layerRel, folder)
+	if gst != http.StatusOK {
+		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, gmsg+"；原因："+reason)
+		writeCodedError(w, gst, gcode, gmsg, "")
+		return
+	}
 	abs, _, _, err := s.resolveRel(rel)
 	if err != nil {
 		writeStoreErrJSON(w, err)
@@ -1029,6 +1061,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		s.trashIdx.record(sess, rel, ac.Operator(clientIP(r)))
 	}
 	s.space.AddUsage(rel, -deletedSize)
-	s.auditOp(ac.User, clientIP(r), "删除版本", rel, "成功（已移入回收区）")
+	superseded := s.supersedeV1SessionsFor(rel)
+	s.auditOp(ac.User, clientIP(r), "删除版本", rel, fmt.Sprintf(
+		"成功（已移入回收区，保留 %d 天）；原因：%s；删除前层状态：%s；装箱单摘要：%s；%s；作废入库会话 %d 个",
+		s.cfg.Storage.TrashRetentionDays, reason, beforeState, packing, remoteNote, superseded))
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": rel, "trashed": true})
 }
