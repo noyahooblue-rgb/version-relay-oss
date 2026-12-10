@@ -141,8 +141,9 @@ func (s *Server) captureAndDiffVersionFolderDigest(verRel, verAbs, digest string
 			cs.SQLChangeCount = len(rep.SQLChanges)
 			cs.SummaryText = rep.SummaryText
 			if prev.VersionRel == snap.Meta.VersionRel {
-				// §2.2(5): compared with the earlier upload of the same name.
-				cs.SummaryText = "比上一次上传的同名版本：" + rep.SummaryText
+				// §2.2(5): compared with the earlier upload of the same name;
+				// the prefix replaces 比上一版：, it does not stack on it.
+				cs.SummaryText = "比上一次上传的同名版本：" + strings.TrimPrefix(rep.SummaryText, "比上一版：")
 			}
 		}
 	}
@@ -515,7 +516,7 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 	}
 	s.diffs.RunRetention()
 	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
-		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays))
+		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d sql_exclude=%s", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays, strings.Join(cfg.SQLExcludePackages, ",")))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config": s.diffs.Config(),
 		"space":  s.diffs.SpaceSummary(),
