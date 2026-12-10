@@ -383,6 +383,7 @@
         document.getElementById("inp-cfg-pattern").value = d.config.version_pattern || "";
         document.getElementById("inp-cfg-prefixes").value = (d.config.own_jar_prefixes || []).join(", ");
         document.getElementById("inp-cfg-grace").value = d.config.grace_days == null ? 7 : d.config.grace_days;
+        document.getElementById("inp-cfg-sqlexcl").value = (d.config.sql_exclude_packages || []).join(", ");
         document.getElementById("inp-cfg-maxgb").value = Math.max(1, Math.round((d.config.max_space_bytes || 5368709120) / (1024 * 1024 * 1024)));
       }
       renderSpace(d.space);
@@ -394,10 +395,12 @@
         var msg = document.getElementById("diff-cfg-msg");
         var prefixes = document.getElementById("inp-cfg-prefixes").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
         var maxGB = parseInt(document.getElementById("inp-cfg-maxgb").value, 10) || 5;
+        var sqlExcl = document.getElementById("inp-cfg-sqlexcl").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
         postJSON("/api/admin/diff/config/set", {
           version_pattern: document.getElementById("inp-cfg-pattern").value.trim(),
           own_jar_prefixes: prefixes,
           max_space_bytes: maxGB * 1024 * 1024 * 1024,
+          sql_exclude_packages: sqlExcl,
           grace_days: (function (v) { return isNaN(v) ? 7 : Math.max(0, Math.min(365, v)); })(parseInt(document.getElementById("inp-cfg-grace").value, 10))
         }).then(function (d) {
           msg.textContent = "比对规则已保存";

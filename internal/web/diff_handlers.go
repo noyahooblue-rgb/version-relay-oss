@@ -516,7 +516,7 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 	}
 	s.diffs.RunRetention()
 	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
-		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays))
+		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d sql_exclude=%s", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays, strings.Join(cfg.SQLExcludePackages, ",")))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config": s.diffs.Config(),
 		"space":  s.diffs.SpaceSummary(),
