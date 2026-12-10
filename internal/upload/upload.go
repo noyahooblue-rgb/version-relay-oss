@@ -462,7 +462,6 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 		State: "active", CreatedAt: time.Now(), LastActive: time.Now(),
 		SpaceID: spaceID, ExistedAtInit: existedAtInit,
 	}}
-	sess.stream = newStreamHash()
 	f, err := os.OpenFile(m.partPath(id), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("创建上传临时文件失败: %w", err)
@@ -478,6 +477,7 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 		os.Remove(m.partPath(id))
 		return nil, err
 	}
+	sess.stream = newStreamHash()
 	m.mu.Lock()
 	m.sessions[id] = sess
 	m.mu.Unlock()

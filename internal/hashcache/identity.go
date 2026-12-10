@@ -65,6 +65,19 @@ func (c *Cache) LookupID(id Identity, rel string) (Hashes, bool) {
 	return h, ok
 }
 
+// PeekID returns the digest triple filed for rel under exactly this
+// identity without updating hit/miss statistics (used by internal
+// bookkeeping such as carrying an entry across a read-only toggle).
+func (c *Cache) PeekID(id Identity, rel string) (Hashes, bool) {
+	if c == nil || !id.ChangeOK {
+		return Hashes{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h, ok := c.triples[id.key(rel)]
+	return h, ok
+}
+
 // PutID files a triple computed from the file while it had identity id.
 func (c *Cache) PutID(id Identity, rel string, h Hashes) {
 	if c == nil || h.SHA256 == "" {

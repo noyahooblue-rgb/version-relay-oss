@@ -205,13 +205,13 @@ func (s *Store) setReadOnlyKeep(abs, rootRel string, ro bool) error {
 		return setReadOnly(abs, ro)
 	}
 	before, berr := hashcache.Identify(abs)
-	h, ok := s.cache.LookupID(before, rootRel)
+	h, ok := s.cache.PeekID(before, rootRel)
 	err := setReadOnly(abs, ro)
 	if err != nil || berr != nil || !ok {
 		return err
 	}
 	after, aerr := hashcache.Identify(abs)
-	if aerr == nil && after.ChangeOK && after.Size == before.Size &&
+	if aerr == nil && after != before && after.ChangeOK && after.Size == before.Size &&
 		after.MtimeNanos == before.MtimeNanos && after.FileID == before.FileID {
 		s.cache.PutID(after, rootRel, h)
 	}

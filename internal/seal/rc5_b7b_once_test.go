@@ -167,3 +167,50 @@ func TestRC5B7bWriterBlockedWhileHashing(t *testing.T) {
 		t.Fatalf("writers blocked on %d of %d files being hashed", blocked.Load(), tried.Load())
 	}
 }
+
+// P2-2 & P2-3: setReadOnlyKeep must not pollute cache hit/miss counters
+// and must not append duplicate records when file identity is unchanged.
+func TestRC5B7bSetReadOnlyKeepNoStatsOrDuplicate(t *testing.T) {
+	ss, root := newLayerStore(t)
+	dbPath := filepath.Join(t.TempDir(), "hashcache.db")
+	cache, err := hashcache.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss.SetHashCache(cache)
+	rel := testLayer + "/V1.0.0/demo-ro.txt"
+	writeFile(t, root, rel, "DEMO-readonly-content")
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	id, err := hashcache.Identify(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.PutID(id, rel, hashcache.Hashes{
+		SHA256: strings.Repeat("a", 64),
+		SHA1:   strings.Repeat("b", 40),
+		MD5:    strings.Repeat("c", 32),
+	})
+	h0, m0 := cache.Stats()
+	if err := ss.setReadOnlyKeep(abs, rel, true); err != nil {
+		t.Fatal(err)
+	}
+	h1, m1 := cache.Stats()
+	if h1 != h0 || m1 != m0 {
+		t.Fatalf("setReadOnlyKeep polluted cache stats: hits %d->%d misses %d->%d", h0, h1, m0, m1)
+	}
+	fi1, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Second no-op toggle (already read-only): must not append duplicate line.
+	if err := ss.setReadOnlyKeep(abs, rel, true); err != nil {
+		t.Fatal(err)
+	}
+	fi2, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi2.Size() != fi1.Size() {
+		t.Fatalf("no-op setReadOnlyKeep appended duplicate record to hashcache.db: size %d -> %d", fi1.Size(), fi2.Size())
+	}
+}

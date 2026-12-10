@@ -210,3 +210,38 @@ func TestRC5B7cMixedFormatsUnchangedJarIsQuiet(t *testing.T) {
 		t.Fatalf("unchanged jar across formats must be quiet: mod=%+v add=%+v del=%+v", rep.Modified, rep.Added, rep.Deleted)
 	}
 }
+
+// P2-4: mixed-format compare of an unchanged third-party jar must not
+// report legacy nested archive entries as deleted.
+func TestRC5B7cMixedFormatsUnchangedJarNestedArchiveQuiet(t *testing.T) {
+	st := b7cOpen(t)
+	lib := b7cJar(t, map[string]string{"org/thirdparty/Tool.class": "DEMO-V1"}, nil)
+	fat := b7cFatJar(t, map[string][]byte{"thirdparty-tool-1.0.jar": lib})
+	a := b7cCapture(t, st, "DEMO-G-APP_V01.1Y_B4.01", fat)
+	b := b7cCapture(t, st, "DEMO-G-APP_V01.1Y_B4.02", fat)
+	old, err := st.LoadSnapshot(a.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := st.LoadSnapshot(b.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-§11.3 snapshot that also expanded a nested archive inside the third-party jar.
+	for i, f := range old.Files {
+		if f.CDOnly {
+			old.Files[i].CDOnly = false
+			old.Files[i].CRC32 = 0
+			old.Files[i].SHA256 = strings.Repeat("a", 64)
+		}
+	}
+	old.Files = append(old.Files, FileRecord{
+		Path:   "demo-app.jar!/BOOT-INF/lib/thirdparty-tool-1.0.jar!/nested.zip!/inner.txt",
+		Size:   12,
+		SHA256: strings.Repeat("b", 64),
+	})
+	rep := st.compareSnapshots(old, newer, "manual")
+	if len(rep.Deleted) != 0 || len(rep.Modified) != 0 || len(rep.Added) != 0 {
+		t.Fatalf("unchanged third-party jar across formats must not report legacy nested entries as deleted: del=%+v mod=%+v add=%+v", rep.Deleted, rep.Modified, rep.Added)
+	}
+}
