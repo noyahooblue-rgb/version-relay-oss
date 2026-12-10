@@ -1426,6 +1426,15 @@ func (w *progressWriter) Flush() {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *progressWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// zipItem is one entry of a folder zip, collected before streaming.
+type zipItem struct {
+	rel  string // slash path inside the archive
+	abs  string
+	dir  bool
+	size int64
+	mod  time.Time
+}
+
 // handleZip streams a folder as a zip archive (§3.2): Store mode, zip64
 // as needed, UTF-8 names, no temp file, aborts when the client leaves.
 // All validation happens before the first byte is written.
@@ -1442,13 +1451,6 @@ func (s *Server) handleZip(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pre-walk: collect the full entry list before writing anything, so a
 	// bad tree (symlinks, unreadable entries) fails with a clean status.
-	type zipItem struct {
-		rel  string // slash path inside the archive
-		abs  string
-		dir  bool
-		size int64
-		mod  time.Time
-	}
 	var items []zipItem
 	walkErr := filepath.WalkDir(abs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1752,3 +1754,6 @@ func (s *Server) PkgView() *pkgview.Manager { return s.pkgIdx }
 
 // DiffStore exposes the N9-05/06/07 snapshot & diff store (used by tests).
 func (s *Server) DiffStore() *diffstore.Store { return s.diffs }
+
+// zipStoreLength is the rc5 batch 8 red stub.
+func zipStoreLength(items []zipItem) (int64, bool) { return 0, false }
