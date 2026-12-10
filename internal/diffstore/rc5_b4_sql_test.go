@@ -3,6 +3,7 @@ package diffstore
 import (
 	"archive/zip"
 	"bytes"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
@@ -201,14 +202,14 @@ func TestRC5B4NoChangeAcrossNoise(t *testing.T) {
 // §4.4-2/3/8/12/13/15: what counts as a change.
 func TestRC5B4WhatChanges(t *testing.T) {
 	newV := b4Base()
-	newV.frag = "id, name, status, email"           // fragment: q1, q2, q3 modified
-	newV.ifTest = "status != null and status != ''" // byStatus
-	newV.literal = "A"                              // lit (literal case matters)
+	newV.frag = "id, name, status, email"                  // fragment: q1, q2, q3 modified
+	newV.ifTest = "status != null and status != ''"        // byStatus
+	newV.literal = "A"                                     // lit (literal case matters)
 	newV.indent = "select   id\n  from DEMO_A where X = 1" // ind: whitespace/keyword case only
-	newV.gbkText = "李四"                             // GbkMapper.byName
+	newV.gbkText = "李四"                                    // GbkMapper.byName
 	newV.selectKey = "SELECT demo_seq2.NEXTVAL FROM dual"
-	newV.hint = "INDEX(demo_t demo_idx_b)" // hinted
-	newV.comment = "plain comment b"       // commented: no change
+	newV.hint = "INDEX(demo_t demo_idx_b)"   // hinted
+	newV.comment = "plain comment b"         // commented: no change
 	newV.other = "o.id, o.total, o.currency" // crossNs via OrderMapper.ocols
 	rep := b4Compare(t, b4Base(), newV)
 	b4Want(t, rep,
@@ -271,9 +272,9 @@ func TestRC5B4IdentityAndTypes(t *testing.T) {
 		}
 	}
 	for k, want := range map[string]string{
-		"com.demo.user.UserMapper.withq":   "query",
-		"com.demo.user.UserMapper.mergeq":  "merge",
-		"com.demo.user.UserMapper.mkTable": "ddl",
+		"com.demo.user.UserMapper.withq":                          "query",
+		"com.demo.user.UserMapper.mergeq":                         "merge",
+		"com.demo.user.UserMapper.mkTable":                        "ddl",
 		"demo-app!/BOOT-INF/classes/sqlmap/Legacy.xml#legacyStmt": "query",
 		"com.demo.order.OrderMapper.add":                          "insert",
 	} {
@@ -323,10 +324,8 @@ func TestRC5B4SizeLimitsNotSilent(t *testing.T) {
 		big.WriteString("padding padding padding padding ")
 	}
 	big.WriteString(`--></mapper>`)
-	pad := make([]byte, 2<<20)
-	for i := range pad {
-		pad[i] = byte(i*7919 + i>>8)
-	}
+	pad := make([]byte, 2<<20) // incompressible, so the nested jar itself is > 1 MB
+	_, _ = rand.New(rand.NewSource(1)).Read(pad)
 	dir := t.TempDir()
 	// demo-app.jar sits on disk (read from the file); its nested own
 	// jar is over the (lowered) in-memory limit.

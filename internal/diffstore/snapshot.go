@@ -639,10 +639,13 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 			meta.ContentDigest = digestOfRecords(c.files)
 		}
 	}
+	c.sqlEntries = buildSQLEntries(c.mapperDocs)
 	snap := &Snapshot{
-		Meta:       meta,
-		Files:      c.files,
-		SQLEntries: c.sqlEntries,
+		Meta:          meta,
+		Files:         c.files,
+		SQLEntries:    c.sqlEntries,
+		SQLUnparsable: c.sqlUnparsable,
+		SQLUnscanned:  c.sqlUnscanned,
 	}
 	snapBytes, err := s.saveSnapshotFile(snap)
 	if err != nil {
@@ -677,11 +680,16 @@ type snapCapturer struct {
 	cfg        Config
 	files      []FileRecord
 	sqlEntries []SQLEntry
-	deltaBytes int64
-	blobRefs   int
-	fromFolder bool     // captured from a version folder on disk
-	digest     string   // seal-record folder digest, if known
-	pinned     []string // blobs pinned until the metadata is saved
+	// rc5 §4.3: parsed mappers (expanded at finalize), and what the SQL
+	// scan could not cover.
+	mapperDocs    []*mapperDoc
+	sqlUnparsable []string
+	sqlUnscanned  []SQLSkip
+	deltaBytes    int64
+	blobRefs      int
+	fromFolder    bool     // captured from a version folder on disk
+	digest        string   // seal-record folder digest, if known
+	pinned        []string // blobs pinned until the metadata is saved
 }
 
 func isZipExt(name string) bool {
@@ -776,7 +784,7 @@ func (c *snapCapturer) addDiskFile(rel, absPath string) error {
 				c.deltaBytes += written
 				c.blobRefs++
 			}
-			c.extractSQLFor(rel, raw, isOwnCls)
+			c.extractSQLFor(rel, raw)
 		}
 	}
 
@@ -815,7 +823,10 @@ func (c *snapCapturer) addMemoryFile(fullPath string, data []byte, depth int) {
 			c.deltaBytes += written
 			c.blobRefs++
 		}
-		c.extractSQLFor(fullPath, data, isOwnCls)
+	}
+	if isText {
+		// A mapper over the blob cap is still scanned (rc5 §4.3(2)).
+		c.extractSQLFor(fullPath, data)
 	}
 	c.files = append(c.files, rec)
 
@@ -850,9 +861,19 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		is3pJar := c.isThirdPartyJarPath(fullPath)
 
 		// If we need content (nested zip, text blob, or own class), read into memory up to cap.
+		sqlXML := strings.HasSuffix(strings.ToLower(clean), ".xml") && c.cfg.sqlInScope(fullPath)
 		needBytes := (isZip && depth < maxSnapArchiveDepth && zf.UncompressedSize64 <= uint64(maxSnapInMemZipBytes)) ||
 			(isText && zf.UncompressedSize64 <= maxSnapTextBlobBytes) ||
+			(sqlXML && zf.UncompressedSize64 <= sqlMaxXMLBytes) ||
 			(isOwnCls && zf.UncompressedSize64 <= maxSnapTextBlobBytes)
+		// rc5 §4.3(2): what the SQL scan cannot cover is listed, never
+		// skipped silently.
+		switch {
+		case sqlXML && zf.UncompressedSize64 > sqlMaxXMLBytes:
+			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("mapper XML 超过 %d MB，未扫描", sqlMaxXMLBytes>>20)})
+		case isZip && depth < maxSnapArchiveDepth && zf.UncompressedSize64 > uint64(maxSnapInMemZipBytes) && !is3pJar && !c.cfg.sqlExcluded(clean):
+			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("嵌套包超过 %d MB，未展开扫描", maxSnapInMemZipBytes>>20)})
+		}
 
 		rc, err := zf.Open()
 		if err != nil {
@@ -862,6 +883,9 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 			lim := int64(maxSnapInMemZipBytes)
 			if !isZip {
 				lim = maxSnapTextBlobBytes
+				if sqlXML {
+					lim = sqlMaxXMLBytes
+				}
 			}
 			data, rerr := io.ReadAll(io.LimitReader(rc, lim+1))
 			_ = rc.Close()
@@ -889,15 +913,19 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 	}
 }
 
-func (c *snapCapturer) extractSQLFor(location string, raw []byte, isOwnClass bool) {
-	low := strings.ToLower(location)
-	switch {
-	case strings.HasSuffix(low, ".sql"):
-		c.sqlEntries = append(c.sqlEntries, ExtractFromSQLFile(location, decodeTextForDiff(raw))...)
-	case strings.HasSuffix(low, ".xml"):
-		c.sqlEntries = append(c.sqlEntries, ExtractFromMapperXML(location, raw)...)
-	case isOwnClass:
-		c.sqlEntries = append(c.sqlEntries, ExtractFromClass(location, raw)...)
+// extractSQLFor parses an own-range mapper/sqlMap XML (rc5 §4.3: .sql
+// scripts and class constants are not in the SQL list any more).
+func (c *snapCapturer) extractSQLFor(location string, raw []byte) {
+	if !strings.HasSuffix(strings.ToLower(location), ".xml") || !c.cfg.sqlInScope(location) {
+		return
+	}
+	d, err := parseMapper(location, raw)
+	if err != nil {
+		c.sqlUnparsable = append(c.sqlUnparsable, location)
+		return
+	}
+	if d != nil {
+		c.mapperDocs = append(c.mapperDocs, d)
 	}
 }
 

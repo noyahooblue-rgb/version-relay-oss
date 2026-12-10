@@ -207,7 +207,7 @@ func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
 	canSQL := s.canReadFeature(r, access.FeatureSQLList)
 	if !canSQL {
 		cp := *rep
-		cp.SQLChanges = nil
+		cp.SQLChanges, cp.SQLDDLChanges, cp.SQLModules, cp.SQLUnparsable, cp.SQLUnscanned = nil, nil, nil, nil, nil
 		rep = &cp
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -242,6 +242,13 @@ func (s *Server) handleDiffSQLAPI(w http.ResponseWriter, r *http.Request) {
 		"new_version": rep.NewSnapshot.VersionName,
 		"total":       len(rep.SQLChanges),
 		"sql_changes": rep.SQLChanges,
+		// rc5 §4.3(2)(5)(7)
+		"ddl_changes": rep.SQLDDLChanges,
+		"modules":     rep.SQLModules,
+		"unparsable":  rep.SQLUnparsable,
+		"unscanned":   rep.SQLUnscanned,
+		"partial":     rep.SQLPartial,
+		"legacy":      rep.SQLLegacy,
 	})
 }
 

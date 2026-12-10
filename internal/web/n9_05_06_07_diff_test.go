@@ -485,11 +485,12 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	srv.captureAndDiffVersionFolder(newRel, newDir)
 	cs := waitForCardReady(t, srv, newRel)
 
-	// N9-07 ①: card counts match report exactly (7 added, 8 modified, 5 deleted, 7 SQL changes).
-	if cs.AddedCount != 7 || cs.ModifiedCount != 8 || cs.DeletedCount != 5 || cs.SQLChangeCount != 7 {
+	// N9-07 ①: card counts match report exactly (7 added, 8 modified, 5
+	// deleted; rc5 §4.3(3) D-2: 1 SQL change, the new mapper statement).
+	if cs.AddedCount != 7 || cs.ModifiedCount != 8 || cs.DeletedCount != 5 || cs.SQLChangeCount != 1 {
 		t.Fatalf("N9-07 ① card counts mismatch: %+v", cs)
 	}
-	wantText := "比上一版：新增 7、修改 8、删除 5 个文件；SQL 变化 7 条"
+	wantText := "比上一版：新增 7、修改 8、删除 5 个文件；SQL 变化 1 条"
 	if cs.SummaryText != wantText {
 		t.Fatalf("N9-07 ① card text = %q, want %q", cs.SummaryText, wantText)
 	}
