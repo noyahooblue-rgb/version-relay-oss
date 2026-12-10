@@ -214,8 +214,8 @@
   font-size: 12.5px;
   line-height: 1.45;
   text-decoration: none;
-  color: var(--ink-2, #2d3a4f);
-  background: var(--surface-2, #eef3fa);
+  color: var(--text-2);
+  background: var(--bg-card-sub);
   border: 1px solid rgba(0, 113, 227, 0.14);
   transition: background .15s ease, border-color .15s ease;
 }
@@ -234,7 +234,7 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
 }
 .vf-diff-bar.is-pending {
   background: rgba(0, 113, 227, 0.08);
-  color: var(--accent, #0071e3);
+  color: var(--ink-primary);
 }
 .vf-diff-bar.is-error {
   background: rgba(217, 45, 32, 0.10);
@@ -246,9 +246,9 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
 .vr-oneclick-bar {
   margin-bottom: 14px;
   padding: 12px 14px;
-  border-radius: var(--r-md, 12px);
-  background: var(--bg-elevated, var(--surface));
-  border: 1px solid var(--sep);
+  border-radius: var(--r-tile);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
 }
 .vr-oneclick-head {
   display: flex;
@@ -263,26 +263,26 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  background: var(--fill-quaternary, rgba(0, 122, 255, 0.08));
-  color: var(--label-secondary, var(--ink-2));
+  background: var(--bg-selected);
+  color: var(--text-2);
 }
 .vr-pub-pill[data-state="publishing"] {
-  background: color-mix(in srgb, var(--accent, #007aff) 14%, transparent);
-  color: var(--accent, #007aff);
+  background: color-mix(in srgb, var(--c-primary) 14%, transparent);
+  color: var(--ink-primary);
 }
 .vr-pub-pill[data-state="published"],
 .vr-pub-pill[data-state="sealed"] {
-  background: color-mix(in srgb, var(--green, #34c759) 14%, transparent);
-  color: var(--green, #248a3d);
+  background: color-mix(in srgb, var(--c-uploaded) 14%, transparent);
+  color: var(--ink-uploaded);
 }
 .vr-pub-pill[data-state="needs_action"] {
-  background: color-mix(in srgb, var(--orange, #ff9500) 16%, transparent);
-  color: var(--orange, #c96a00);
+  background: color-mix(in srgb, var(--c-pending) 16%, transparent);
+  color: var(--ink-pending);
 }
 .vr-cleanup-box {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--sep);
+  border-top: 1px solid var(--line);
 }
 .vr-cleanup-head {
   display: flex;
@@ -294,7 +294,7 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
   margin: 6px 0 0;
   padding: 10px;
   border-radius: 8px;
-  background: var(--fill-quaternary, rgba(0, 122, 255, 0.05));
+  background: var(--bg-card-sub);
   font-size: 12px;
   white-space: pre-wrap;
   overflow-x: auto;
