@@ -159,6 +159,7 @@ func (s *Store) RetryMigration() error {
 	}
 	// A degraded start skipped this; run it now, exactly as a normal
 	// start would (review P2-5c). It takes s.mu itself.
+	s.mergeDuplicates()
 	s.ReconcileLegacyChains()
 	return nil
 }

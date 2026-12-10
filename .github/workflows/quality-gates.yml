@@ -97,6 +97,10 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" SMOKE_OUT="rc5-b1-artifacts" node quality/rc5-batch1.mjs
+      - name: rc5 batch 3 (reseal without changes, dropdowns)
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" node quality/rc5-batch3.mjs
       - name: rc5 batch 2 (degraded server, retry button)
         env:
           SMOKE_USER: smokeadmin

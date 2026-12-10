@@ -204,10 +204,24 @@
             if (cmpBtn) cmpBtn.disabled = true;
             if (manualMsg) manualMsg.textContent = "当前尚无快照，请先对类型层执行封版，或在下方上传旧包建立基线快照。";
           } else {
-            var opts = snaps.map(function (s) {
-              var ctx = s.batch ? ("（" + s.batch + (s.layer_type ? " / " + s.layer_type : "") + "）") : "";
-              var label = (s.version_name || s.version_rel || "未命名版本") + ctx + (s.unrecognized ? " [未识别版本]" : "") + (s.production ? " [已上生产]" : "");
-              return '<option value="' + esc(s.id) + '">' + esc(label) + "</option>";
+            // rc5 §3.2: one entry per version (the API lists current
+            // snapshots only), grouped by batch / type / sub-version.
+            var srcName = { seal: "封版", baseline_upload: "旧包基线", pre_delete: "删除前补拍", restore: "恢复后补拍" };
+            var groups = {};
+            var order = [];
+            snaps.forEach(function (s, i) {
+              var key = (s.batch || "未分批次") + " / " + (s.layer_type || "未分类型") + (s.sub_version ? " / " + s.sub_version : "");
+              if (!groups[key]) { groups[key] = []; order.push(key); }
+              groups[key].push(i);
+            });
+            var opts = order.map(function (key) {
+              return '<optgroup label="' + esc(key) + '">' + groups[key].map(function (i) {
+                var s = snaps[i];
+                var day = s.created_at ? new Date(s.created_at * 1000).toISOString().slice(0, 10) : "";
+                var label = (s.version_name || s.version_rel || "未命名版本") + "（" + (srcName[s.source] || s.source || "封版") + (day ? "·" + day : "") + "）" +
+                  (s.unrecognized ? " [未识别版本]" : "") + (s.production ? " [已上生产]" : "");
+                return '<option value="' + esc(s.id) + '">' + esc(label) + "</option>";
+              }).join("") + "</optgroup>";
             }).join("");
             selOld.innerHTML = opts;
             selNew.innerHTML = opts;
@@ -218,24 +232,29 @@
               manualMsg.textContent = "";
             }
             if (snaps.length >= 2) {
-              var newIdx = 0;
+              var newSnap = snaps[0];
               if (targetParam) {
                 for (var ti = 0; ti < snaps.length; ti++) {
                   if (snaps[ti].version_rel === targetParam || snaps[ti].version_name === targetParam) {
-                    newIdx = ti;
+                    newSnap = snaps[ti];
                     break;
                   }
                 }
               }
-              selNew.selectedIndex = newIdx;
-              var oldIdx = newIdx === 0 ? 1 : 0;
-              for (var oi = 0; oi < snaps.length; oi++) {
-                if (oi !== newIdx && snaps[oi].sub_version && snaps[oi].sub_version === snaps[newIdx].sub_version) {
-                  oldIdx = oi;
-                  break;
+              selNew.value = newSnap.id;
+              // "与…比对": the other side defaults to the target's own
+              // default baseline (v1.6 rules), else a same sub-version one.
+              var oldId = newSnap.default_baseline_id || "";
+              if (!oldId) {
+                for (var oi = 0; oi < snaps.length; oi++) {
+                  if (snaps[oi].id !== newSnap.id && snaps[oi].sub_version && snaps[oi].sub_version === newSnap.sub_version) {
+                    oldId = snaps[oi].id;
+                    break;
+                  }
                 }
               }
-              selOld.selectedIndex = oldIdx;
+              if (!oldId) oldId = (snaps[0].id === newSnap.id ? snaps[1] : snaps[0]).id;
+              selOld.value = oldId;
             }
           }
         }
