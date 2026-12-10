@@ -119,6 +119,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\version-relay.exe version
 
+      - name: Upload Windows exe for hands-on review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: version-relay-windows-exe
+          path: version-relay.exe
+          retention-days: 7
+
+      - name: rc5 stress - kill during migration x10, then downloads/seals/retry at once (real exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stress = Join-Path $env:RUNNER_TEMP "vr-stress"
+          if (Test-Path $stress) { Remove-Item -Recurse -Force $stress }
+          New-Item -ItemType Directory -Force -Path $stress | Out-Null
+          $env:CGO_ENABLED = "0"
+          go build -o (Join-Path $stress "vrstress.exe") ./quality/vrstress
+          if ($LASTEXITCODE -ne 0) { throw "build vrstress failed" }
+          # Pre-rc5 diff data written by the legacy JSON backend (1500 snapshots).
+          $env:VR_LEGACY_FIXTURE_DIR = Join-Path $stress "fixture"
+          $env:VR_LEGACY_FIXTURE_N = "1500"
+          go test ./internal/diffstore -run TestRC5WriteLegacyFixture -count=1
+          if ($LASTEXITCODE -ne 0) { throw "legacy fixture failed" }
+          Remove-Item Env:VR_LEGACY_FIXTURE_DIR, Env:VR_LEGACY_FIXTURE_N
+          & (Join-Path $stress "vrstress.exe") killloop -exe (Resolve-Path .\version-relay.exe) -fixture (Join-Path $stress "fixture") -work (Join-Path $stress "kill") -n 10
+          if ($LASTEXITCODE -ne 0) { throw "kill loop failed" }
+          $runnerIP = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+            $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' -and $_.AddressState -eq 'Preferred'
+          } | Select-Object -First 1 -ExpandProperty IPAddress)
+          if (-not $runnerIP) { throw "failed to resolve non-loopback IPv4 address on runner" }
+          & (Join-Path $stress "vrstress.exe") concurrent -exe (Resolve-Path .\version-relay.exe) -work (Join-Path $stress "conc") -ip $runnerIP -port 18760
+          if ($LASTEXITCODE -ne 0) { throw "concurrency scenario failed" }
+
       - name: Exe smoke (health, browse, range download, folder zip, jfrog-ping)
         shell: pwsh
         run: |
@@ -447,6 +479,29 @@ jobs:
             if (-not (Get-ChildItem $dataDir -Directory -Filter "migrate-backup-*")) { throw "rc5: migrate-backup-* missing" }
             if (-not (Test-Path "$dataDir\diff\state.json")) { throw "rc5: state.json removed by the migration" }
             Write-Host "SCENARIO 1 RC5 MIGRATION PASS"
+
+            Write-Host "=== SERVICE SCENARIO 2: 回退.bat must abort when vr.db cannot be renamed (handle held) ==="
+            # Another process holds vr.db open without FILE_SHARE_DELETE, as an
+            # antivirus or backup tool might: SQLite can still read it, but
+            # the rename fails. The rollback must stop before the old exe is
+            # swapped in (review qm7zsdrk #390 P1-6a).
+            $hold = [System.IO.File]::Open("$dataDir\vr.db", [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+              $s2Out = ("Y`r`n`r`n" | cmd.exe /c call "`"$appDir\回退.bat`"") 2>&1
+              $s2Exit = $LASTEXITCODE
+            } finally {
+              $hold.Dispose()
+            }
+            $s2Out | ForEach-Object { Write-Host $_ }
+            Write-Host "SCENARIO 2 EXIT=$s2Exit"
+            if ($s2Exit -eq 0) { throw "Scenario 2: 回退.bat succeeded although vr.db could not be renamed" }
+            $ver2 = "$(& $exe version)".Trim()
+            if ($ver2 -ne $newVer) { throw "Scenario 2: exe swapped to '$ver2' although the rollback aborted" }
+            if (-not (Test-Path "$dataDir\vr.db")) { throw "Scenario 2: vr.db missing after the aborted rollback" }
+            if (Get-ChildItem $dataDir -File -Filter "vr.db*.rolled-back-*") { throw "Scenario 2: a partial rename was left behind" }
+            $h2 = (Invoke-WebRequest -Uri "http://127.0.0.1:18744/api/health" -TimeoutSec 10 -UseBasicParsing).StatusCode
+            if ($h2 -ne 200) { throw "Scenario 2: service not running the current version after the abort (health=$h2)" }
+            Write-Host "SCENARIO 2 LOCKED VR.DB ROLLBACK ABORT PASS"
 
             Write-Host "=== SERVICE SCENARIO 3: 回退.bat default service mode (new -> old, post-upgrade audit/seal warning + exe-only) ==="
             Start-Sleep -Seconds 2
