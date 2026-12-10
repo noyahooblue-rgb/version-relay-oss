@@ -98,8 +98,9 @@ func TestRC5B5UploadSearchableWithin2s(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
 	b5Ver(t, root, b5Layer+"/DEMO-G-APP_V01.1Y_B50.01", "demo-app.jar")
-	if !waitFor(2*time.Second, func() bool { return b5Has(b5Query(t, srv, "B50.01"), "DEMO-G-APP_V01.1Y_B50.01") }) {
-		t.Fatal("startup build did not index the existing version")
+	srv.reconcileSearch() // copied in after start: the reconcile finds it
+	if !b5Has(b5Query(t, srv, "B50.01"), "DEMO-G-APP_V01.1Y_B50.01") {
+		t.Fatal("existing version not indexed")
 	}
 	name := "DEMO-G-APP_V01.1Y_B50.07"
 	uploadViaHTTP(t, srv, ck, csrf, b5Layer+"/"+name+"/demo-app.jar", []byte("demo jar B50.07"))
@@ -115,7 +116,8 @@ func TestRC5B5DeleteGoneWithin2s(t *testing.T) {
 	name := "DEMO-G-APP_V01.1Y_B50.03"
 	b5Ver(t, root, b5Layer+"/"+name, "demo-app.jar")
 	b5Ver(t, root, b5Layer+"/DEMO-G-APP_V01.1Y_B50.04", "demo-app.jar")
-	if !waitFor(2*time.Second, func() bool { return b5Has(b5Query(t, srv, "B50.03"), name) }) {
+	srv.reconcileSearch()
+	if !b5Has(b5Query(t, srv, "B50.03"), name) {
 		t.Fatal("version not indexed")
 	}
 	b3cDeleteVersion(t, srv, b5Layer+"/"+name, ck, csrf)
@@ -143,17 +145,18 @@ func TestRC5B5ReconcileExternalCopy(t *testing.T) {
 	}
 }
 
-// §6.1: the response says whether the startup build is still running.
+// §6.1: the response says whether the startup build is still running;
+// the build indexes what was on disk when the service started.
 func TestRC5B5IndexingFlag(t *testing.T) {
-	srv, root, _ := newM2Server(t, "")
-	b5Ver(t, root, b5Layer+"/DEMO-G-APP_V01.1Y_B52.01", "demo-app.jar")
-	first := b5Query(t, srv, "B52")
+	srv, _, _ := newM2Server(t, "") // newM2Server puts versionRel on disk before New
+	name := filepath.Base(versionRel)
+	first := b5Query(t, srv, name)
 	if first.Indexing == nil {
 		t.Fatal("search response has no indexing flag")
 	}
 	if !waitFor(2*time.Second, func() bool {
-		r := b5Query(t, srv, "B52")
-		return r.Indexing != nil && !*r.Indexing && b5Has(r, "DEMO-G-APP_V01.1Y_B52.01")
+		r := b5Query(t, srv, name)
+		return r.Indexing != nil && !*r.Indexing && b5Has(r, name)
 	}) {
 		t.Fatal("startup build not finished within 2 s")
 	}

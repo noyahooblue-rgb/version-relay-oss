@@ -179,6 +179,8 @@ func TestRC2Field_HomeLatestChainTopFileDownloadLinksNoEmptySegment(t *testing.T
 	if err := os.WriteFile(filepath.Join(verDir, "demo.jar"), []byte("demo-jar-payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// rc5 §6.1: a folder copied in by hand is indexed by the reconcile.
+	srv.reconcileSearch()
 
 	rec := doAuthGET(t, srv, "/browse/", nil, "")
 	if rec.Code != http.StatusOK {
