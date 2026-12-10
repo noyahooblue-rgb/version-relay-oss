@@ -111,6 +111,7 @@ jobs:
           retention-days: 7
 
       - name: Build exe natively
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "0"
@@ -190,6 +191,7 @@ jobs:
       # Full scale (1 GiB, 20 x 500 MiB) runs via --scale full on a
       # Windows box with a local Artifactory for the G-B bench.
       - name: Atlas acceptance rc5 batches 5/7/8 (acceptance/rc5_acceptance.py)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
