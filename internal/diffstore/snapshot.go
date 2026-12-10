@@ -85,6 +85,11 @@ type SnapshotMeta struct {
 	Superseded      bool   `json:"superseded,omitempty"`      // a newer snapshot of the same folder exists
 	SourceDeletedAt int64  `json:"source_deleted_at,omitempty"`
 	ResealedAt      int64  `json:"resealed_at,omitempty"` // last seal that reused this snapshot
+
+	// rc5 §2.2(2) retention: keep | recyclable | recycled ("" = not yet evaluated).
+	RetainState     string `json:"retain_state,omitempty"`
+	RetainReason    string `json:"retain_reason,omitempty"`
+	RecyclableSince int64  `json:"recyclable_since,omitempty"`
 }
 
 // Snapshot is the full persisted snapshot stored in snapshots/<id>.json.gz.
@@ -129,6 +134,10 @@ type SpaceSummary struct {
 	UsedBytes         int64  `json:"used_bytes"`
 	MaxBytes          int64  `json:"max_bytes"`
 	SnapshotCount     int    `json:"snapshot_count"`
+	KeepCount         int    `json:"keep_count"`
+	RecyclableCount   int    `json:"recyclable_count"`
+	RecyclableBytes   int64  `json:"recyclable_bytes"`
+	RecycledCount     int    `json:"recycled_count"`
 	ProductionCount   int    `json:"production_count"`
 	RetentionAlert    bool   `json:"retention_alert"`
 	RetentionAlertMsg string `json:"retention_alert_msg,omitempty"`
@@ -156,6 +165,13 @@ type Store struct {
 	state            storeState
 	droppedBaselines []DroppedBaseline
 	mergedSuperseded int
+
+	// rc5 §2.2 retention (retention.go).
+	retainMu     sync.Mutex
+	now          func() time.Time // nil: time.Now (tests inject a clock)
+	folderExists func(versionRel string) bool
+	pins         map[string]int // blob sha -> in-flight captures (under mu)
+	gcRuns       atomic.Int64
 
 	// rc5 §12 persistence (dbstate.go): db is <data_dir>/vr.db; nil
 	// only for the legacy JSON backend (tests) or when degraded.
@@ -240,7 +256,7 @@ func (s *Store) loadConfig() {
 	if err != nil {
 		return
 	}
-	var c Config
+	c := DefaultConfig() // fields an older config.json lacks keep their defaults
 	if err := json.Unmarshal(raw, &c); err == nil && c.Validate() == nil {
 		s.cfg = c
 	}
@@ -473,6 +489,7 @@ func (s *Store) captureFolder(versionRel, absDir, source, digest string) (*Snaps
 		fromFolder: true,
 		digest:     digest,
 	}
+	defer c.unpinAll()
 
 	err := filepath.WalkDir(absDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -525,6 +542,7 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 		store: s,
 		cfg:   cfg,
 	}
+	defer c.unpinAll()
 	// Strip single common top-level directory matching versionName if present.
 	prefixStrip := ""
 	if len(zr.File) > 0 {
@@ -625,18 +643,25 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 	}
 	snap.Meta.SnapshotBytes = snapBytes
 	snap.Meta.DeltaBytes += snapBytes
+	if testCaptureHook != nil {
+		testCaptureHook("blobs-written")
+	}
 
 	s.mu.Lock()
 	s.supersedeLocked(snap.Meta.VersionRel, snap.Meta.ID)
 	s.state.Snapshots = append(s.state.Snapshots, snap.Meta)
-	if err := s.saveStateLocked(); err != nil {
-		s.mu.Unlock()
-		return nil, err
+	err = s.saveStateLocked()
+	if err == nil {
+		s.unpinLocked(c.pinned) // the metadata now references them
+		c.pinned = nil
 	}
 	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 
-	// Enforce snapshot space cap (N9-05 retention).
-	_, _ = s.EnforceRetention()
+	// rc5 §2.2(3): reasons are recomputed after every new snapshot.
+	s.RunRetention()
 	return snap, nil
 }
 
@@ -647,8 +672,9 @@ type snapCapturer struct {
 	sqlEntries []SQLEntry
 	deltaBytes int64
 	blobRefs   int
-	fromFolder bool   // captured from a version folder on disk
-	digest     string // seal-record folder digest, if known
+	fromFolder bool     // captured from a version folder on disk
+	digest     string   // seal-record folder digest, if known
+	pinned     []string // blobs pinned until the metadata is saved
 }
 
 func isZipExt(name string) bool {
@@ -737,6 +763,7 @@ func (c *snapCapturer) addDiskFile(rel, absPath string) error {
 
 	if (isText && fi.Size() <= maxSnapTextBlobBytes) || (isOwnCls && fi.Size() <= maxSnapTextBlobBytes) {
 		if raw, err := os.ReadFile(absPath); err == nil {
+			c.pin(sumHex)
 			if written, err := c.store.putBlob(sumHex, raw); err == nil {
 				rec.HasBlob = true
 				c.deltaBytes += written
@@ -775,6 +802,7 @@ func (c *snapCapturer) addMemoryFile(fullPath string, data []byte, depth int) {
 	}
 
 	if (isText && len(data) <= maxSnapTextBlobBytes) || (isOwnCls && len(data) <= maxSnapTextBlobBytes) {
+		c.pin(sumHex)
 		if written, err := c.store.putBlob(sumHex, data); err == nil {
 			rec.HasBlob = true
 			c.deltaBytes += written
@@ -885,7 +913,7 @@ func (s *Store) ListSnapshots(chainKey string) []SnapshotMeta {
 	defer s.mu.RUnlock()
 	out := make([]SnapshotMeta, 0, len(s.state.Snapshots))
 	for _, m := range s.state.Snapshots {
-		if (chainKey != "" && m.ChainKey != chainKey) || m.Superseded {
+		if (chainKey != "" && m.ChainKey != chainKey) || m.Superseded || recycled(m) {
 			continue
 		}
 		out = append(out, m)
@@ -955,7 +983,7 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 	found := false
 	if snap.LayerType == "正式版本" {
 		for _, m := range s.state.Snapshots {
-			if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded {
+			if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) {
 				continue
 			}
 			if m.Unrecognized || m.LayerType != "正式版本" {
@@ -987,7 +1015,7 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 	keys := s.buildKeysLocked()
 	me := keys[snap.VersionRel]
 	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded {
+		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) {
 			continue
 		}
 		if m.Unrecognized || m.ChainKey != snap.ChainKey || m.Batch != snap.Batch || !sameSubVersion(m, snap) {
@@ -1019,7 +1047,7 @@ func (s *Store) FindLastFeatureInBatch(snap SnapshotMeta) (SnapshotMeta, bool) {
 	var best SnapshotMeta
 	found := false
 	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.Unrecognized || m.Superseded {
+		if m.ID == snap.ID || m.Unrecognized || m.Superseded || recycled(m) {
 			continue
 		}
 		if m.Project == snap.Project && m.Batch == snap.Batch && m.LayerType == "功能版本" {
@@ -1278,16 +1306,32 @@ func (s *Store) SpaceSummary() SpaceSummary {
 	used := s.measureSnapshotDiskBytes()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	prod := 0
+	prod, keep, recyc, gone, live := 0, 0, 0, 0, 0
+	var recycBytes int64
 	for _, m := range s.state.Snapshots {
 		if m.Production {
 			prod++
 		}
+		switch m.RetainState {
+		case RetainKeep:
+			keep++
+		case RetainRecyclable:
+			recyc++
+			recycBytes += m.DeltaBytes
+		case RetainRecycled:
+			gone++
+			continue
+		}
+		live++
 	}
 	return SpaceSummary{
 		UsedBytes:         used,
 		MaxBytes:          s.cfg.MaxSpaceBytes,
-		SnapshotCount:     len(s.state.Snapshots),
+		SnapshotCount:     live,
+		KeepCount:         keep,
+		RecyclableCount:   recyc,
+		RecyclableBytes:   recycBytes,
+		RecycledCount:     gone,
 		ProductionCount:   prod,
 		RetentionAlert:    s.state.RetentionAlert,
 		RetentionAlertMsg: s.state.RetentionAlertMsg,
@@ -1307,105 +1351,6 @@ func (s *Store) measureSnapshotDiskBytes() int64 {
 		})
 	}
 	return total
-}
-
-// EnforceRetention cleans the oldest non-production snapshots when disk usage
-// exceeds MaxSpaceBytes (N9-05). Never deletes "已上生产" snapshots; sets an
-// admin alert if space still exceeds cap after cleaning all eligible snapshots.
-func (s *Store) EnforceRetention() (deletedIDs []string, alert bool) {
-	if s.isDegraded() {
-		return nil, false // never delete snapshot files while the metadata cannot be saved
-	}
-	maxBytes := s.Config().MaxSpaceBytes
-	used := s.measureSnapshotDiskBytes()
-	if used <= maxBytes {
-		s.mu.Lock()
-		if s.state.RetentionAlert {
-			s.state.RetentionAlert = false
-			s.state.RetentionAlertMsg = ""
-			_ = s.saveStateLocked()
-		}
-		s.mu.Unlock()
-		return nil, false
-	}
-
-	s.mu.Lock()
-	// Sort copy oldest-first by Seq.
-	ordered := append([]SnapshotMeta(nil), s.state.Snapshots...)
-	s.mu.Unlock()
-	sort.Slice(ordered, func(i, j int) bool {
-		return ordered[i].Seq < ordered[j].Seq
-	})
-
-	for _, cand := range ordered {
-		if used <= maxBytes {
-			break
-		}
-		if cand.Production {
-			continue // Never delete "已上生产" snapshots!
-		}
-		_ = os.Remove(s.snapshotPath(cand.ID))
-		deletedIDs = append(deletedIDs, cand.ID)
-
-		s.mu.Lock()
-		kept := make([]SnapshotMeta, 0, len(s.state.Snapshots))
-		for _, m := range s.state.Snapshots {
-			if m.ID != cand.ID {
-				kept = append(kept, m)
-			}
-		}
-		s.state.Snapshots = kept
-		_ = s.saveStateLocked()
-		s.mu.Unlock()
-
-		s.gcUnreferencedBlobs()
-		used = s.measureSnapshotDiskBytes()
-	}
-
-	alert = used > maxBytes
-	s.mu.Lock()
-	s.state.RetentionAlert = alert
-	if alert {
-		s.state.RetentionAlertMsg = "快照空间已超上限，剩余快照均已标记「已上生产」无法自动清理，请系统管理员处理"
-	} else {
-		s.state.RetentionAlertMsg = ""
-	}
-	_ = s.saveStateLocked()
-	s.mu.Unlock()
-	return deletedIDs, alert
-}
-
-func (s *Store) gcUnreferencedBlobs() {
-	s.mu.RLock()
-	ids := make([]string, 0, len(s.state.Snapshots))
-	for _, m := range s.state.Snapshots {
-		ids = append(ids, m.ID)
-	}
-	s.mu.RUnlock()
-
-	usedBlobs := make(map[string]bool)
-	for _, id := range ids {
-		snap, err := s.LoadSnapshot(id)
-		if err != nil {
-			continue
-		}
-		for _, f := range snap.Files {
-			if f.HasBlob && f.SHA256 != "" {
-				usedBlobs[f.SHA256] = true
-			}
-		}
-	}
-
-	_ = filepath.WalkDir(filepath.Join(s.dir, "blobs"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".gz") {
-			return nil
-		}
-		sha := strings.TrimSuffix(d.Name(), ".gz")
-		if !usedBlobs[sha] {
-			_ = os.Remove(p)
-		}
-		return nil
-	})
 }
 
 // SetCardSummary atomically updates the N9-07 card summary for versionRel.

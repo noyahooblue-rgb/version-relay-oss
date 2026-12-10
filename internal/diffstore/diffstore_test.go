@@ -217,12 +217,15 @@ func TestRetentionProtectsProductionAndAlerts(t *testing.T) {
 	st.cfg.MaxSpaceBytes = 1024 // 1 KB -> forces cleanup of all non-production snapshots and triggers alert
 	st.mu.Unlock()
 
+	// rc5 §2.2(4): the cap removes only snapshots no baseline needs.
+	// s3 is the newest formal release of its batch (the next batch's
+	// baseline), so it stays with s1 (production); only s2 goes.
 	deleted, alert := st.EnforceRetention()
 	if !alert {
 		t.Fatal("expected RetentionAlert=true when production snapshot keeps usage over cap")
 	}
-	if len(deleted) != 2 {
-		t.Fatalf("expected 2 non-production snapshots deleted (s2, s3), got %v", deleted)
+	if len(deleted) != 1 || deleted[0] != s2.Meta.ID {
+		t.Fatalf("expected only s2 deleted, got %v", deleted)
 	}
 	// s1 MUST still exist and be loadable!
 	if _, err := st.LoadSnapshot(s1.Meta.ID); err != nil {
@@ -231,7 +234,7 @@ func TestRetentionProtectsProductionAndAlerts(t *testing.T) {
 	if _, err := st.LoadSnapshot(s2.Meta.ID); err == nil {
 		t.Fatal("non-production snapshot s2 should have been cleaned")
 	}
-	if _, err := st.LoadSnapshot(s3.Meta.ID); err == nil {
-		t.Fatal("non-production snapshot s3 should have been cleaned")
+	if _, err := st.LoadSnapshot(s3.Meta.ID); err != nil {
+		t.Fatal("s3 is a needed baseline and must not be cleaned by the space cap")
 	}
 }

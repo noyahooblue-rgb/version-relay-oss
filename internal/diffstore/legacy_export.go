@@ -41,6 +41,15 @@ func ExportLegacy(diffDir string) (ExportResult, error) {
 	if err != nil {
 		return ExportResult{}, err
 	}
+	// rc5 §2.2(4): recycled snapshots have no file any more; the old exe
+	// would list them and fail to compare, so they are not exported.
+	kept := st.Snapshots[:0]
+	for _, m := range st.Snapshots {
+		if !recycled(m) {
+			kept = append(kept, m)
+		}
+	}
+	st.Snapshots = kept
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return ExportResult{}, err
@@ -80,10 +89,29 @@ func Fsck(diffDir string) ([]string, error) {
 		return append(out, "读取元数据失败: "+err.Error()), nil
 	}
 	ids := map[string]bool{}
+	blobs := map[string]bool{}
+	ro := &Store{dir: diffDir}
 	for _, m := range st.Snapshots {
 		ids[m.ID] = true
+		if recycled(m) {
+			continue // rc5 §2.2(4): recycled rows keep metadata only
+		}
 		if !fileExists(filepath.Join(diffDir, "snapshots", m.ID+".json.gz")) {
 			out = append(out, "快照文件缺失: "+m.ID+"（"+m.VersionName+"）")
+			continue
+		}
+		snap, err := ro.LoadSnapshot(m.ID)
+		if err != nil {
+			out = append(out, "快照文件无法读取: "+m.ID+"（"+err.Error()+"）")
+			continue
+		}
+		for _, f := range snap.Files {
+			if f.HasBlob && !blobs[f.SHA256] {
+				blobs[f.SHA256] = true
+				if !fileExists(ro.blobPath(f.SHA256)) {
+					out = append(out, "快照引用的内容块缺失: "+m.ID+" -> "+f.SHA256)
+				}
+			}
 		}
 	}
 	for k, v := range st.ChainBaselines {

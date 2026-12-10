@@ -39,6 +39,7 @@
   </div>
 
   <section class="card section diff-summary-card" id="diff-summary-card" hidden>
+    <p class="msg info" id="diff-recycled-note" hidden>快照已回收，不能再发起新比对；本报告内容不受影响。</p>
     <div class="diff-summary-row">
       <div>
         <div class="eyebrow" id="diff-kind-label">比对报告</div>
@@ -112,6 +113,9 @@
           </label>
           <label>快照空间上限（GB）
             <input type="number" id="inp-cfg-maxgb" class="input" min="1" step="1">
+          </label>
+          <label>可回收宽限（天）
+            <input type="number" id="inp-cfg-grace" class="input" min="0" max="365" step="1">
           </label>
           <button type="button" class="btn btn-primary" id="btn-save-diff-cfg">保存规则</button>
         </div>

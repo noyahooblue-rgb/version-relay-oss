@@ -144,6 +144,9 @@ jobs:
           Remove-Item Env:VR_LEGACY_FIXTURE_DIR, Env:VR_LEGACY_FIXTURE_N
           & (Join-Path $stress "vrstress.exe") killloop -exe (Resolve-Path .\version-relay.exe) -fixture (Join-Path $stress "fixture") -work (Join-Path $stress "kill") -n 10
           if ($LASTEXITCODE -ne 0) { throw "kill loop failed" }
+          # rc5 batch 3b: kill the service while it recycles snapshots no baseline needs.
+          & (Join-Path $stress "vrstress.exe") gckill -exe (Resolve-Path .\version-relay.exe) -fixture (Join-Path $stress "fixture") -work (Join-Path $stress "gc") -n 10
+          if ($LASTEXITCODE -ne 0) { throw "gc kill loop failed" }
           $runnerIP = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
             $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' -and $_.AddressState -eq 'Preferred'
           } | Select-Object -First 1 -ExpandProperty IPAddress)
