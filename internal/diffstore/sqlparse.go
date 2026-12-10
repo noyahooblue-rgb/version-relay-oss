@@ -21,6 +21,11 @@ type SQLEntry struct {
 	Location   string `json:"location"`    // file path, xml#id, or class path
 	Raw        string `json:"raw"`
 	Normalized string `json:"normalized"`
+	// rc5 §4.3 (sql_version 3)
+	Key      string `json:"key,omitempty"`       // statement identity: namespace.id, or module!/path#id
+	Module   string `json:"module,omitempty"`    // version-free container chain, e.g. demo-svc-a/demo-app
+	StmtType string `json:"stmt_type,omitempty"` // query|insert|update|delete|merge|procedure|ddl|other
+	DupID    bool   `json:"dup_id,omitempty"`    // the same id twice in one mapper
 }
 
 // SQLChange represents one added, modified, or deleted SQL statement in a diff report.
@@ -30,6 +35,23 @@ type SQLChange struct {
 	Location   string `json:"location"`
 	Before     string `json:"before,omitempty"`
 	After      string `json:"after,omitempty"`
+	// rc5 §4.3(6)
+	Key      string   `json:"key,omitempty"`
+	StmtType string   `json:"stmt_type,omitempty"`
+	Modules  []string `json:"modules,omitempty"` // module chains the change appears in
+	DupID    bool     `json:"dup_id,omitempty"`
+}
+
+// SQLModule is one module holding mapper statements (§4.3(7)).
+type SQLModule struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SQLSkip is a file or package the SQL scan could not cover (§4.3(2)).
+type SQLSkip struct {
+	Location string `json:"location"`
+	Reason   string `json:"reason"`
 }
 
 // NormalizeSQL canonicalizes a SQL string for comparison per N9-06:

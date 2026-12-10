@@ -55,7 +55,13 @@ type Report struct {
 	Modified       []FileDiff   `json:"modified"`
 	ThirdPartyJars []JarDiff    `json:"third_party_jars"`
 	SQLChanges     []SQLChange  `json:"sql_changes"`
-	SummaryText    string       `json:"summary_text"`
+	// rc5 §4.3(5)(7)(2)
+	SQLDDLChanges []SQLChange `json:"sql_ddl_changes,omitempty"`
+	SQLModules    []SQLModule `json:"sql_modules,omitempty"`
+	SQLUnparsable []string    `json:"sql_unparsable,omitempty"`
+	SQLUnscanned  []SQLSkip   `json:"sql_unscanned,omitempty"`
+	SQLPartial    bool        `json:"sql_partial,omitempty"`
+	SummaryText   string      `json:"summary_text"`
 }
 
 // FormatCardSummary produces the canonical N9-07 version card conclusion text.

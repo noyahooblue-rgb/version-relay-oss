@@ -31,10 +31,13 @@ import (
 const (
 	maxSnapArchiveDepth  = 5
 	maxSnapTextBlobBytes = 2 << 20
-	maxSnapInMemZipBytes = 64 << 20
 	maxSnapCompRatio     = 200
 	minSnapRatioBytes    = 4 << 20
 )
+
+// maxSnapInMemZipBytes caps a nested archive read into memory (a var
+// so tests can lower it).
+var maxSnapInMemZipBytes = 64 << 20
 
 var (
 	ErrSnapshotNotFound = errors.New("未找到对应的比对快照")
@@ -97,6 +100,10 @@ type Snapshot struct {
 	Meta       SnapshotMeta `json:"meta"`
 	Files      []FileRecord `json:"files"`
 	SQLEntries []SQLEntry   `json:"sql_entries,omitempty"`
+	// rc5 §4.3(2): mapper files that did not parse, and files/packages
+	// the SQL scan could not cover (never silent).
+	SQLUnparsable []string  `json:"sql_unparsable,omitempty"`
+	SQLUnscanned  []SQLSkip `json:"sql_unscanned,omitempty"`
 }
 
 // CardSummary is the N9-07 version card diff conclusion persisted per version folder.
@@ -582,7 +589,7 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 		if err != nil {
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(rc, maxSnapInMemZipBytes+1))
+		data, err := io.ReadAll(io.LimitReader(rc, int64(maxSnapInMemZipBytes)+1))
 		_ = rc.Close()
 		if err != nil || len(data) > maxSnapInMemZipBytes {
 			continue
@@ -843,7 +850,7 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		is3pJar := c.isThirdPartyJarPath(fullPath)
 
 		// If we need content (nested zip, text blob, or own class), read into memory up to cap.
-		needBytes := (isZip && depth < maxSnapArchiveDepth && zf.UncompressedSize64 <= maxSnapInMemZipBytes) ||
+		needBytes := (isZip && depth < maxSnapArchiveDepth && zf.UncompressedSize64 <= uint64(maxSnapInMemZipBytes)) ||
 			(isText && zf.UncompressedSize64 <= maxSnapTextBlobBytes) ||
 			(isOwnCls && zf.UncompressedSize64 <= maxSnapTextBlobBytes)
 

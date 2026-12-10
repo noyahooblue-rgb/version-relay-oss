@@ -133,38 +133,33 @@ func TestSampleB44ToB4401MatchesExpectedDiffAndSQL(t *testing.T) {
 		t.Fatalf("expected 2 third-party jar changes (2.1 deleted, 2.2 added), got %+v", rep.ThirdPartyJars)
 	}
 
-	// Verify all 3 SQL sources (sql_file, mapper_xml, class_const) are captured.
-	seenSources := map[string]bool{}
-	seenTypes := map[string]bool{}
+	// rc5 §4.3(3) (user decision D-2, 12-09): the SQL list holds only
+	// mapper/sqlMap XML statements of the own range. The sample's .sql
+	// scripts and class constants are no longer listed; its one mapper
+	// change is the new ReportMapper.addReport.
+	var got []string
 	for _, sc := range rep.SQLChanges {
-		seenSources[sc.SourceKind] = true
-		seenTypes[sc.ChangeType] = true
-		t.Logf("SQL [%s] (%s) %s | before=%q | after=%q", sc.ChangeType, sc.SourceKind, sc.Location, sc.Before, sc.After)
-	}
-	for _, wantSrc := range []string{SQLSourceFile, SQLSourceMapperXML, SQLSourceClass} {
-		if !seenSources[wantSrc] {
-			t.Fatalf("missing SQL source %q in report; got %+v", wantSrc, rep.SQLChanges)
+		t.Logf("SQL [%s] (%s) %s | before=%q | after=%q", sc.ChangeType, sc.SourceKind, sc.Key, sc.Before, sc.After)
+		if sc.SourceKind != SQLSourceMapperXML {
+			t.Fatalf("SQL change from %q: %+v", sc.SourceKind, sc)
 		}
+		got = append(got, sc.ChangeType+" "+sc.Key)
 	}
-	for _, wantTyp := range []string{"added", "modified", "deleted"} {
-		if !seenTypes[wantTyp] {
-			t.Fatalf("missing SQL change type %q in report; got %+v", wantTyp, rep.SQLChanges)
-		}
+	if strings.Join(got, ",") != "added com.demo.app.mapper.ReportMapper.addReport" {
+		t.Fatalf("SQL changes = %v, want only the added ReportMapper.addReport", got)
 	}
 }
 
 func TestSQLNormalizationIgnoresWhitespaceAndCase(t *testing.T) {
-	oldSQL := ExtractFromSQLFile("demo/upgrade.sql", []byte("  select   id, name\n  from  demo_user\n  where status = 'A' ; "))
-	newSQL := ExtractFromSQLFile("demo/upgrade.sql", []byte("SELECT id, name FROM demo_user WHERE status = 'A';"))
-	if changes := DiffSQL(oldSQL, newSQL); len(changes) != 0 {
-		t.Fatalf("expected 0 SQL changes for whitespace/case-only edit, got %+v", changes)
+	// rc5 §4.3(4): whitespace and keyword case outside quotes do not
+	// count; a literal inside quotes does.
+	a := NormalizeSQL("  select   id, name\n  from  demo_user\n  where status = 'A' ; ")
+	b := NormalizeSQL("SELECT id, name FROM demo_user WHERE status = 'A';")
+	if a != b {
+		t.Fatalf("whitespace/case-only edit counted: %q vs %q", a, b)
 	}
-
-	oldXML := ExtractFromMapperXML("mapper/UserMapper.xml", []byte(`<mapper><select id="q1">  select id from demo_user  </select></mapper>`))
-	newXML := ExtractFromMapperXML("mapper/UserMapper.xml", []byte(`<mapper><select id="q1">SELECT id
-		FROM DEMO_USER</select></mapper>`))
-	if changes := DiffSQL(oldXML, newXML); len(changes) != 0 {
-		t.Fatalf("expected 0 XML SQL changes for whitespace/case-only edit, got %+v", changes)
+	if NormalizeSQL("SELECT 1 FROM t WHERE s = 'a'") == NormalizeSQL("SELECT 1 FROM t WHERE s = 'A'") {
+		t.Fatal("literal case change swallowed")
 	}
 }
 

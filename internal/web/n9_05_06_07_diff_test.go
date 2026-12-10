@@ -11,7 +11,7 @@ package web
 //   ⑥ Unrecognized version name seals cleanly and supports manual diff (+ baseline upload + formal-vs-feature)
 //
 // N9-06:
-//   ① All 3 SQL sources (.sql, mapper XML, .class constant pool) x added/modified/deleted listed with zero misses
+//   ① rc5 §4.3(3): only mapper/sqlMap XML statements of the own range are listed
 //   ② Whitespace/newline/case-only SQL edits do NOT count as SQL changes
 //   ③ Each SQL change specifies type, source/location, before/after comparison
 //
@@ -454,31 +454,15 @@ func TestN9_06_SQLChangeListAllSourcesAndNormalization(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Total < 7 {
-		t.Fatalf("expected >=7 SQL changes across 3 sources on B44.10->B44.01, got %d: %+v", resp.Total, resp.SQLChanges)
+	// rc5 §4.3(3) (user decision D-2): only mapper/sqlMap XML of the own
+	// range; the sample's one mapper change is ReportMapper.addReport.
+	if resp.Total != 1 || len(resp.SQLChanges) != 1 {
+		t.Fatalf("expected the one mapper change on B44.10->B44.01, got %d: %+v", resp.Total, resp.SQLChanges)
 	}
-
-	seenSrc := map[string]bool{}
-	seenType := map[string]bool{}
-	for _, sc := range resp.SQLChanges {
-		seenSrc[sc.SourceKind] = true
-		seenType[sc.ChangeType] = true
-		if sc.Location == "" || sc.ChangeType == "" {
-			t.Fatalf("N9-06 ③ SQL item missing location/type: %+v", sc)
-		}
-		if sc.ChangeType == "modified" && (sc.Before == "" || sc.After == "") {
-			t.Fatalf("N9-06 ③ modified SQL item missing before/after: %+v", sc)
-		}
-	}
-	for _, src := range []string{diffstore.SQLSourceFile, diffstore.SQLSourceMapperXML, diffstore.SQLSourceClass} {
-		if !seenSrc[src] {
-			t.Fatalf("N9-06 ① missing SQL source %q", src)
-		}
-	}
-	for _, typ := range []string{"added", "modified", "deleted"} {
-		if !seenType[typ] {
-			t.Fatalf("N9-06 ① missing SQL change type %q", typ)
-		}
+	sc := resp.SQLChanges[0]
+	if sc.SourceKind != diffstore.SQLSourceMapperXML || sc.ChangeType != "added" ||
+		sc.Key != "com.demo.app.mapper.ReportMapper.addReport" || sc.Location == "" || sc.After == "" || sc.StmtType != "insert" {
+		t.Fatalf("N9-06 ③ SQL item = %+v", sc)
 	}
 }
 
