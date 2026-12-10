@@ -21,6 +21,7 @@ type ExportResult struct {
 	Snapshots int
 	Cards     int
 	Reports   int
+	Converted int // rc5 §13: zstd files rewritten as gzip for the old exe
 }
 
 // ExportLegacy writes vr.db back to diff/state.json in the pre-rc5
