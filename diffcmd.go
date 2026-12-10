@@ -54,8 +54,8 @@ func cmdExportLegacy(args []string) int {
 		fmt.Fprintf(os.Stderr, "导出失败: %v\n", err)
 		return 1
 	}
-	fmt.Printf("已导出旧版比对数据 %s：快照 %d、卡片 %d（报告文件 %d 个原样保留）\n",
-		filepath.Join(dir, "state.json"), res.Snapshots, res.Cards, res.Reports)
+	fmt.Printf("已导出旧版比对数据 %s：快照 %d、卡片 %d、报告文件 %d 个；%d 个压缩文件已转回旧版能读的 gzip\n",
+		filepath.Join(dir, "state.json"), res.Snapshots, res.Cards, res.Reports, res.Converted)
 	return 0
 }
 

@@ -3,7 +3,6 @@ package diffstore
 import (
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -391,63 +390,20 @@ func (s *Store) putBlob(sha string, raw []byte) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	if _, err := gw.Write(raw); err != nil {
-		_ = gw.Close()
-		return 0, err
-	}
-	if err := gw.Close(); err != nil {
-		return 0, err
-	}
-	tmp := dst + "." + newShortID() + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	if err := atomicfile.Replace(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	return int64(buf.Len()), nil
+	return writeCompressed(dst, raw, "."+newShortID()+".tmp")
 }
 
 // ReadBlob retrieves a stored content-addressed blob by its SHA-256 hex.
 func (s *Store) ReadBlob(sha string) ([]byte, error) {
-	f, err := os.Open(s.blobPath(sha))
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	gr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	defer gr.Close()
-	return io.ReadAll(gr)
+	return readCompressed(s.blobPath(sha))
 }
 
 func (s *Store) saveSnapshotFile(snap *Snapshot) (int64, error) {
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(gw).Encode(snap); err != nil {
-		_ = gw.Close()
+	raw, err := json.Marshal(snap)
+	if err != nil {
 		return 0, err
 	}
-	if err := gw.Close(); err != nil {
-		return 0, err
-	}
-	dst := s.snapshotPath(snap.Meta.ID)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	if err := atomicfile.Replace(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	return int64(buf.Len()), nil
+	return writeCompressed(s.snapshotPath(snap.Meta.ID), raw, ".tmp")
 }
 
 // LoadSnapshot loads the full snapshot by ID from disk.
@@ -460,13 +416,12 @@ func (s *Store) LoadSnapshot(id string) (*Snapshot, error) {
 		return nil, err
 	}
 	defer f.Close()
-	gr, err := gzip.NewReader(f)
+	raw, err := decompressFrom(f)
 	if err != nil {
 		return nil, err
 	}
-	defer gr.Close()
 	var snap Snapshot
-	if err := json.NewDecoder(gr).Decode(&snap); err != nil {
+	if err := json.Unmarshal(raw, &snap); err != nil {
 		return nil, err
 	}
 	return &snap, nil
