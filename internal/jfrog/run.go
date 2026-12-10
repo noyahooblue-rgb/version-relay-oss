@@ -353,6 +353,18 @@ func (m *Manager) runTask(id string) {
 	// the serial upload phase.
 	classes := make([]remoteClass, len(t.Folders))
 	pending := make([]bool, len(t.Folders))
+	// rc5 §16.1: one merged remote query for every folder's
+	// precheck instead of one search sequence per folder.
+	prefixes := make([]string, 0, len(t.Folders))
+	for _, fr := range t.Folders {
+		prefixes = append(prefixes, fr.TargetPrefix)
+	}
+	for idx := range t.Folders {
+		m.setFolderPhase(id, idx, PhasePrecheck)
+	}
+	pctx, pcancel := m.taskCallCtx(id, m.SearchTimeout)
+	pre := m.snapshotPrefixes(pctx, prefixes)
+	pcancel()
 	for idx := range t.Folders {
 		if m.aborted() {
 			return // stay non-terminal; restart marks interrupted
@@ -361,7 +373,12 @@ func (m *Manager) runTask(id string) {
 			m.finishStopped(id)
 			return
 		}
-		cls, handled, res := m.precheckFolder(id, idx)
+		snap, ok := pre[t.Folders[idx].TargetPrefix]
+		var given *prefixSnapshot
+		if ok {
+			given = &snap
+		}
+		cls, handled, res := m.precheckFolder(id, idx, given)
 		switch res {
 		case pfShutdown:
 			return // aborted mid-precheck
@@ -423,15 +440,24 @@ func (m *Manager) runTask(id string) {
 // reuses it instead of re-querying the remote. Stop requests
 // (§6) abort the phase at once — the snapshot runs under the
 // task context, which StopTask cancels.
-func (m *Manager) precheckFolder(id string, idx int) (cls remoteClass, handled bool, res pfResult) {
+//
+// given (rc5 §16.1) is this folder's slice of the task's merged
+// remote query; nil queries the folder on its own.
+func (m *Manager) precheckFolder(id string, idx int, given *prefixSnapshot) (cls remoteClass, handled bool, res pfResult) {
 	t, _ := m.getCopy(id)
 	fr := t.Folders[idx]
 	manifest := folderManifest(t, fr.Name)
 
 	m.setFolderPhase(id, idx, PhasePrecheck)
-	ctx, cancel := m.taskCallCtx(id, m.SearchTimeout)
-	remote, err := m.snapshotFolder(ctx, fr.TargetPrefix)
-	cancel()
+	var remote map[string]remoteEntry
+	var err error
+	if given != nil {
+		remote, err = given.remote, given.err
+	} else {
+		ctx, cancel := m.taskCallCtx(id, m.SearchTimeout)
+		remote, err = m.snapshotFolder(ctx, fr.TargetPrefix)
+		cancel()
+	}
 	if m.aborted() {
 		return cls, false, pfShutdown
 	}
