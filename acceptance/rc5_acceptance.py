@@ -634,16 +634,22 @@ def check_write_probe_2gib(c, srv):
         if st["state"] != "running":
             break
         attempts += 1
-        try:
-            f = open(target, "r+b")
-            f.close()
-            opened += 1
-        except OSError as e:
-            we = str(getattr(e, "winerror", None))
-            winerrors[we] = winerrors.get(we, 0) + 1
-            if getattr(e, "winerror", None) == 32:
+        # CreateFileW directly: CPython open() maps sharing
+        # violations to errno 13 with winerror None (measured
+        # 3299x in run 48548819144), hiding the 32 we must prove.
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.CreateFileW(str(target), 0x40000000, 0, None, 3,
+                            0x80, None)
+        if h == -1 or h == 0xFFFFFFFFFFFFFFFF:
+            err = k32.GetLastError()
+            winerrors[str(err)] = winerrors.get(str(err), 0) + 1
+            if err == 32:
                 refused_at = round(time.perf_counter() - t0, 3)
                 break
+        else:
+            k32.CloseHandle(h)
+            opened += 1
         if time.perf_counter() - t0 > 1800:
             break
     # Drain the seal to a terminal state either way.
