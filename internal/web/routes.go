@@ -199,6 +199,7 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/v1/seal", permAPIToken, s.handleAPIV1Seal)
 	reg.handle("GET", "/api/v1/versions/{rest...}", permAPIToken, s.handleAPIV1VersionStatus)
 	reg.handle("GET", "/api/v1/jobs/{id}", permAPIToken, s.handleAPIV1JobStatus)
+	reg.handle("GET", "/api/v1/status", permAPIToken, s.handleAPIV1Status)
 
 	// N9-13: sysadmin API token management.
 	reg.handle("POST", "/api/admin/tokens/list", permAdmin, s.handleAdminTokensList)
