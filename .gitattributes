@@ -10,3 +10,9 @@ scripts/tests/*.py text eol=lf
 **/testdata/*.golden.* text eol=lf
 # The pre-commit hook is a shell script.
 .githooks/* text eol=lf
+# Windows batch files must reach the field with CRLF line endings:
+# cmd.exe misparses LF-only batch files (rc5 field report: 升级.bat
+# printed garbage and "不是内部或外部命令" on a Chinese Windows). The
+# release zip is packed on Linux, so the checkout itself must be CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
