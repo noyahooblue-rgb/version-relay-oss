@@ -119,6 +119,70 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\version-relay.exe version
 
+      # rc5 field report: the release zip was packed on Linux from an
+      # LF checkout, and cmd.exe misparsed the LF-only 升级.bat on a
+      # code page 936 console (garbage + exit 255, service untouched).
+      # Regression guard: the checked-out .bat files must be pure
+      # CRLF (.gitattributes eol=crlf), an LF copy must fail under
+      # chcp 936, and the CRLF copies must run upgrade + rollback
+      # to success in process mode.
+      - name: Bat EOL regression (LF must fail, CRLF must succeed, chcp 936)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($name in @("升级.bat", "回退.bat")) {
+            $bytes = [IO.File]::ReadAllBytes((Join-Path "scripts" $name))
+            $lf = ($bytes | Where-Object { $_ -eq 10 }).Count
+            $crlf = 0
+            for ($i = 1; $i -lt $bytes.Length; $i++) {
+              if ($bytes[$i] -eq 10 -and $bytes[$i-1] -eq 13) { $crlf++ }
+            }
+            Write-Host "$name checkout bytes=$($bytes.Length) LF=$lf CRLF=$crlf"
+            if ($lf -ne $crlf) { throw "$name checkout is not pure CRLF (LF=$lf CRLF=$crlf)" }
+          }
+          function New-BatFixture($Dir, $Eol, $Port) {
+            New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+            Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe")
+            Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe.new")
+            $yaml = "server:`n  listen: `"127.0.0.1:$Port`"`nstorage:`n  root: `"$Dir\versions`"`n  data_dir: `"$Dir\data`"`n"
+            [IO.File]::WriteAllText((Join-Path $Dir "version-relay.yaml"), $yaml, [Text.UTF8Encoding]::new($false))
+            foreach ($name in @("升级.bat", "回退.bat")) {
+              $text = [IO.File]::ReadAllText((Join-Path "scripts" $name), [Text.UTF8Encoding]::new($false))
+              $text = $text -replace "`r`n", "`n"
+              if ($Eol -eq "CRLF") { $text = $text -replace "`n", "`r`n" }
+              [IO.File]::WriteAllText((Join-Path $Dir $name), $text, [Text.UTF8Encoding]::new($false))
+            }
+          }
+          function Invoke-Bat($Dir, $Name, $ArgLine) {
+            $env:VR_RUN_MODE = "process"
+            $cmd = "chcp 936 >nul & call `"$Dir\$Name`" $ArgLine"
+            $out = & cmd.exe /c $cmd 2>&1
+            $code = $LASTEXITCODE
+            $out | Select-Object -Last 15 | Write-Host
+            Write-Host "$Name ($Dir) exit=$code"
+            return $code
+          }
+          $root = Join-Path $env:RUNNER_TEMP "vr-bat-eol"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          $lfDir = Join-Path $root "lf"
+          New-BatFixture $lfDir "LF" 18798
+          $lfCode = Invoke-Bat $lfDir "升级.bat" ""
+          if ($lfCode -eq 0) { throw "LF 升级.bat unexpectedly succeeded under chcp 936" }
+          $crlfDir = Join-Path $root "crlf"
+          New-BatFixture $crlfDir "CRLF" 18799
+          try {
+            $upCode = Invoke-Bat $crlfDir "升级.bat" ""
+            if ($upCode -ne 0) { throw "CRLF 升级.bat failed with exit $upCode" }
+            $rbCode = Invoke-Bat $crlfDir "回退.bat" "--yes"
+            if ($rbCode -ne 0) { throw "CRLF 回退.bat failed with exit $rbCode" }
+          } finally {
+            $exe = Join-Path $crlfDir "version-relay.exe"
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -ieq "version-relay.exe" -and $_.ExecutablePath -ieq $exe } |
+              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          }
+          Write-Host "bat EOL regression PASS: LF exit=$lfCode, CRLF upgrade+rollback exit=0"
+
       - name: Upload Windows exe for hands-on review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
