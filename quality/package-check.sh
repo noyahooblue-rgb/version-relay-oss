@@ -23,6 +23,14 @@ tmp=$(mktemp -d)
 python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$ZIP" "$tmp" 2>/dev/null
 exe=$(find "$tmp" -name 'version-relay.exe' | head -1)
 
+# Every .bat must be pure CRLF: cmd.exe misparses LF-only batch files
+# (rc5 field report: 升级.bat printed garbage on a code page 936 console).
+while IFS= read -r -d '' bat; do
+  if python3 -c "import sys; b=open(sys.argv[1],'rb').read(); sys.exit(0 if b.count(b'\n')==b.count(b'\r\n') else 1)" "$bat"; then :; else
+    echo "G-H FAIL: ${bat#$tmp/} has LF-only line endings (must be CRLF)"; fail=1
+  fi
+done < <(find "$tmp" -iname '*.bat' -print0)
+
 # Run `version` subcommand against the runnable binary (Windows runs exe directly;
 # Linux CI passes --bin built with the exact same ldflags) and require exact match.
 run_bin=""

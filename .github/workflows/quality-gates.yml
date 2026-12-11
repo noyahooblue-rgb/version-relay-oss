@@ -181,7 +181,7 @@ jobs:
           VER="${TAG#v}"
           mkdir -p /tmp/pkg-stage/docs /tmp/pkg-stage/ops /tmp/pkg-stage/scripts
           cp version-relay.example.yaml /tmp/pkg-stage/
-          cp scripts/升级.bat /tmp/pkg-stage/scripts/
+          cp scripts/升级.bat scripts/回退.bat /tmp/pkg-stage/scripts/
           echo "ok" > /tmp/pkg-stage/docs/README.txt
           echo "ok" > /tmp/pkg-stage/ops/README.txt
           CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VER}" -o /tmp/vr-host-bin .
