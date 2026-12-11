@@ -141,7 +141,7 @@ jobs:
             if ($lf -ne $crlf) { throw "$name checkout is not pure CRLF (LF=$lf CRLF=$crlf)" }
           }
           function New-BatFixture($Dir, $Eol, $Port) {
-            New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+            New-Item -ItemType Directory -Force -Path $Dir, "$Dir\versions", "$Dir\data" | Out-Null
             Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe")
             Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe.new")
             $yaml = "server:`n  listen: '127.0.0.1:$Port'`nstorage:`n  root: '$Dir\versions'`n  data_dir: '$Dir\data'`n"
