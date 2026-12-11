@@ -144,7 +144,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $Dir | Out-Null
             Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe")
             Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe.new")
-            $yaml = "server:`n  listen: `"127.0.0.1:$Port`"`nstorage:`n  root: `"$Dir\versions`"`n  data_dir: `"$Dir\data`"`n"
+            $yaml = "server:`n  listen: '127.0.0.1:$Port'`nstorage:`n  root: '$Dir\versions'`n  data_dir: '$Dir\data'`n"
             [IO.File]::WriteAllText((Join-Path $Dir "version-relay.yaml"), $yaml, [Text.UTF8Encoding]::new($false))
             foreach ($name in @("升级.bat", "回退.bat")) {
               $text = [IO.File]::ReadAllText((Join-Path "scripts" $name), [Text.UTF8Encoding]::new($false))
@@ -155,6 +155,7 @@ jobs:
           }
           function Invoke-Bat($Dir, $Name, $ArgLine) {
             $env:VR_RUN_MODE = "process"
+            $ErrorActionPreference = "Continue"
             $cmd = "chcp 936 >nul & call `"$Dir\$Name`" $ArgLine"
             $out = & cmd.exe /c $cmd 2>&1
             $code = $LASTEXITCODE
