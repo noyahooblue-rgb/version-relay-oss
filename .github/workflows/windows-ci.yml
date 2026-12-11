@@ -161,6 +161,8 @@ jobs:
             $code = $LASTEXITCODE
             $out | Select-Object -Last 15 | Write-Host
             Write-Host "$Name ($Dir) exit=$code"
+            $tail = ($out | Select-Object -Last 6) -join " | "
+            Write-Host "::warning::$Name exit=$code tail: $tail"
             return $code
           }
           $root = Join-Path $env:RUNNER_TEMP "vr-bat-eol"
