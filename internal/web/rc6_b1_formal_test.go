@@ -95,6 +95,20 @@ func TestRC6B1ProductionAndManualRules(t *testing.T) {
 		t.Fatalf("compare Y60 vs Y61 = %d %s", rec.Code, rec.Body.String())
 	}
 
+	// A refused baseline request changes nothing (review P1-1).
+	chain, _ := st.MetaByID(o44)
+	rec = doAuthPOST(t, srv, "/api/diff/baseline", fmt.Sprintf(`{"chain_key":%q,"baseline_id":%q,"target_id":%q}`, chain.ChainKey, y43, o44), ck, csrf)
+	if rec.Code != http.StatusConflict || codeOf(rec.Body.String()) != "diff_formal_only" {
+		t.Fatalf("baseline Y60 for O61 = %d %s, want 409 diff_formal_only", rec.Code, rec.Body.String())
+	}
+	if got := st.ChainBaseline(chain.ChainKey); got != "" {
+		t.Fatal("refused baseline request still saved the chain baseline")
+	}
+	rec = doAuthPOST(t, srv, "/api/diff/baseline", fmt.Sprintf(`{"chain_key":%q,"baseline_id":%q}`, chain.ChainKey, feat), ck, csrf)
+	if rec.Code != http.StatusConflict || codeOf(rec.Body.String()) != "diff_formal_only" {
+		t.Fatalf("feature as chain baseline = %d %s, want 409 diff_formal_only", rec.Code, rec.Body.String())
+	}
+
 	// The snapshot list no longer offers 功能版本.
 	var list struct {
 		Snapshots []struct {

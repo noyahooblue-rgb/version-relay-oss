@@ -131,7 +131,10 @@ func (s *Store) keepReasonsLocked() map[string]string {
 	}
 	// 1. (rc6 B1) 功能版本 are no longer compared: none of their
 	// snapshots is a baseline, so they recycle after the grace period.
-	// 2. formal chains: per sub-version, the newest snapshot of each batch.
+	// 2. formal chains (rc6: the newest 正式版本 of each batch is also
+	// the same-batch baseline of the batch's next one; an earlier one
+	// is not kept once its folder is gone — its reports stay readable,
+	// and keeping every 正式版本 would grow the space without need).: per sub-version, the newest snapshot of each batch.
 	formal := map[string]map[string]SnapshotMeta{}
 	for _, m := range s.state.Snapshots {
 		if !live(m) || m.Unrecognized {

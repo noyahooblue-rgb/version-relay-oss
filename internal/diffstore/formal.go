@@ -94,9 +94,19 @@ func (s *Store) MetaByID(id string) (SnapshotMeta, bool) {
 	return SnapshotMeta{}, false
 }
 
+// ChainBaseline returns the manual baseline saved for a chain ("" if none).
+func (s *Store) ChainBaseline(chainKey string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.ChainBaselines[chainKey]
+}
+
 // CheckManualPair enforces the rc6 manual-comparison rule: two 正式版本
 // of the same sub-version. Baseline uploads (source baseline_upload)
-// keep their own layer type and follow the same rule.
+// keep their own layer type and follow the same rule. Unrecognised
+// version names (no sub-version parsed) stay allowed on purpose: the
+// automatic lines skip them, so a person picking both sides by hand
+// is the only way to compare them.
 func (s *Store) CheckManualPair(oldID, newID string) error {
 	a, ok1 := s.MetaByID(oldID)
 	b, ok2 := s.MetaByID(newID)
@@ -178,6 +188,11 @@ func (s *Store) BuildCard(snap SnapshotMeta) *CardSummary {
 		rep, err := s.Compare(sb.ID, snap.ID, "same_batch")
 		if err != nil {
 			cs.SameBatchError = err.Error()
+			if cs.State == "no_baseline" {
+				// The only line failed: show the failure, not "无基线".
+				cs.State = "failed"
+				cs.Error = "比本批次上一次：" + err.Error()
+			}
 		} else {
 			cs.SameBatchReportID = rep.ID
 			cs.SameBatchAdded = len(rep.Added)

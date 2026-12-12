@@ -259,15 +259,20 @@
   // with the rows instead of waiting for a state change or the
   // 60 s poll.
   var HASH_WEIGHT = 0.2;
+  // The last chunk stops at 99%: 100% means the server has checked and
+  // placed the file (complete() succeeded), not "all bytes sent".
+  var XFER_CAP = 0.99;
   function xferFrac(done, total) {
-    return HASH_WEIGHT + (1 - HASH_WEIGHT) * (total ? done / total : 1);
+    return Math.min(XFER_CAP, HASH_WEIGHT + (1 - HASH_WEIGHT) * (total ? done / total : 1));
   }
+  // One rounding rule for rows, groups and the total.
+  function pctOf(frac) { return Math.floor(frac * 100 + 1e-9); }
   function setProgress(it, frac, reset) {
     if (!(frac >= 0)) frac = 0;
     if (frac > 1) frac = 1;
     if (!reset && it.frac && frac < it.frac) frac = it.frac;
     if (it.prog) it.prog.style.setProperty("--v", String(frac));
-    if (it.pctEl) it.pctEl.textContent = Math.floor(frac * 100) + "%";
+    if (it.pctEl) it.pctEl.textContent = pctOf(frac) + "%";
     it.frac = frac;
     scheduleHead();
   }
@@ -425,7 +430,7 @@
     var barEl = gel.querySelector(".qgroup-head .prog > i");
     var frac = total ? doneB / total : (state === "done" ? 1 : 0);
     if (barEl) barEl.style.setProperty("--v", String(frac));
-    if (pctEl) pctEl.textContent = Math.floor(frac * 100 + 1e-9) + "%";
+    if (pctEl) pctEl.textContent = pctOf(frac) + "%";
     var bits = [];
     if (byState.done) bits.push("已完成 " + byState.done);
     if (byState.blocked) bits.push("已拦截 " + byState.blocked);
@@ -474,7 +479,8 @@
     drawer.querySelector("#ud-line2").innerHTML = l2.join(" · ") || esc(empty);
     var totalBytes = items.reduce(function (a, it) { return a + it.file.size; }, 0);
     var doneBytes = items.reduce(function (a, it) { return a + it.file.size * (it.frac || 0); }, 0);
-    var pct = totalBytes ? Math.floor(doneBytes / totalBytes * 100 + 1e-9) : 0;
+    var allDone = items.length && items.every(function (it) { return it.state === "done"; });
+    var pct = totalBytes ? pctOf(doneBytes / totalBytes) : (allDone ? 100 : 0);
     drawer.querySelector("#ud-line3").textContent =
       items.length ? "总进度 " + pct + "% · 已完成 " + c.done + "/" + c.total : "";
     var ring = document.getElementById("ud-ring");
@@ -868,7 +874,7 @@
       }
       shaP = hashFile(file, function (frac) {
         setProgress(it, frac * HASH_WEIGHT);
-        if (!it.cancelled) setStage(it, "算摘要 " + Math.floor(frac * 100) + "%");
+        if (!it.cancelled) setStage(it, "算摘要 " + pctOf(frac) + "%");
       }, it);
     }
     return shaP

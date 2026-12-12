@@ -366,18 +366,31 @@ func (s *Server) handleDiffBaseline(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
+	// rc6 B1 (Gemini review P1-1): check the pair BEFORE the baseline
+	// is persisted, so a refused request changes nothing.
+	pair := req.BaselineID != "" && req.TargetID != "" && req.BaselineID != req.TargetID
+	if pair {
+		if err := s.diffs.CheckManualPair(req.BaselineID, req.TargetID); err != nil {
+			if errors.Is(err, diffstore.ErrSnapshotNotFound) {
+				writeJSONError(w, http.StatusNotFound, "所选快照不存在")
+				return
+			}
+			writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
+			return
+		}
+	}
 	if req.ChainKey != "" {
 		if err := s.diffs.SetChainBaseline(req.ChainKey, req.BaselineID); err != nil {
+			if errors.Is(err, diffstore.ErrFeatureNoDiff) {
+				writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
+				return
+			}
 			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
 			return
 		}
 	}
 	var rep *diffstore.Report
-	if req.BaselineID != "" && req.TargetID != "" && req.BaselineID != req.TargetID {
-		if err := s.diffs.CheckManualPair(req.BaselineID, req.TargetID); err != nil {
-			writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
-			return
-		}
+	if pair {
 		r2, err := s.diffs.Compare(req.BaselineID, req.TargetID, "chain")
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))

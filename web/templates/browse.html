@@ -319,7 +319,7 @@
         {{if and $.DiffEnabled .Diff}}
           {{/* rc6 B1: a 正式版本 shows the same-batch line (if any) and the cross-batch line. */}}
           {{if eq .Diff.State "ready"}}
-          {{if .Diff.SameBatchReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="{{if gt .Diff.SameBatchSQL 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.SameBatchReportID}}">{{.Diff.SameBatchSummary}}</a>{{end}}
+          {{if .Diff.SameBatchReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="{{if gt .Diff.SameBatchSQL 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.SameBatchReportID}}">{{.Diff.SameBatchSummary}}</a>{{else if .Diff.SameBatchError}}<div class="vf-diff-bar is-error" data-diff-state="failed" data-diff-line="same_batch">比本批次上一次失败：{{.Diff.SameBatchError}}</div>{{end}}
           {{if .Diff.ReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="cross_batch" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比上批次：无变化{{end}}</a>
           {{else}}<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">比上批次：无基线，可手动选</a>{{end}}
           {{else if eq .Diff.State "no_baseline"}}
