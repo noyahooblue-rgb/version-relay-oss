@@ -129,9 +129,8 @@ func (s *Store) keepReasonsLocked() map[string]string {
 			}
 		}
 	}
-	// 1. feature chains: the newest build per batch + sub-version.
-	keys := s.buildKeysLocked()
-	feat := map[string]SnapshotMeta{}
+	// 1. (rc6 B1) 功能版本 are no longer compared: none of their
+	// snapshots is a baseline, so they recycle after the grace period.
 	// 2. formal chains: per sub-version, the newest snapshot of each batch.
 	formal := map[string]map[string]SnapshotMeta{}
 	for _, m := range s.state.Snapshots {
@@ -139,12 +138,7 @@ func (s *Store) keepReasonsLocked() map[string]string {
 			continue
 		}
 		switch m.LayerType {
-		case "功能版本":
-			k := m.Batch + "|" + subKey(m)
-			if cur, ok := feat[k]; !ok || keys[cur.VersionRel].less(keys[m.VersionRel]) {
-				feat[k] = m
-			}
-		case "正式版本":
+		case LayerFormal:
 			k := subKey(m)
 			if formal[k] == nil {
 				formal[k] = map[string]SnapshotMeta{}
@@ -153,9 +147,6 @@ func (s *Store) keepReasonsLocked() map[string]string {
 				formal[k][m.Batch] = m
 			}
 		}
-	}
-	for _, m := range feat {
-		add(m.ID, "功能版本链最新（下一个功能版本的基线）")
 	}
 	for _, perBatch := range formal {
 		list := make([]SnapshotMeta, 0, len(perBatch))
@@ -173,7 +164,7 @@ func (s *Store) keepReasonsLocked() map[string]string {
 	// 5. the version folder is still there.
 	if s.folderExists != nil {
 		for _, m := range s.state.Snapshots {
-			if live(m) && s.folderExists(m.VersionRel) {
+			if live(m) && m.LayerType != LayerFeature && s.folderExists(m.VersionRel) {
 				add(m.ID, "版本文件夹仍在")
 			}
 		}

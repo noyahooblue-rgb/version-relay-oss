@@ -963,6 +963,7 @@ type browseData struct {
 	TransitionCount  int
 	PkgBrowseEnabled bool
 	DiffEnabled      bool
+	DiffCompare      bool // rc6 B1: DiffEnabled and not a 功能版本 layer
 	LatestChains     []ChainLatestSummary
 	SQLListEnabled   bool
 	// M3 seal presentation (§3.1 badge, §6): the governing version's
@@ -1126,6 +1127,8 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	data.PkgBrowseEnabled = s.accessPolicy.FeatureEnabled(access.FeaturePkgBrowse)
 	data.DiffEnabled = s.canReadFeature(r, access.FeatureDiff)
+	// rc6 B1: 功能版本 are not compared — no 「与…比对」 on their cards.
+	data.DiffCompare = data.DiffEnabled && !diffstore.IsFeatureLayerRel(data.LayerRel)
 	if data.Depth == 0 {
 		data.LatestChains = s.LatestChains()
 	}
@@ -1200,13 +1203,18 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 				if data.DiffEnabled && s.diffs != nil {
 					if cs, ok := s.diffs.GetCardSummary(childRel); ok {
 						if !data.SQLListEnabled {
-							if cs.State == "ready" {
-								cs.SummaryText = fmt.Sprintf("比上一版：新增 %d、修改 %d、删除 %d 个文件",
-									cs.AddedCount, cs.ModifiedCount, cs.DeletedCount)
+							if cs.State == "ready" && cs.ReportID != "" {
+								cs.SummaryText = diffstore.CardLine(cs.BaselineLabel, cs.AddedCount, cs.ModifiedCount, cs.DeletedCount, 0, false)
+							}
+							if cs.SameBatchReportID != "" {
+								cs.SameBatchSummary = diffstore.CardLine(cs.SameBatchLabel, cs.SameBatchAdded, cs.SameBatchModified, cs.SameBatchDeleted, 0, false)
 							}
 							cs.SQLChangeCount = 0
+							cs.SameBatchSQL = 0
 						}
-						row.Diff = cs
+						if !diffstore.IsFeatureVersionRel(childRel) { // rc6 B1: no 功能版本 conclusions
+							row.Diff = cs
+						}
 					}
 				}
 			}

@@ -72,6 +72,10 @@ var errorCodes = map[string]errorCodeInfo{
 	"remote_not_empty": {http.StatusConflict, "版本已发布到 JFrog，目标下仍有文件，须人先在 JFrog 上手工删除"},
 	"remote_unknown":   {http.StatusConflict, "暂时无法确认 JFrog 上该版本是否已清空"},
 
+	// rc6 B1: only 正式版本 are compared or marked 已上生产.
+	"production_feature": {http.StatusConflict, "功能版本不能标已上生产"},
+	"diff_formal_only":   {http.StatusConflict, "只能比对同一子版本的正式版本"},
+
 	// Audit viewer (S8-2).
 	"audit_range_too_long": {http.StatusBadRequest, "审计查询时间范围超过最长 90 天"},
 }

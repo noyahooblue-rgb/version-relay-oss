@@ -14,7 +14,7 @@ import (
 func TestRC5B3RetentionInAPI(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
-	layer := "DEMO-PROJ/DEMO-B3R/功能版本"
+	layer := "DEMO-PROJ/DEMO-B3R/正式版本" // rc6: only 正式版本 compare
 	var rels []string
 	for _, v := range []string{"DEMO-G-APP_V01.1Y_B44.01", "DEMO-G-APP_V01.1Y_B44.02"} {
 		rel := layer + "/" + v
@@ -49,7 +49,7 @@ func TestRC5B3RetentionInAPI(t *testing.T) {
 	if len(list.Snapshots) != 1 || list.Snapshots[0].VersionRel != rels[1] || list.Snapshots[0].RetainState != "keep" || list.Snapshots[0].RetainReason == "" {
 		t.Fatalf("snapshot list after recycling = %+v, want only B44.02 kept with a reason", list.Snapshots)
 	}
-	body := doAuthGET(t, srv, "/api/diff/report?id="+cs.ReportID, ck, "").Body.String()
+	body := doAuthGET(t, srv, "/api/diff/report?id="+cs.SameBatchReportID, ck, "").Body.String()
 	if !strings.Contains(body, `"snapshot_recycled":true`) {
 		t.Fatalf("report API does not flag the recycled snapshot: %.300s", body)
 	}
