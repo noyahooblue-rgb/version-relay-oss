@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const b3Layer = "DEMO-PROJ/DEMO-BATCH/功能版本/"
+const b3Layer = "DEMO-PROJ/DEMO-BATCH/正式版本/" // rc6: only 正式版本 compare
 
 func b3Store(t *testing.T) *Store {
 	t.Helper()
@@ -125,16 +125,25 @@ func TestRC5B3ChangeOrRulesMeanNewSnapshot(t *testing.T) {
 	}
 }
 
-// §2.3-7: B44.10 follows B44.9 (build order, not capture order).
-func TestRC5B3BuildNumberOrdering(t *testing.T) {
+// rc6 B1 (replaces §2.3-7 build ordering): a 功能版本 has no baseline
+// at all, whatever builds exist in its batch.
+func TestRC6B1FeatureHasNoBaseline(t *testing.T) {
 	s := b3Store(t)
-	b10, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.10", b3Dir(t, map[string]string{"a.txt": "10"}))
-	b9, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.9", b3Dir(t, map[string]string{"a.txt": "9"}))
-	if prev, ok := s.FindPreviousInChain(b10.Meta); !ok || prev.ID != b9.Meta.ID {
-		t.Fatalf("baseline of B44.10 = %+v (ok=%v), want B44.9", prev.VersionName, ok)
-	}
-	if prev, ok := s.FindPreviousInChain(b9.Meta); ok {
-		t.Fatalf("B44.9 has baseline %s, want none (it is the earliest build)", prev.VersionName)
+	feat := "DEMO-PROJ/DEMO-BATCH/功能版本/"
+	for _, v := range []string{"DEMO-G-APP_V01.1Y_B44.9", "DEMO-G-APP_V01.1Y_B44.10"} {
+		snap, err := s.CaptureFolder(feat+v, b3Dir(t, map[string]string{"a.txt": v}), "seal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prev, ok := s.FindPreviousInChain(snap.Meta); ok {
+			t.Fatalf("%s has baseline %s, want none", v, prev.VersionName)
+		}
+		if prev, ok := s.FindPrevFormalInBatch(snap.Meta); ok {
+			t.Fatalf("%s has a same-batch baseline %s, want none", v, prev.VersionName)
+		}
+		if cs := s.BuildCard(snap.Meta); cs != nil {
+			t.Fatalf("%s got a card %+v, want none", v, cs)
+		}
 	}
 }
 
@@ -153,7 +162,8 @@ func TestRC5B3RuleReshootKeepsVersionBaseline(t *testing.T) {
 	if reused {
 		t.Fatal("rule change reused")
 	}
-	if prev, ok := s.FindPreviousInChain(re.Meta); !ok || prev.ID != b1.Meta.ID {
+	// rc6: the previous 正式版本 of the batch is the same-batch line.
+	if prev, ok := s.FindPrevFormalInBatch(re.Meta); !ok || prev.ID != b1.Meta.ID {
 		t.Fatalf("baseline after a rule reshoot = %s, want B44.01", prev.VersionName)
 	}
 }

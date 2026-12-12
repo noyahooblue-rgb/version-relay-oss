@@ -317,8 +317,11 @@
         {{/* 主要文件（最大的 3 个，名称 + 大小）：0.8.3 第三批 #12 起有此块，数据原走免登录 GET /api/list 逐卡填充；0.8.4 第 3 项改用服务端 preview_files，渲染时内嵌 data-preview-files，app.js 只渲染、不再请求；文件夹没有文件时不带该属性，整块不显示。 */}}
         <ul class="vf-files"{{if .PreviewJSON}} data-preview-files="{{.PreviewJSON}}"{{end}} aria-label="{{.Name}} 的主要文件" hidden></ul>
         {{if and $.DiffEnabled .Diff}}
+          {{/* rc6 B1: a 正式版本 shows the same-batch line (if any) and the cross-batch line. */}}
           {{if eq .Diff.State "ready"}}
-          <a class="vf-diff-bar" data-diff-state="ready" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比上一版：无变化{{end}}</a>
+          {{if .Diff.SameBatchReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="{{if gt .Diff.SameBatchSQL 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.SameBatchReportID}}">{{.Diff.SameBatchSummary}}</a>{{else if .Diff.SameBatchError}}<div class="vf-diff-bar is-error" data-diff-state="failed" data-diff-line="same_batch">比本批次上一次失败：{{.Diff.SameBatchError}}</div>{{end}}
+          {{if .Diff.ReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="cross_batch" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比上批次：无变化{{end}}</a>
+          {{else}}<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">比上批次：无基线，可手动选</a>{{end}}
           {{else if eq .Diff.State "no_baseline"}}
           <a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">首个版本，无基线（可在比对页选基线）</a>
           {{else if eq .Diff.State "pending"}}
@@ -330,7 +333,7 @@
         <footer>
           <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
           <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.DiffEnabled}}<a class="btn btn-sm btn-ghost" href="/diff?target={{$.LayerRel}}/{{.Name}}">与…比对</a>{{end}}
+          {{if $.DiffCompare}}<a class="btn btn-sm btn-ghost" href="/diff?target={{$.LayerRel}}/{{.Name}}">与…比对</a>{{end}}
           <button type="button" class="btn btn-sm btn-ghost btn-icon push-right" data-copy-href="{{.Href}}" aria-label="复制 {{.Name}} 的链接" data-tip="复制链接"><svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg></button>
         </footer>
       </article>

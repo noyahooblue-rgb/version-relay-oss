@@ -1,4 +1,4 @@
-"""Seed two feature versions for quality/rc5-batch4.mjs (all fictional).
+"""Seed two formal versions (rc6: only 正式版本 compare) for quality/rc5-batch4.mjs (all fictional).
 
 Usage: python3 quality/rc5-batch4-seed.py <storage-root>
 """
@@ -16,7 +16,7 @@ MAPPER = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 root = sys.argv[1]
-layer = os.path.join(root, "DEMO-PROJ", "DEMO-BATCH4", "功能版本")
+layer = os.path.join(root, "DEMO-PROJ", "DEMO-BATCH4", "正式版本")
 for build, extra, cond, ddl in (("B44.01", "", "status != null", ""), ("B44.02", ", currency", "status != null and status != ''", ", v INT")):
     d = os.path.join(layer, "DEMO-G-APP_V01.1Y_" + build)
     os.makedirs(d, exist_ok=True)

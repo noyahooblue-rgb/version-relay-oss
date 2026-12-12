@@ -251,10 +251,41 @@
     it.capText = text;
   }
   function setStage(it, text) { if (it.stageEl) it.stageEl.textContent = text; }
-  function setProgress(it, frac) {
+  // rc6 B1: one progress number per file. Hashing owns the
+  // first HASH_WEIGHT, the transfer the rest (xferFrac). Within
+  // one attempt the number only grows; a retry starts over with
+  // `reset`. Every change schedules a head repaint (<= 4/s), so
+  // the queue's total — sum(size x frac) / sum(size) — moves
+  // with the rows instead of waiting for a state change or the
+  // 60 s poll.
+  var HASH_WEIGHT = 0.2;
+  // The last chunk stops at 99%: 100% means the server has checked and
+  // placed the file (complete() succeeded), not "all bytes sent".
+  var XFER_CAP = 0.99;
+  function xferFrac(done, total) {
+    return Math.min(XFER_CAP, HASH_WEIGHT + (1 - HASH_WEIGHT) * (total ? done / total : 1));
+  }
+  // One rounding rule for rows, groups and the total.
+  function pctOf(frac) { return Math.floor(frac * 100 + 1e-9); }
+  function setProgress(it, frac, reset) {
+    if (!(frac >= 0)) frac = 0;
+    if (frac > 1) frac = 1;
+    if (!reset && it.frac && frac < it.frac) frac = it.frac;
     if (it.prog) it.prog.style.setProperty("--v", String(frac));
-    if (it.pctEl) it.pctEl.textContent = Math.round(frac * 100) + "%";
+    if (it.pctEl) it.pctEl.textContent = pctOf(frac) + "%";
     it.frac = frac;
+    scheduleHead();
+  }
+  var HEAD_MIN_MS = 250;
+  var headTimer = null, headLast = 0;
+  function scheduleHead() {
+    if (headTimer) return;
+    var wait = Math.max(0, HEAD_MIN_MS - (Date.now() - headLast));
+    headTimer = setTimeout(function () {
+      headTimer = null;
+      headLast = Date.now();
+      renderHead();
+    }, wait);
   }
   // Q1 row actions, one set per state; rebuilt only when the
   // state changes so keyboard focus is not thrown away.
@@ -399,7 +430,7 @@
     var barEl = gel.querySelector(".qgroup-head .prog > i");
     var frac = total ? doneB / total : (state === "done" ? 1 : 0);
     if (barEl) barEl.style.setProperty("--v", String(frac));
-    if (pctEl) pctEl.textContent = Math.round(frac * 100) + "%";
+    if (pctEl) pctEl.textContent = pctOf(frac) + "%";
     var bits = [];
     if (byState.done) bits.push("已完成 " + byState.done);
     if (byState.blocked) bits.push("已拦截 " + byState.blocked);
@@ -448,7 +479,8 @@
     drawer.querySelector("#ud-line2").innerHTML = l2.join(" · ") || esc(empty);
     var totalBytes = items.reduce(function (a, it) { return a + it.file.size; }, 0);
     var doneBytes = items.reduce(function (a, it) { return a + it.file.size * (it.frac || 0); }, 0);
-    var pct = totalBytes ? Math.round(doneBytes / totalBytes * 100) : 0;
+    var allDone = items.length && items.every(function (it) { return it.state === "done"; });
+    var pct = totalBytes ? pctOf(doneBytes / totalBytes) : (allDone ? 100 : 0);
     drawer.querySelector("#ud-line3").textContent =
       items.length ? "总进度 " + pct + "% · 已完成 " + c.done + "/" + c.total : "";
     var ring = document.getElementById("ud-ring");
@@ -492,7 +524,7 @@
     it.cancelled = false;
     it.reReserveTried = false;
     it.resumeId = ""; // the failed attempt's session was aborted
-    setProgress(it, 0);
+    setProgress(it, 0, true);
     setCap(it, "idle", "排队中");
     setStage(it, "重试：重新预留空间…");
     renderHead();
@@ -738,7 +770,8 @@
         if (meta.bitmap.charAt(i) !== "1") missing.push(i);
       }
       var done = meta.received;
-      setProgress(it, meta.total_chunks ? done / meta.total_chunks : 1);
+      setProgress(it, xferFrac(done, meta.total_chunks));
+      setStage(it, "上传中 " + done + "/" + meta.total_chunks + " 块");
       var chain = Promise.resolve();
       missing.forEach(function (index) {
         chain = chain.then(function () {
@@ -751,7 +784,7 @@
             body: blob
           }).then(function (m) {
             done = m.received;
-            setProgress(it, m.total_chunks ? done / m.total_chunks : 1);
+            setProgress(it, xferFrac(done, m.total_chunks));
             if (!it.cancelled) setStage(it, "上传中 " + done + "/" + m.total_chunks + " 块");
           });
         });
@@ -839,7 +872,10 @@
           }
         }, 20000);
       }
-      shaP = hashFile(file, function (frac) { setProgress(it, frac * 0.2); }, it);
+      shaP = hashFile(file, function (frac) {
+        setProgress(it, frac * HASH_WEIGHT);
+        if (!it.cancelled) setStage(it, "算摘要 " + pctOf(frac) + "%");
+      }, it);
     }
     return shaP
       .then(function (sha) {
@@ -907,7 +943,7 @@
       })
       .then(function () {
         guard();
-        setStage(it, "校验并落位…");
+        setStage(it, "服务器校验中…");
         return complete(!!it.overwrite);
       })
       .catch(function (err) {

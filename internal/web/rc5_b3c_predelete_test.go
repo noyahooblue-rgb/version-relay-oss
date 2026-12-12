@@ -64,12 +64,12 @@ func TestRC5B3cPreDeleteAllEntrances(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
 	v := "DEMO-G-APP_V01.1Y_B44.01"
-	vDel := b3cVer(t, root, "DEMO-P1/DEMO-D1/功能版本/"+v, "d1")
-	vFS := b3cVer(t, root, "DEMO-P1/DEMO-D2/功能版本/"+v, "d2")
+	vDel := b3cVer(t, root, "DEMO-P1/DEMO-D1/正式版本/"+v, "d1")
+	vFS := b3cVer(t, root, "DEMO-P1/DEMO-D2/正式版本/"+v, "d2")
 	_ = os.WriteFile(filepath.Join(root, filepath.FromSlash(vFS), "b.txt"), []byte("x"), 0o644)
-	vLayer := b3cVer(t, root, "DEMO-P1/DEMO-D3/功能版本/"+v, "d3")
-	vBatch := b3cVer(t, root, "DEMO-P1/DEMO-D4/功能版本/"+v, "d4")
-	vProj := b3cVer(t, root, "DEMO-P5/DEMO-D5/功能版本/"+v, "d5")
+	vLayer := b3cVer(t, root, "DEMO-P1/DEMO-D3/正式版本/"+v, "d3")
+	vBatch := b3cVer(t, root, "DEMO-P1/DEMO-D4/正式版本/"+v, "d4")
+	vProj := b3cVer(t, root, "DEMO-P5/DEMO-D5/正式版本/"+v, "d5")
 
 	b3cDeleteVersion(t, srv, vDel, ck, csrf)
 	// /api/fs/delete never moves a version folder (or anything above
@@ -81,7 +81,7 @@ func TestRC5B3cPreDeleteAllEntrances(t *testing.T) {
 		}
 	}
 	b3cMustPost(t, srv, "/api/fs/delete", fmt.Sprintf(`{"path":%q}`, vFS+"/b.txt"), ck, csrf)
-	b3cMustPost(t, srv, "/api/space/delete-layer", `{"path":"DEMO-P1/DEMO-D3/功能版本","confirm":"功能版本"}`, ck, csrf)
+	b3cMustPost(t, srv, "/api/space/delete-layer", `{"path":"DEMO-P1/DEMO-D3/正式版本","confirm":"正式版本"}`, ck, csrf)
 	b3cMustPost(t, srv, "/api/space/delete-batches", `{"batches":["DEMO-P1/DEMO-D4"],"confirm":"DEMO-D4"}`, ck, csrf)
 	b3cMustPost(t, srv, "/api/space/delete-project", `{"path":"DEMO-P5","confirm":"DEMO-P5"}`, ck, csrf)
 
@@ -109,7 +109,7 @@ func TestRC5B3cPreDeleteAllEntrances(t *testing.T) {
 func TestRC5B3cFieldSequence(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
-	layer := "DEMO-P1/DEMO-B44/功能版本"
+	layer := "DEMO-P1/DEMO-B44/正式版本"
 	v1 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.01", "one")
 	b3cDeleteVersion(t, srv, v1, ck, csrf)
 	srv.processPendingCaptures()
@@ -120,7 +120,7 @@ func TestRC5B3cFieldSequence(t *testing.T) {
 	v2 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.02", "two")
 	srv.captureAndDiffVersionFolder(v2, filepath.Join(root, filepath.FromSlash(v2)))
 	cs := waitForCardReady(t, srv, v2)
-	if cs.BaselineID != pre[0].ID || cs.ReportID == "" {
+	if cs.SameBatchBaselineID != pre[0].ID || cs.SameBatchReportID == "" {
 		t.Fatalf("B44.02 card %+v, want a report against B44.01's pre_delete snapshot", cs)
 	}
 
@@ -141,7 +141,7 @@ func TestRC5B3cFieldSequence(t *testing.T) {
 func TestRC5B3cTrashBusy(t *testing.T) {
 	srv, root, dataDir := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
-	v1 := b3cVer(t, root, "DEMO-P1/DEMO-B1/功能版本/DEMO-G-APP_V01.1Y_B44.01", "one")
+	v1 := b3cVer(t, root, "DEMO-P1/DEMO-B1/正式版本/DEMO-G-APP_V01.1Y_B44.01", "one")
 	b3cDeleteVersion(t, srv, v1, ck, csrf)
 	pend := srv.DiffStore().PendingCaptures()
 	if len(pend) != 1 {
@@ -168,7 +168,7 @@ func TestRC5B3cTrashBusy(t *testing.T) {
 	old := preDeleteCapture
 	preDeleteCapture = func(*Server, string, string) error { return errors.New("DEMO-injected") }
 	t.Cleanup(func() { preDeleteCapture = old })
-	v2 := b3cVer(t, root, "DEMO-P1/DEMO-B2/功能版本/DEMO-G-APP_V01.1Y_B44.01", "two")
+	v2 := b3cVer(t, root, "DEMO-P1/DEMO-B2/正式版本/DEMO-G-APP_V01.1Y_B44.01", "two")
 	b3cDeleteVersion(t, srv, v2, ck, csrf)
 	for i := 0; i < diffstore.PendingMaxAttempts; i++ {
 		if len(srv.DiffStore().PendingCaptures()) != 1 {
@@ -202,7 +202,7 @@ func TestRC5B3cTrashBusy(t *testing.T) {
 func TestRC5B3cRestoreCapture(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
-	layer := "DEMO-P1/DEMO-B44/功能版本"
+	layer := "DEMO-P1/DEMO-B44/正式版本"
 	v1 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.01", "one")
 	v2 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.02", "two")
 	for _, v := range []string{v1, v2} {

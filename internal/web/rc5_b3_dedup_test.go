@@ -20,7 +20,7 @@ import (
 func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, _ := loginAdminForTest(t, srv)
-	layer := "DEMO-PROJ/DEMO-B3/功能版本"
+	layer := "DEMO-PROJ/DEMO-B3/正式版本" // rc6: only 正式版本 compare
 	mk := func(ver, body string) string {
 		rel := layer + "/" + ver
 		d := filepath.Join(root, filepath.FromSlash(rel))
@@ -42,7 +42,7 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	seal()
 	c1 := waitForCardReady(t, srv, v1)
 	c2 := waitForCardReady(t, srv, v2)
-	if c2.ReportID == "" || c2.BaselineID != c1.SnapshotID {
+	if c2.SameBatchReportID == "" || c2.SameBatchBaselineID != c1.SnapshotID {
 		t.Fatalf("first seal: B44.02 card %+v, want a report against B44.01", c2)
 	}
 
@@ -53,8 +53,8 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	seal()
 	c3 := waitForCardReady(t, srv, v3)
 	time.Sleep(200 * time.Millisecond) // let any (wrong) re-capture of v1/v2 land
-	if c3.BaselineID != c2.SnapshotID {
-		t.Fatalf("B44.03 baseline %s, want B44.02's snapshot %s", c3.BaselineID, c2.SnapshotID)
+	if c3.SameBatchBaselineID != c2.SnapshotID {
+		t.Fatalf("B44.03 baseline %s, want B44.02's snapshot %s", c3.SameBatchBaselineID, c2.SnapshotID)
 	}
 	for _, v := range []struct {
 		rel  string
@@ -70,7 +70,7 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 			t.Errorf("%s: %d snapshots after an unchanged reseal, want 1", v.rel, n)
 		}
 		now, _ := srv.DiffStore().GetCardSummary(v.rel)
-		if now.SnapshotID != v.card.SnapshotID || now.ReportID != v.card.ReportID {
+		if now.SnapshotID != v.card.SnapshotID || now.SameBatchReportID != v.card.SameBatchReportID {
 			t.Errorf("%s: card changed by an unchanged reseal: %+v -> %+v", v.rel, v.card, now)
 		}
 	}
@@ -107,8 +107,10 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 		if s.Superseded {
 			t.Errorf("default list includes superseded %s", s.ID)
 		}
-		if s.VersionRel == v3 && s.DefaultBaselineID != c2b.SnapshotID {
-			t.Errorf("B44.03 default_baseline_id = %q, want current B44.02 %s", s.DefaultBaselineID, c2b.SnapshotID)
+		// rc6: the re-sealed B44.02 is now this batch's newest; its
+		// default baseline is the previous 正式版本 sealed, B44.03.
+		if s.VersionRel == v2 && s.DefaultBaselineID != c3.SnapshotID {
+			t.Errorf("B44.02 default_baseline_id = %q, want B44.03 %s", s.DefaultBaselineID, c3.SnapshotID)
 		}
 	}
 	for rel, n := range seen {
@@ -126,7 +128,7 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 // the same version name.
 func TestRC5B3SameNameCardText(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
-	layer := "DEMO-PROJ/DEMO-B3S/功能版本"
+	layer := "DEMO-PROJ/DEMO-B3S/正式版本"
 	rel := layer + "/DEMO-G-APP_V01.1Y_B44.01"
 	d := filepath.Join(root, filepath.FromSlash(rel))
 	_ = os.MkdirAll(d, 0o755)

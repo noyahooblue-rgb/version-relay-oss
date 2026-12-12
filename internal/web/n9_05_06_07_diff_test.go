@@ -172,7 +172,7 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 	srv, root, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)
 
-	layerRel := "DEMO-PROJ/DEMO-BATCH/功能版本"
+	layerRel := "DEMO-PROJ/DEMO-BATCH/正式版本" // rc6: only 正式版本 compare
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRel))
 	if err := os.MkdirAll(layerAbs, 0o755); err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 	expAdded, expDeleted, expModified := parseExpectedDiffFile(t, mdPath)
 
 	// Capture B44.10 first (old), then B44.01 (new) on the same feature chain (v1.6: same batch + same subversion).
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
+	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)
@@ -427,7 +427,7 @@ func TestN9_06_SQLChangeListAllSourcesAndNormalization(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, _ := loginAdminForTest(t, srv)
 
-	layerRel := "DEMO-PROJ/DEMO-BATCH/功能版本"
+	layerRel := "DEMO-PROJ/DEMO-BATCH/正式版本" // rc6: only 正式版本 compare
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRel))
 	_ = os.MkdirAll(layerAbs, 0o755)
 	oldDir, newDir, _ := generateBothSampleVersions(t, layerAbs)
@@ -436,7 +436,7 @@ func TestN9_06_SQLChangeListAllSourcesAndNormalization(t *testing.T) {
 	// than the "new" B44.01 to stay its baseline.
 	oldDir = renameSampleOld(t, oldDir)
 
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
+	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)
@@ -470,7 +470,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, _ := loginAdminForTest(t, srv)
 
-	layerRel := "DEMO-PROJ/DEMO-BATCH/功能版本"
+	layerRel := "DEMO-PROJ/DEMO-BATCH/正式版本" // rc6: only 正式版本 compare
 	layerAbs := filepath.Join(root, filepath.FromSlash(layerRel))
 	_ = os.MkdirAll(layerAbs, 0o755)
 	oldDir, newDir, _ := generateBothSampleVersions(t, layerAbs)
@@ -479,7 +479,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	// than the "new" B44.01 to stay its baseline.
 	oldDir = renameSampleOld(t, oldDir)
 
-	oldRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.00"
+	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
 	srv.captureAndDiffVersionFolder(oldRel, oldDir)
 	srv.captureAndDiffVersionFolder(newRel, newDir)
@@ -490,7 +490,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	if cs.AddedCount != 7 || cs.ModifiedCount != 8 || cs.DeletedCount != 5 || cs.SQLChangeCount != 1 {
 		t.Fatalf("N9-07 ① card counts mismatch: %+v", cs)
 	}
-	wantText := "比上一版：新增 7、修改 8、删除 5 个文件；SQL 变化 1 条"
+	wantText := "比上批次 DEMO-BATCH0：新增 7、修改 8、删除 5 个文件；SQL 变化 1 条"
 	if cs.SummaryText != wantText {
 		t.Fatalf("N9-07 ① card text = %q, want %q", cs.SummaryText, wantText)
 	}
@@ -501,7 +501,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	if anonCards.Code != http.StatusUnauthorized {
 		t.Fatalf("N9-07 ③ anonymous /api/diff/cards = %d, want 401", anonCards.Code)
 	}
-	anonBrowse := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("功能版本"), nil, "198.51.100.9:12345")
+	anonBrowse := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("正式版本"), nil, "198.51.100.9:12345")
 	if strings.Contains(anonBrowse.Body.String(), "vf-diff-bar") {
 		t.Fatal("N9-07 ③ anonymous outside dev CIDR must NOT see version card diff summary by default")
 	}
@@ -516,7 +516,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	if devCards.Code != http.StatusOK || !strings.Contains(devCards.Body.String(), wantText) {
 		t.Fatalf("N9-07 ③ dev CIDR /api/diff/cards = %d: %s", devCards.Code, devCards.Body.String())
 	}
-	devBrowse := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("功能版本"), nil, "198.19.5.42:12345")
+	devBrowse := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("正式版本"), nil, "198.19.5.42:12345")
 	if !strings.Contains(devBrowse.Body.String(), `data-sql-change="1"`) || !strings.Contains(devBrowse.Body.String(), wantText) {
 		t.Fatalf("N9-07 ②/③ dev CIDR browse card missing highlighted SQL>0 diff bar")
 	}
@@ -537,7 +537,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 		SQLChangeCount: 0,
 		SummaryText:    diffstore.FormatCardSummary(0, 1, 0, 0),
 	})
-	devBrowse2 := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("功能版本"), nil, "198.19.5.42:12345")
+	devBrowse2 := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("正式版本"), nil, "198.19.5.42:12345")
 	if !strings.Contains(devBrowse2.Body.String(), `data-sql-change="0"`) {
 		t.Fatalf("N9-07 ② missing calm data-sql-change=\"0\" state for SQL==0 card")
 	}

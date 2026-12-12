@@ -115,7 +115,7 @@ func TestRC4_FormalBaselineCrossBatchAndMultipleSameBatch(t *testing.T) {
 	}
 }
 
-func TestRC4_FeatureBaselineSameBatchSameSubVersion(t *testing.T) {
+func TestRC4_FeatureHasNoBaseline(t *testing.T) {
 	st, err := Open(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -133,12 +133,11 @@ func TestRC4_FeatureBaselineSameBatchSameSubVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prev, ok := st.FindPreviousInChain(f1o.Meta); ok {
-		t.Fatalf("feature 1O must not compare against 1Y, got %+v", prev)
-	}
-	prev, ok := st.FindPreviousInChain(f2y.Meta)
-	if !ok || prev.ID != f1y.Meta.ID {
-		t.Fatalf("feature 1Y #2 baseline = %+v (ok=%v), want f1y (%s)", prev, ok, f1y.Meta.ID)
+	// rc6 B1 (user 12-12): 功能版本 are no longer compared at all.
+	for _, f := range []*Snapshot{f1y, f1o, f2y} {
+		if prev, ok := st.FindPreviousInChain(f.Meta); ok {
+			t.Fatalf("feature %s must have no baseline, got %s", f.Meta.VersionName, prev.VersionName)
+		}
 	}
 }
 
