@@ -87,7 +87,7 @@ func trashRace(args []string) error {
 	data := filepath.Join(*work, "data")
 	var rels []string
 	for i := 0; i < *nVer; i++ {
-		rel := fmt.Sprintf("DEMO-PROJ/DEMO-T%02d/功能版本/DEMO-G-APP_V01.1Y_B44.01", i)
+		rel := fmt.Sprintf("DEMO-PROJ/DEMO-T%02d/正式版本/DEMO-G-APP_V01.1Y_B44.01", i) // rc6: only 正式版本 are captured before delete
 		dir := filepath.Join(*work, "root", filepath.FromSlash(rel))
 		_ = os.MkdirAll(dir, 0o755)
 		for f := 0; f < 4; f++ {
