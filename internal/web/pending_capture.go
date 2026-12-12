@@ -35,6 +35,11 @@ var pendingManual atomic.Bool
 // preDeleteCapture captures one version folder from its trash copy. A
 // seam for tests.
 var preDeleteCapture = func(s *Server, verRel, abs string) error {
+	if diffstore.IsFeatureVersionRel(verRel) {
+		// rc6 B1: 功能版本 are not captured; only flag old snapshots.
+		s.diffs.MarkSourceDeleted(verRel, true)
+		return nil
+	}
 	digest, err := diffstore.ComputeFolderDigest(abs)
 	if err != nil {
 		return err
@@ -188,7 +193,7 @@ func (s *Server) pendingLoop() {
 func (s *Server) captureRestored(rel, abs string) {
 	for _, v := range versionDirs(abs, rel) {
 		s.diffs.MarkSourceDeleted(v.rel, false)
-		if s.diffs.HasLiveSnapshot(v.rel) {
+		if s.diffs.HasLiveSnapshot(v.rel) || diffstore.IsFeatureVersionRel(v.rel) {
 			continue
 		}
 		digest, err := diffstore.ComputeFolderDigest(v.abs)

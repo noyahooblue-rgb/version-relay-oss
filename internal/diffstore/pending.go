@@ -204,7 +204,7 @@ func (s *Store) HasLiveSnapshot(versionRel string) bool {
 // cannot be deleted until a system admin cancels the mark).
 func (s *Store) ProductionFor(versionRel string) bool {
 	for _, m := range s.ListSnapshotsAll("", true) {
-		if m.VersionRel == versionRel && m.Production {
+		if m.VersionRel == versionRel && m.Production && m.LayerType == LayerFormal {
 			return true
 		}
 	}

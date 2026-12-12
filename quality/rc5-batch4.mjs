@@ -1,6 +1,6 @@
 // rc5 batch 4 (design-rc5-field-fixes §4.3(6)(7), §4.4): the report's
 // SQL tab in a real browser. quality/rc5-batch4-seed.py seeds two
-// feature versions of DEMO-BATCH4 whose mapper changes a shared
+// formal versions (rc6: same-batch line) of DEMO-BATCH4 whose mapper changes a shared
 // fragment, an <if test> and a DDL statement. This script seals the
 // layer and checks the SQL tab: statement identity, type, module, DDL
 // folded apart, the modules list and the scope note.
@@ -24,7 +24,7 @@ await Promise.all([
   page.click('button[type="submit"]'),
 ]);
 
-const layer = "DEMO-PROJ/DEMO-BATCH4/功能版本";
+const layer = "DEMO-PROJ/DEMO-BATCH4/正式版本";
 const enc = p => p.split("/").map(encodeURIComponent).join("/");
 await page.goto(base + "/browse/" + enc(layer) + "/", { waitUntil: "domcontentloaded" });
 const csrf = await page.evaluate(() => (window.__VR__ && window.__VR__.csrf) || "");
@@ -36,12 +36,12 @@ for (let i = 0; i < 40 && !card; i++) {
   await page.waitForTimeout(400);
   const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
   const c = r && r.cards && r.cards["DEMO-G-APP_V01.1Y_B44.02"];
-  if (c && c.state === "ready") card = c;
+  if (c && c.state === "ready" && c.same_batch_report_id) card = c;
 }
-check(!!card && card.sql_change_count === 2, "B44.02 card: 2 SQL changes (q1 via the fragment, q2 via <if test>), got " + (card && card.sql_change_count));
+check(!!card && card.same_batch_sql === 2, "B44.02 card: 2 SQL changes (q1 via the fragment, q2 via <if test>), got " + (card && card.same_batch_sql));
 
 if (card) {
-  await page.goto(base + "/diff/" + card.report_id, { waitUntil: "networkidle" });
+  await page.goto(base + "/diff/" + card.same_batch_report_id, { waitUntil: "networkidle" });
   await page.click("#tab-btn-sql");
   await page.waitForTimeout(300);
   const txt = await page.textContent("#diff-sql-body");

@@ -112,23 +112,37 @@ type Snapshot struct {
 
 // CardSummary is the N9-07 version card diff conclusion persisted per version folder.
 type CardSummary struct {
-	VersionRel             string `json:"version_rel"`
-	VersionName            string `json:"version_name"`
-	State                  string `json:"state"` // "pending" | "ready" | "failed" | "no_baseline"
-	SnapshotID             string `json:"snapshot_id,omitempty"`
-	Unrecognized           bool   `json:"unrecognized,omitempty"`
-	ReportID               string `json:"report_id,omitempty"`
-	BaselineID             string `json:"baseline_id,omitempty"`
-	BaselineName           string `json:"baseline_name,omitempty"`
-	AddedCount             int    `json:"added_count"`
-	ModifiedCount          int    `json:"modified_count"`
-	DeletedCount           int    `json:"deleted_count"`
-	SQLChangeCount         int    `json:"sql_change_count"`
-	SummaryText            string `json:"summary_text,omitempty"`
-	Error                  string `json:"error,omitempty"`
-	FeatureCompareReportID string `json:"feature_compare_report_id,omitempty"`
-	FeatureCompareSummary  string `json:"feature_compare_summary,omitempty"`
-	UpdatedAt              int64  `json:"updated_at"`
+	VersionRel     string `json:"version_rel"`
+	VersionName    string `json:"version_name"`
+	State          string `json:"state"` // "pending" | "ready" | "failed" | "no_baseline"
+	SnapshotID     string `json:"snapshot_id,omitempty"`
+	Unrecognized   bool   `json:"unrecognized,omitempty"`
+	ReportID       string `json:"report_id,omitempty"`
+	BaselineID     string `json:"baseline_id,omitempty"`
+	BaselineName   string `json:"baseline_name,omitempty"`
+	AddedCount     int    `json:"added_count"`
+	ModifiedCount  int    `json:"modified_count"`
+	DeletedCount   int    `json:"deleted_count"`
+	SQLChangeCount int    `json:"sql_change_count"`
+	SummaryText    string `json:"summary_text,omitempty"`
+	Error          string `json:"error,omitempty"`
+	// rc6 B1: BaselineLabel names the cross-batch line ("比上批次 X",
+	// "比上一次上传的同名版本", "比手动基线 X"); the SameBatch* fields
+	// are the second conclusion of a 正式版本 — against the previous
+	// 正式版本 of the same batch and sub-version (absent for the
+	// batch's first). 功能版本 have no card at all.
+	BaselineLabel         string `json:"baseline_label,omitempty"`
+	SameBatchReportID     string `json:"same_batch_report_id,omitempty"`
+	SameBatchBaselineID   string `json:"same_batch_baseline_id,omitempty"`
+	SameBatchBaselineName string `json:"same_batch_baseline_name,omitempty"`
+	SameBatchLabel        string `json:"same_batch_label,omitempty"`
+	SameBatchAdded        int    `json:"same_batch_added,omitempty"`
+	SameBatchModified     int    `json:"same_batch_modified,omitempty"`
+	SameBatchDeleted      int    `json:"same_batch_deleted,omitempty"`
+	SameBatchSQL          int    `json:"same_batch_sql,omitempty"`
+	SameBatchSummary      string `json:"same_batch_summary,omitempty"`
+	SameBatchError        string `json:"same_batch_error,omitempty"`
+	UpdatedAt             int64  `json:"updated_at"`
 }
 
 type storeState struct {
@@ -182,6 +196,7 @@ type Store struct {
 	state            storeState
 	droppedBaselines []DroppedBaseline
 	mergedSuperseded int
+	featureMig       FeatureMigration // rc6 B1 start-up cleanup (formal.go)
 
 	// rc5 §2.2 retention (retention.go).
 	retainMu     sync.Mutex
@@ -1003,12 +1018,15 @@ func sameSubVersion(a, b SnapshotMeta) bool {
 		a.SubVersion == b.SubVersion
 }
 
-// FindPreviousInChain finds the default comparison baseline under v1.6 rules:
-//   - Only same-subversion versions may compare (Y vs Y, O vs O, M vs M).
-//   - Formal releases ("正式版本"): latest formal release (by SealedAt) from a DIFFERENT batch.
-//     Multiple formal releases in the same batch all compare against the latest prior-batch formal release.
-//   - Feature releases ("功能版本"): previous snapshot in the same batch + same subversion.
-//   - User-configured ChainBaselines override if present and matching subversion.
+// FindPreviousInChain finds the cross-batch baseline (rc6 rules):
+//   - Only 正式版本 compare, and only within one sub-version (Y/O/M).
+//   - Baseline: the latest 正式版本 (by SealedAt) from a DIFFERENT batch
+//     sealed before snap; every 正式版本 of a batch uses the same one.
+//   - 功能版本 never have a baseline (rc6 B1, user 12-12).
+//   - A user-configured ChainBaselines entry (a 正式版本 of the same
+//     sub-version) overrides; the §2.2(5) same-name upload is the fallback.
+//
+// The same-batch line is FindPrevFormalInBatch.
 func (s *Store) FindPreviousInChain(snap SnapshotMeta) (SnapshotMeta, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1016,13 +1034,14 @@ func (s *Store) FindPreviousInChain(snap SnapshotMeta) (SnapshotMeta, bool) {
 }
 
 func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool) {
-	if snap.Unrecognized || snap.ChainKey == "" {
+	// rc6 B1: only 正式版本 compare; a 功能版本 has no baseline.
+	if snap.Unrecognized || snap.ChainKey == "" || snap.LayerType != LayerFormal {
 		return SnapshotMeta{}, false
 	}
 
 	if baseID, ok := s.state.ChainBaselines[snap.ChainKey]; ok && baseID != "" && baseID != snap.ID {
 		for _, m := range s.state.Snapshots {
-			if m.ID == baseID && sameSubVersion(m, snap) {
+			if m.ID == baseID && m.LayerType == LayerFormal && sameSubVersion(m, snap) {
 				return m, true
 			}
 		}
@@ -1030,51 +1049,21 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 
 	var prev SnapshotMeta
 	found := false
-	if snap.LayerType == "正式版本" {
-		for _, m := range s.state.Snapshots {
-			if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) {
-				continue
-			}
-			if m.Unrecognized || m.LayerType != "正式版本" {
-				continue
-			}
-			if !sameSubVersion(m, snap) || m.Batch == snap.Batch {
-				continue
-			}
-			// Only consider formal releases sealed BEFORE this snapshot (never compare backwards to a newer future batch).
-			if effectiveSealedAt(m) > effectiveSealedAt(snap) ||
-				(effectiveSealedAt(m) == effectiveSealedAt(snap) && m.Seq >= snap.Seq) {
-				continue
-			}
-			if !found ||
-				effectiveSealedAt(m) > effectiveSealedAt(prev) ||
-				(effectiveSealedAt(m) == effectiveSealedAt(prev) && m.Seq > prev.Seq) {
-				prev = m
-				found = true
-			}
-		}
-		if found {
-			return prev, true
-		}
-		return s.sameNameBaselineLocked(snap)
-	}
-
-	// Feature releases: the previous BUILD of the same batch and
-	// sub-version (B44.9 < B44.10), not the previous capture (§2.2(5)).
-	keys := s.buildKeysLocked()
-	me := keys[snap.VersionRel]
 	for _, m := range s.state.Snapshots {
 		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) {
 			continue
 		}
-		if m.Unrecognized || m.ChainKey != snap.ChainKey || m.Batch != snap.Batch || !sameSubVersion(m, snap) {
+		if m.Unrecognized || m.LayerType != LayerFormal {
 			continue
 		}
-		k := keys[m.VersionRel]
-		if !k.less(me) {
+		if !sameSubVersion(m, snap) || m.Batch == snap.Batch {
 			continue
 		}
-		if !found || keys[prev.VersionRel].less(k) {
+		// Only consider formal releases sealed BEFORE this snapshot (never compare backwards to a newer future batch).
+		if !sealedBefore(m, snap) {
+			continue
+		}
+		if !found || sealedBefore(prev, m) {
 			prev = m
 			found = true
 		}
@@ -1083,34 +1072,6 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 		return prev, true
 	}
 	return s.sameNameBaselineLocked(snap)
-}
-
-// FindLastFeatureInBatch finds the latest "功能版本" snapshot in the same project+batch
-// matching region, app, and subversion for formal-vs-feature informational comparison (N9-05).
-func (s *Store) FindLastFeatureInBatch(snap SnapshotMeta) (SnapshotMeta, bool) {
-	if snap.LayerType != "正式版本" || snap.Batch == "" || snap.Unrecognized {
-		return SnapshotMeta{}, false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var best SnapshotMeta
-	found := false
-	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.Unrecognized || m.Superseded || recycled(m) {
-			continue
-		}
-		if m.Project == snap.Project && m.Batch == snap.Batch && m.LayerType == "功能版本" {
-			if !sameSubVersion(m, snap) {
-				continue
-			}
-			if !found || effectiveSealedAt(m) > effectiveSealedAt(best) ||
-				(effectiveSealedAt(m) == effectiveSealedAt(best) && m.Seq > best.Seq) {
-				best = m
-				found = true
-			}
-		}
-	}
-	return best, found
 }
 
 // ReconcileLegacyChains recalculates App/SubVersion/ChainKey for existing snapshots
@@ -1206,8 +1167,15 @@ func (s *Store) ReconcileLegacyChains() {
 		}
 	}
 
+	// rc6 B1: 功能版本 lose 已上生产 marks, cards and manual baselines.
+	if s.migrateFeatureLocked() {
+		changed = true
+	}
+
 	// Fast in-memory check of cards: reset unbacked wrong cards to no_baseline immediately,
 	// and mark cards needing recomputation as "pending" ("比对中") for background Compare.
+	// rc6: a card is right when both its cross-batch and same-batch
+	// baselines match the current rules.
 	var jobs []reconcileJob
 	now := time.Now().Unix()
 	for rel, cs := range s.state.Cards {
@@ -1219,8 +1187,9 @@ func (s *Store) ReconcileLegacyChains() {
 			continue
 		}
 		wantPrev, hasPrev := s.findPreviousInChainLocked(sm)
-		if !hasPrev {
-			if cs.State == "ready" || cs.BaselineID != "" || cs.ReportID != "" {
+		wantSame, hasSame := s.findPrevFormalInBatchLocked(sm)
+		if !hasPrev && !hasSame {
+			if cs.State == "ready" || cs.BaselineID != "" || cs.ReportID != "" || cs.SameBatchBaselineID != "" {
 				s.state.Cards[rel] = &CardSummary{
 					VersionRel:   rel,
 					VersionName:  sm.VersionName,
@@ -1233,7 +1202,9 @@ func (s *Store) ReconcileLegacyChains() {
 			}
 			continue
 		}
-		if cs.State != "ready" || cs.BaselineID != wantPrev.ID || cs.ReportID == "" {
+		prevOK := (!hasPrev && cs.BaselineID == "") || (hasPrev && cs.BaselineID == wantPrev.ID && cs.ReportID != "")
+		sameOK := (!hasSame && cs.SameBatchBaselineID == "") || (hasSame && cs.SameBatchBaselineID == wantSame.ID && cs.SameBatchReportID != "")
+		if cs.State != "ready" || !prevOK || !sameOK {
 			s.state.Cards[rel] = &CardSummary{
 				VersionRel:   rel,
 				VersionName:  sm.VersionName,
@@ -1267,33 +1238,9 @@ func (s *Store) ReconcileLegacyChains() {
 				hook()
 			}
 			s.maybeYield()
-			rep, err := s.Compare(job.wantPrev.ID, job.snap.ID, "chain")
-			if err != nil {
-				_ = s.SetCardSummary(&CardSummary{
-					VersionRel:   job.rel,
-					VersionName:  job.snap.VersionName,
-					SnapshotID:   job.snap.ID,
-					Unrecognized: job.snap.Unrecognized,
-					State:        "failed",
-					Error:        err.Error(),
-				})
-				continue
+			if cs := s.BuildCard(job.snap); cs != nil {
+				_ = s.SetCardSummary(cs)
 			}
-			_ = s.SetCardSummary(&CardSummary{
-				VersionRel:     job.rel,
-				VersionName:    job.snap.VersionName,
-				SnapshotID:     job.snap.ID,
-				Unrecognized:   job.snap.Unrecognized,
-				State:          "ready",
-				ReportID:       rep.ID,
-				BaselineID:     job.wantPrev.ID,
-				BaselineName:   job.wantPrev.VersionName,
-				AddedCount:     len(rep.Added),
-				ModifiedCount:  len(rep.Modified),
-				DeletedCount:   len(rep.Deleted),
-				SQLChangeCount: len(rep.SQLChanges),
-				SummaryText:    rep.SummaryText,
-			})
 		}
 	}()
 }
@@ -1311,6 +1258,9 @@ func (s *Store) SetChainBaseline(chainKey, baselineID string) error {
 		found := false
 		for _, m := range s.state.Snapshots {
 			if m.ID == baselineID {
+				if m.LayerType != LayerFormal {
+					return ErrFeatureNoDiff // rc6 B1
+				}
 				found = true
 				break
 			}
@@ -1332,6 +1282,11 @@ func (s *Store) SetProduction(snapshotID string, prod bool, actor string) (Snaps
 	}
 	for i := range s.state.Snapshots {
 		if s.state.Snapshots[i].ID == snapshotID {
+			// rc6 B1: only 正式版本 can be marked; cancelling is never
+			// refused, so a historical wrong mark can always be undone.
+			if prod && s.state.Snapshots[i].LayerType != LayerFormal {
+				return SnapshotMeta{}, ErrFeatureProduction
+			}
 			s.state.Snapshots[i].Production = prod
 			if prod {
 				s.state.Snapshots[i].ProductionBy = actor

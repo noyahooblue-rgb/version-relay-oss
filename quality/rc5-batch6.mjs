@@ -21,7 +21,7 @@ await Promise.all([
   page.click('button[type="submit"]'),
 ]);
 
-const layer = "DEMO-PROJ/DEMO-BATCH6/功能版本";
+const layer = "DEMO-PROJ/DEMO-BATCH6/正式版本";
 const enc = p => p.split("/").map(encodeURIComponent).join("/");
 await page.goto(base + "/browse/" + enc(layer) + "/", { waitUntil: "domcontentloaded" });
 const csrf = await page.evaluate(() => (window.__VR__ && window.__VR__.csrf) || "");
@@ -33,12 +33,12 @@ for (let i = 0; i < 40 && !card; i++) {
   await page.waitForTimeout(400);
   const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
   const c = r && r.cards && r.cards["DEMO-G-APP_V01.1Y_B46.02"];
-  if (c && c.state === "ready") card = c;
+  if (c && c.state === "ready" && c.same_batch_report_id) card = c;
 }
-check(!!card && card.modified_count === 1, "B46.02 card: 1 modified file, got " + (card && card.modified_count));
+check(!!card && card.same_batch_modified === 1, "B46.02 card: 1 modified file, got " + (card && card.same_batch_modified));
 
 if (card) {
-  await page.goto(base + "/diff/" + card.report_id, { waitUntil: "networkidle" });
+  await page.goto(base + "/diff/" + card.same_batch_report_id, { waitUntil: "networkidle" });
   const txt = await page.textContent("#diff-files-body");
   check(/@@ -3997,7 \+3997,7 @@/.test(txt), "hunk header around line 4000");
   check(txt.includes('value="changed"') && txt.includes('value="v4000"'), "both sides of line 4000 shown");

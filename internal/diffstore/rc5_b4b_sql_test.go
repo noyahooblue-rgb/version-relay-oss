@@ -130,11 +130,11 @@ func TestRC5B4bParseCacheGC(t *testing.T) {
 		sum := sha256.Sum256([]byte(x))
 		return s.sqlCached(hex.EncodeToString(sum[:]))
 	}
-	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, map[string]string{"A.xml": x1}), "seal"); err != nil {
+	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, map[string]string{"A.xml": x1}), "seal"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, map[string]string{"A.xml": x2}), "seal"); err != nil {
+	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, map[string]string{"A.xml": x2}), "seal"); err != nil {
 		t.Fatal(err)
 	}
 	if !cached(x1) {

@@ -1007,8 +1007,9 @@
       ? '<button type="button" class="btn btn-sm btn-del btn-icon vf-del" data-vf-del="' + esc(fs.name) + '" aria-label="删除版本文件夹「' + esc(fs.name) + '」" data-tip="删除版本文件夹（移入回收区）">' + ICON.trash + "</button>"
       : "";
     var cmpHref = "/diff?target=" + encodeURIComponent(layer + "/" + fs.name);
-    html += diffBarHTML(fs.name) + "<footer>" + act +
-      '<a class="btn btn-sm btn-ghost" href="' + esc(cmpHref) + '">与…比对</a>' +
+    // rc6 B1: 功能版本 are not compared — no conclusion, no 「与…比对」.
+    var cmpBtn = isFeatureLayer() ? "" : '<a class="btn btn-sm btn-ghost" href="' + esc(cmpHref) + '">与…比对</a>';
+    html += diffBarHTML(fs.name) + "<footer>" + act + cmpBtn +
       '<a class="btn btn-sm btn-soft push-right" href="' + esc(browseHref(layer + "/" + fs.name)) + '">' + ICON.open + "打开</a>" +
       '<a class="btn btn-sm btn-ghost" href="' + esc(zipHref(layer + "/" + fs.name)) + '">' + ICON.down + "打包下载</a>" + del + "</footer>";
     return html + "</article>";
@@ -1016,35 +1017,45 @@
 
   // N9-07: fetch version card diff summaries for this layer and attach to .vf-card elements.
   var diffCardsCache = {};
+  function isFeatureLayer() {
+    var segs = String(layer || "").split("/");
+    return segs[segs.length - 1] === "功能版本";
+  }
+  // rc6 B1: a 正式版本 card shows up to two conclusions — against the
+  // previous 正式版本 of this batch (absent for the batch's first) and
+  // against the latest 正式版本 of an earlier batch. 功能版本: none.
   function diffBarHTML(name) {
+    if (isFeatureLayer()) return "";
     var cs = diffCardsCache[name];
     var pickHref = "/diff?target=" + encodeURIComponent(layer + "/" + name);
+    var first = '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">首个版本，无基线（可在比对页选基线）</a>';
+    var nobase = '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">比上批次：无基线，可手动选</a>';
     if (!cs) {
-      if (layerState() === "sealed") {
-        return '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">首个版本，无基线（可在比对页选基线）</a>';
-      }
-      return "";
+      return layerState() === "sealed" ? first : "";
     }
-    if (cs.state === "ready" && cs.report_id) {
-      var hot = (cs.sql_change_count || 0) > 0 ? "1" : "0";
-      var noDiff = !cs.added_count && !cs.modified_count && !cs.deleted_count && !cs.sql_change_count;
-      var text = noDiff ? "比上一版：无变化" : (cs.summary_text || "比上一版：无变化");
-      var html = '<a class="vf-diff-bar" data-diff-state="ready" data-sql-change="' + hot + '" href="/diff/' + esc(cs.report_id) + '">' + esc(text) + "</a>";
-      if (cs.feature_compare_report_id && cs.feature_compare_summary) {
-        html += '<a class="vf-diff-bar" data-diff-state="ready" data-sql-change="0" href="/diff/' + esc(cs.feature_compare_report_id) + '">' + esc(cs.feature_compare_summary) + "</a>";
-      }
-      return html;
-    }
-    if (cs.state === "no_baseline") {
-      return '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">首个版本，无基线（可在比对页选基线）</a>';
-    }
+    if (cs.state === "no_baseline") return first;
     if (cs.state === "pending") {
       return '<div class="vf-diff-bar is-pending" data-diff-state="pending">比对中</div>';
     }
     if (cs.state === "failed") {
       return '<div class="vf-diff-bar is-error" data-diff-state="failed">比对失败：' + esc(cs.error || "") + "</div>";
     }
-    return "";
+    var html = "";
+    if (cs.same_batch_report_id) {
+      var hotS = (cs.same_batch_sql || 0) > 0 ? "1" : "0";
+      html += '<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="' + hotS + '" href="/diff/' + esc(cs.same_batch_report_id) + '">' +
+        esc(cs.same_batch_summary || "比本批次上一次：无变化") + "</a>";
+    } else if (cs.same_batch_error) {
+      html += '<div class="vf-diff-bar is-error" data-diff-state="failed" data-diff-line="same_batch">比本批次上一次失败：' + esc(cs.same_batch_error) + "</div>";
+    }
+    if (cs.state === "ready" && cs.report_id) {
+      var hot = (cs.sql_change_count || 0) > 0 ? "1" : "0";
+      html += '<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="cross_batch" data-sql-change="' + hot + '" href="/diff/' + esc(cs.report_id) + '">' +
+        esc(cs.summary_text || "比上批次：无变化") + "</a>";
+    } else {
+      html += nobase;
+    }
+    return html;
   }
   function loadDiffCards() {
     if (!layer) return;

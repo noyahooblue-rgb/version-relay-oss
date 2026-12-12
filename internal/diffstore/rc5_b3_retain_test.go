@@ -79,7 +79,8 @@ func TestRC5B3RetentionReasons(t *testing.T) {
 
 	want := map[string]string{
 		f42.ID: "recyclable", f43.ID: "keep", f44a.ID: "recyclable", f44b.ID: "keep",
-		g1.ID: "recyclable", g2.ID: "keep", prod.ID: "keep", manual.ID: "keep", pend.ID: "keep",
+		// rc6 B1: 功能版本 are never a baseline, so both recycle.
+		g1.ID: "recyclable", g2.ID: "recyclable", prod.ID: "keep", manual.ID: "keep", pend.ID: "keep",
 	}
 	for id, st := range want {
 		m := metaByID(s, id)
@@ -94,11 +95,15 @@ func TestRC5B3RetentionReasons(t *testing.T) {
 		t.Error("B43 has no reason")
 	}
 
-	// A folder that still exists keeps its snapshot (reason 5).
-	s.SetFolderExists(func(rel string) bool { return rel == g1.VersionRel })
+	// A folder that still exists keeps its snapshot (reason 5) — for
+	// 正式版本 only since rc6 B1.
+	s.SetFolderExists(func(rel string) bool { return rel == g1.VersionRel || rel == f44a.VersionRel })
 	s.RunRetention()
-	if m := metaByID(s, g1.ID); m.RetainState != "keep" {
-		t.Errorf("existing folder B44.01: %q, want keep", m.RetainState)
+	if m := metaByID(s, f44a.ID); m.RetainState != "keep" {
+		t.Errorf("existing folder formal B44: %q, want keep", m.RetainState)
+	}
+	if m := metaByID(s, g1.ID); m.RetainState != "recyclable" {
+		t.Errorf("existing folder feature B44.01: %q, want recyclable (rc6: 功能版本 are not compared)", m.RetainState)
 	}
 }
 
@@ -107,8 +112,8 @@ func TestRC5B3RetentionReasons(t *testing.T) {
 // flagged; needed snapshots untouched.
 func TestRC5B3GraceRecycle(t *testing.T) {
 	s, clk := b3RetainStore(t)
-	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
-	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
+	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
 	rep, err := s.Compare(g1.ID, g2.ID, "chain")
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +156,8 @@ func TestRC5B3GraceRecycle(t *testing.T) {
 // needed one, and raises the administrator alert.
 func TestRC5B3SpaceCapKeepsNeeded(t *testing.T) {
 	s, _ := b3RetainStore(t)
-	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
-	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
+	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
 	s.mu.Lock()
 	s.cfg.MaxSpaceBytes = 1
 	s.mu.Unlock()
@@ -176,9 +181,11 @@ func TestRC5B3GCOncePerPass(t *testing.T) {
 	s, clk := b3RetainStore(t)
 	for i := 0; i < 1000; i++ {
 		// 900 kept (each the latest of its own chain), 100 recyclable.
-		layer := fmt.Sprintf("DEMO-PROJ/DEMO-K%04d/功能版本/DEMO-G-APP_V01.1Y_B44.01", i)
+		// rc6: own chains are separate projects (正式版本 keep the two
+		// newest batches per sub-version).
+		layer := fmt.Sprintf("DEMO-P%04d/DEMO-K/正式版本/DEMO-G-APP_V01.1Y_B44.01", i)
 		if i < 100 {
-			layer = fmt.Sprintf("DEMO-PROJ/DEMO-R/功能版本/DEMO-G-APP_V01.1Y_B44.%03d", i)
+			layer = fmt.Sprintf("DEMO-PROJ/DEMO-R/正式版本/DEMO-G-APP_V01.1Y_B44.%03d", i)
 		}
 		if _, err := s.CaptureFolder(layer, b3Dir(t, map[string]string{"a.txt": fmt.Sprint(i)}), "seal"); err != nil {
 			t.Fatal(err)
@@ -204,8 +211,8 @@ func TestRC5B3GCOncePerPass(t *testing.T) {
 func TestRC5B3PinnedBlobSurvivesGC(t *testing.T) {
 	s, clk := b3RetainStore(t)
 	shared := "<sql>shared-demo</sql>"
-	old := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "x")
-	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "y")
+	old := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "x")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "y")
 	// old references blob(shared) through demo.xml? Make it explicit:
 	oldDir := b3Dir(t, map[string]string{"shared.xml": shared})
 	if _, err := s.CaptureFolder(old.VersionRel, oldDir, "seal"); err != nil {
@@ -222,7 +229,7 @@ func TestRC5B3PinnedBlobSurvivesGC(t *testing.T) {
 		}
 	}
 	defer func() { testCaptureHook = nil }()
-	b, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.03", b3Dir(t, map[string]string{"shared.xml": shared}), "seal")
+	b, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.03", b3Dir(t, map[string]string{"shared.xml": shared}), "seal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,8 +256,8 @@ func TestRC5B3PinnedBlobSurvivesGC(t *testing.T) {
 // and reports a blob missing for a live snapshot.
 func TestRC5B3FsckAfterRecycle(t *testing.T) {
 	s, clk := b3RetainStore(t)
-	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
-	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
+	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
 	s.RunRetention()
 	clk.t = clk.t.Add(8 * 24 * time.Hour)
 	s.RunRetention()
@@ -275,8 +282,8 @@ func TestRC5B3FsckAfterRecycle(t *testing.T) {
 // for good, because the next pass recycled nothing new and skipped GC.
 func TestRC5B3LeftoverFilesAfterKill(t *testing.T) {
 	s, clk := b3RetainStore(t)
-	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
-	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
 	raw, err := os.ReadFile(s.snapshotPath(g1.ID))
 	if err != nil {
 		t.Fatal(err)

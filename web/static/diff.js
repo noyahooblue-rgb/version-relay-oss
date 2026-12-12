@@ -236,6 +236,18 @@
         renderReport(d.report, d.can_sql);
         var note = document.getElementById("diff-recycled-note");
         if (note) note.hidden = !d.snapshot_recycled;
+        // rc6 B1: a 正式版本 has up to two conclusions (same batch /
+        // earlier batch); switch between them at the top.
+        var sw = document.getElementById("diff-line-switch");
+        var lines = d.lines || [];
+        if (sw) {
+          sw.hidden = lines.length < 2;
+          sw.innerHTML = lines.map(function (l) {
+            var cur = l.report_id === id;
+            return '<a class="btn btn-sm ' + (cur ? "btn-soft" : "btn-ghost") + '"' + (cur ? ' aria-current="page"' : "") +
+              ' href="/diff/' + esc(l.report_id) + '">' + esc(l.label) + "</a>";
+          }).join("");
+        }
       })
       .catch(function (err) {
         document.getElementById("diff-files-body").innerHTML = '<div class="card empty"><h3>加载失败</h3><p>' + esc(err.message) + "</p></div>";
@@ -311,6 +323,29 @@
               if (!oldId) oldId = (snaps[0].id === newSnap.id ? snaps[1] : snaps[0]).id;
               selOld.value = oldId;
             }
+            // rc6 B1: only 正式版本 of one sub-version compare; options of
+            // another sub-version are greyed out against the chosen new side.
+            var byId = {};
+            snaps.forEach(function (s) { byId[s.id] = s; });
+            var subOf = function (s) { return [s.project, s.region, s.app, s.sub_version].join("|"); };
+            var syncSub = function () {
+              var ref = byId[selNew.value];
+              Array.prototype.forEach.call(selOld.options, function (o) {
+                var s = byId[o.value];
+                o.disabled = !!(ref && s && (s.id === ref.id || subOf(s) !== subOf(ref)));
+              });
+              if (selOld.selectedOptions[0] && selOld.selectedOptions[0].disabled) {
+                var ok = Array.prototype.filter.call(selOld.options, function (o) { return !o.disabled; })[0];
+                selOld.value = ok ? ok.value : "";
+              }
+              if (cmpBtn) cmpBtn.disabled = !selOld.value || !selNew.value;
+            };
+            if (!selNew.dataset.subBound) {
+              selNew.dataset.subBound = "1";
+              selNew.addEventListener("change", function () { if (selNew.vrSyncSub) selNew.vrSyncSub(); });
+            }
+            selNew.vrSyncSub = syncSub; // re-bound on every reload (fresh list)
+            syncSub();
           }
         }
         if (targetParam && !reportId) {
