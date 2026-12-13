@@ -82,7 +82,10 @@ func TestMovePathCrossVolumeFailureMovesBack(t *testing.T) {
 	}
 	var moved []string
 	moveFileFn = func(a, b string) error {
-		if len(moved) == 2 { // third file fails
+		if !strings.HasPrefix(b, dst) { // a rollback move: let it through
+			return moveFile(a, b)
+		}
+		if len(moved) == 2 { // third forward file fails
 			return errors.New("injected copy failure")
 		}
 		moved = append(moved, a)

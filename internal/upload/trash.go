@@ -93,6 +93,9 @@ func movePath(src, dst string) error {
 		return nil
 	}
 	if !errors.Is(err, errCrossDevice) {
+		if _, serr := os.Lstat(src); os.IsNotExist(serr) {
+			return fmt.Errorf("要移动的内容已不存在: %w", err)
+		}
 		return fmt.Errorf("文件被占用或无权限，未做任何移动，请稍后再试: %w", err)
 	}
 	fi, serr := os.Stat(src)
@@ -144,7 +147,7 @@ func movePath(src, dst string) error {
 	for i := len(moved) - 1; i >= 0; i-- {
 		p := moved[i]
 		if err := os.MkdirAll(filepath.Dir(p.from), 0o755); err == nil {
-			if err = moveFile(p.to, p.from); err == nil {
+			if err = moveFileFn(p.to, p.from); err == nil {
 				continue
 			}
 		}
@@ -156,7 +159,7 @@ func movePath(src, dst string) error {
 		}
 		return fmt.Errorf("跨盘移动失败，已移动的文件已全部移回原位: %w", werr)
 	}
-	return fmt.Errorf("跨盘移动失败，%d 个文件未能移回原位，仍保留在 %s，请人工核对: %w", len(stuck), dst, werr)
+	return fmt.Errorf("跨盘移动失败，%d 个文件未能移回原位，仍保留在回收区（未删除），请人工核对: %w", len(stuck), werr)
 }
 
 // CleanupTrash physically removes trash session folders whose
