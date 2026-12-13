@@ -227,8 +227,11 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 	if !reflect.DeepEqual(gotModified, expModified) {
 		t.Fatalf("N9-05 ① modified mismatch:\ngot = %v\nwant= %v", gotModified, expModified)
 	}
-	if len(payload.Report.ThirdPartyJars) != 2 {
-		t.Fatalf("expected 2 third-party jar changes, got %+v", payload.Report.ThirdPartyJars)
+	if len(payload.Report.ThirdPartyJars) != 1 ||
+		payload.Report.ThirdPartyJars[0].ChangeType != "upgraded" ||
+		payload.Report.ThirdPartyJars[0].OldVersion != "2.1" ||
+		payload.Report.ThirdPartyJars[0].NewVersion != "2.2" {
+		t.Fatalf("expected 1 upgraded third-party jar (2.1 -> 2.2), got %+v", payload.Report.ThirdPartyJars)
 	}
 
 	// N9-05 ④: check adjacent snapshot delta <= 20MB.

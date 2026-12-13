@@ -1,0 +1,19 @@
+/* rc6 Batch 6: Independent file sharing area styles (uses tokens.css only). */
+.share-quota-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-card-sub);
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.share-quota-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--c-primary);
+  transition: width .25s ease;
+}
+
+.share-row {
+  border-top: 1px solid var(--line);
+}

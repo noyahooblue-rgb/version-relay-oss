@@ -58,10 +58,14 @@
     if (bar) bar.style.width = pct + "%";
   }
 
+  var getJSON = C.getJSON || function (url) {
+    return window.fetch(url, { method: "GET" })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "加载失败"); return d; }); });
+  };
+
   function loadList() {
     renderCrumbs(curPath);
-    window.fetch("/api/share/list?path=" + encodeURIComponent(curPath))
-      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "加载失败"); return d; }); })
+    getJSON("/api/share/list?path=" + encodeURIComponent(curPath))
       .then(function (d) {
         renderQuota(d.used_bytes || 0, d.quota_bytes || 0);
         var items = d.items || [];
@@ -82,7 +86,7 @@
           if (canManage) {
             ops += ' <button type="button" class="btn btn-sm btn-danger share-del-btn" data-rel="' + esc(it.rel) + '">删除</button>';
           }
-          h += '<tr style="border-top:1px solid var(--border)"><td style="padding:10px 8px">' + nameCell +
+          h += '<tr class="share-row"><td style="padding:10px 8px">' + nameCell +
             '</td><td class="mono" style="text-align:right;padding:10px 8px">' + (it.is_dir ? "—" : esc(it.size_str)) +
             '</td><td class="muted" style="padding:10px 8px">' + esc(it.mod_time) +
             '</td><td style="text-align:right;padding:10px 8px">' + ops + '</td></tr>';

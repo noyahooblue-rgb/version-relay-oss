@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 {{template "head" "文件共享区"}}
+<link rel="stylesheet" href="/static/share.css">
 </head>
 <body>
 {{template "topbar" .}}
@@ -34,8 +35,8 @@
         <button type="button" class="btn btn-sm" id="btn-save-quota">调整配额 (GB)</button>
       </div>
     </div>
-    <div style="height:6px;border-radius:999px;background:var(--tint);overflow:hidden;margin-top:10px">
-      <div id="share-quota-bar" style="height:100%;width:0%;background:var(--accent);transition:width .25s ease"></div>
+    <div class="share-quota-track">
+      <div id="share-quota-bar" class="share-quota-fill"></div>
     </div>
   </section>
 
