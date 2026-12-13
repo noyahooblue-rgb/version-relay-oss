@@ -930,21 +930,31 @@ func moveFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
+		in.Close()
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
+		in.Close()
 		os.Remove(dst)
 		return err
 	}
 	if err := out.Close(); err != nil {
+		in.Close()
 		os.Remove(dst)
 		return err
 	}
-	return os.Remove(src)
+	// Close the source before removing it: Windows refuses to delete a
+	// file that is still open. If the source cannot be removed, drop
+	// the copy so the file exists exactly once (still at src).
+	in.Close()
+	if err := os.Remove(src); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return nil
 }
 
 // keyedMutex is a refcounted per-key mutex (version-level locks, §4.2).
