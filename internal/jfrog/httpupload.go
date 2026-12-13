@@ -454,3 +454,76 @@ func (u *HTTPUploader) headRTT(ctx context.Context, repoPath string) (time.Durat
 	}
 	return time.Since(start), nil
 }
+
+// knownSHA1 asks JFrog (read-only AQL, POST /api/search/aql only) which
+// of the given SHA-1 values it already stores anywhere the configured
+// account can read. Such a file is deployed by checksum (no bytes sent)
+// by both the CLI and Path B. rc6 B3.
+func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[string]bool, error) {
+	const aqlPath = "/api/search/aql"
+	if err := CheckArtifactoryRequest(http.MethodPost, aqlPath); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for start := 0; start < len(sha1s); start += 100 {
+		end := start + 100
+		if end > len(sha1s) {
+			end = len(sha1s)
+		}
+		var terms []string
+		for _, h := range sha1s[start:end] {
+			if !isHexSHA1(h) {
+				continue
+			}
+			terms = append(terms, `{"actual_sha1":"`+h+`"}`)
+		}
+		if len(terms) == 0 {
+			continue
+		}
+		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("actual_sha1").limit(` + fmt.Sprint(len(terms)*20) + `)`
+		target := u.base.JoinPath(splitEscapedPath(aqlPath)...)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(q))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "text/plain")
+		u.authorize(req, u.authMode())
+		resp, err := u.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("AQL 查询返回 %d", resp.StatusCode)
+		}
+		var doc struct {
+			Results []struct {
+				SHA1 string `json:"actual_sha1"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("AQL 结果不可解析: %w", err)
+		}
+		for _, r := range doc.Results {
+			out[strings.ToLower(r.SHA1)] = true
+		}
+	}
+	return out, nil
+}
+
+func isHexSHA1(h string) bool {
+	if len(h) != 40 {
+		return false
+	}
+	for _, c := range h {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

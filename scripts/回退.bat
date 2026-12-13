@@ -342,6 +342,24 @@ if errorlevel 1 (
     call :log "[ERROR] 恢复旧版 exe 失败！"
     exit /b 1
 )
+REM rc6: 随包 tools\ 一起换回（升级备份里的 tools，其次 tools.prev）；
+REM 旧版本没有 tools 时保留现有的（旧 exe 不读它）。当前 tools 先存进回退前快照。
+set "TOOLS_SRC="
+if not "%TARGET_BAK%"=="" if exist "%TARGET_BAK%\tools\" set "TOOLS_SRC=%TARGET_BAK%\tools"
+if "%TOOLS_SRC%"=="" if exist "%BASE_DIR%\tools.prev\" set "TOOLS_SRC=%BASE_DIR%\tools.prev"
+if "%TOOLS_SRC%"=="" goto :tools_restored
+call :log "      换回旧版 tools\（来源 %TOOLS_SRC%）..."
+if exist "%BASE_DIR%\tools\" (
+    xcopy /E /I /Y /Q "%BASE_DIR%\tools" "%SNAP_DIR%\tools" >> "%LOG_FILE%" 2>&1
+    if errorlevel 1 (
+        call :log "[WARN] 当前 tools\ 存入快照失败，保留现有 tools\ 不替换"
+        goto :tools_restored
+    )
+    rmdir /S /Q "%BASE_DIR%\tools" >> "%LOG_FILE%" 2>&1
+)
+xcopy /E /I /Y /Q "%TOOLS_SRC%" "%BASE_DIR%\tools" >> "%LOG_FILE%" 2>&1
+if errorlevel 1 call :log "[WARN] 换回旧版 tools\ 失败，当前 tools\ 已存于 %SNAP_DIR%\tools"
+:tools_restored
 
 if "%RESTORE_META%"=="1" (
     if exist "%TARGET_BAK%\version-relay.yaml" (

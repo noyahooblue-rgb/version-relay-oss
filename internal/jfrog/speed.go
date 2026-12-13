@@ -42,6 +42,11 @@ import (
 // deployed by checksum excluded) over the merged time windows in which
 // transfers ran.
 type SpeedSummary struct {
+	// Uncertain: some counted files may have been deployed by
+	// checksum (the CLI's content lookup could not run), so MBps may
+	// be too high. The page says 可能含秒传; the diagnosis never calls
+	// the network the limit on such a rate when it beats the download.
+	Uncertain  bool    `json:"checksum_unknown,omitempty"`
 	Bytes      int64   `json:"bytes"`
 	Files      int     `json:"files"`
 	TransferMS int64   `json:"transfer_ms"`
@@ -55,6 +60,9 @@ func (s *SpeedSummary) Text() string {
 	t := fmt.Sprintf("实际传输 %d 个文件 %s，用时 %s，平均 %.1f MB/s", s.Files, fmtBytes(s.Bytes), fmtMS(s.TransferMS), s.MBps)
 	if s.HitFiles > 0 {
 		t += fmt.Sprintf("；另有 %d 个文件（%s）秒传，不计入速度", s.HitFiles, fmtBytes(s.HitBytes))
+	}
+	if s.Uncertain {
+		t += "；未能确认是否有文件秒传，速度可能偏高"
 	}
 	return t
 }
@@ -107,6 +115,9 @@ func computeSpeed(t *Task) *SpeedSummary {
 		if f.StartedAt.IsZero() || !f.FinishedAt.After(f.StartedAt) {
 			continue
 		}
+		if f.MaybeHit {
+			s.Uncertain = true
+		}
 		s.Files++
 		s.Bytes += f.Size
 		spans = append(spans, span{f.StartedAt, f.FinishedAt})
@@ -148,6 +159,7 @@ const (
 	DiagProgram      = "program"
 	DiagSkipped      = "skipped"
 	DiagFailed       = "failed"
+	DiagUncertain    = "uncertain" // upload faster than download: likely checksum deploys
 )
 
 // diagSample is how much of the file each measurement reads.
@@ -165,6 +177,7 @@ type SpeedDiag struct {
 	File        string    `json:"file,omitempty"` // manifest-relative name of the sample file
 	SampleBytes int64     `json:"sample_bytes,omitempty"`
 	UploadMBps  float64   `json:"upload_mb_s,omitempty"`
+	Uncertain   bool      `json:"checksum_unknown,omitempty"`
 	SingleMBps  float64   `json:"single_mb_s,omitempty"`
 	QuadMBps    float64   `json:"quad_mb_s,omitempty"`
 	DiskMBps    float64   `json:"disk_mb_s,omitempty"`
@@ -263,7 +276,7 @@ func (m *Manager) startSpeedDiag(id string) {
 	}
 	local := layerAbs + string(os.PathSeparator) + strings.ReplaceAll(f.Rel, "/", string(os.PathSeparator))
 	repoPath := fr.TargetPrefix + strings.TrimPrefix(f.Rel, fr.Name+"/")
-	d := &SpeedDiag{State: "running", StartedAt: time.Now(), File: f.Rel, UploadMBps: t.Speed.MBps}
+	d := &SpeedDiag{State: "running", StartedAt: time.Now(), File: f.Rel, UploadMBps: t.Speed.MBps, Uncertain: t.Speed.Uncertain}
 	m.setDiag(id, d)
 	m.wg.Add(1)
 	go func() {
@@ -376,6 +389,11 @@ func judgeSpeed(d *SpeedDiag) {
 		head += fmt.Sprintf("，往返 %d ms", d.RTTMS)
 	}
 	switch {
+	case d.Ratio > 1.05 || (d.Uncertain && d.UploadMBps > d.SingleMBps):
+		// Faster than the network can carry one connection: bytes were
+		// not all sent, i.e. checksum deploys were counted.
+		d.Verdict = DiagUncertain
+		d.Conclusion = head + "。结论：上传比下载还快，说明有文件是秒传（没有实际传输），这次的速度不能用来判断瓶颈；换一次全新内容的发版再看"
 	case d.Ratio >= 0.7:
 		d.Verdict = DiagNetworkLimit
 		d.Conclusion = head + "。结论：网络本身就这么快，上传已到顶"
@@ -394,5 +412,69 @@ func judgeSpeed(d *SpeedDiag) {
 	default:
 		d.Verdict = DiagProgram
 		d.Conclusion = head + "。结论：网络和磁盘都比上传快，瓶颈在上传程序本身，可换另一种传输方式对比"
+	}
+}
+
+// markKnownContent (Path A, before the transfer) marks the missing
+// files JFrog already holds by content as checksum hits, so their time
+// never counts as a transfer rate. If the lookup cannot run, every file
+// the CLI would try to checksum-deploy (≥ 10 KiB, its default
+// threshold) is marked MaybeHit instead. Read-only: one AQL search per
+// 100 files.
+func (m *Manager) markKnownContent(id string, idx int, fr FolderResult, missing []string, manifest map[string]fileCheck) {
+	const cliMinChecksumDeploy = 10 << 10
+	var want []string
+	seen := map[string]bool{}
+	for _, rel := range missing {
+		c := manifest[rel]
+		h := strings.ToLower(c.SHA1)
+		if c.Size >= cliMinChecksumDeploy && h != "" && !seen[h] {
+			seen[h] = true
+			want = append(want, h)
+		}
+	}
+	if len(want) == 0 || m.cli == nil {
+		return
+	}
+	known, err := func() (map[string]bool, error) {
+		cfg, err := LoadHTTPServerConfig(m.cli.HomeDir, m.cli.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		u, err := NewHTTPUploader(*cfg)
+		if err != nil {
+			return nil, err
+		}
+		defer u.Close()
+		ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+		defer cancel()
+		return u.knownSHA1(ctx, want)
+	}()
+	missingSet := map[string]bool{}
+	for _, rel := range missing {
+		missingSet[rel] = true
+	}
+	hits := 0
+	m.mutate(id, func(t *Task) {
+		for i := range t.Files {
+			f := &t.Files[i]
+			rel := strings.TrimPrefix(f.Rel, fr.Name+"/")
+			if f.Sub != fr.Name || !missingSet[rel] || manifest[rel].Size < cliMinChecksumDeploy {
+				continue
+			}
+			if err != nil {
+				f.MaybeHit = true
+				continue
+			}
+			if known[strings.ToLower(manifest[rel].SHA1)] {
+				f.ChecksumHit = true
+				hits++
+			}
+		}
+	})
+	if err != nil {
+		m.logTask(id, "文件夹 "+fr.Name+"：未能只读查询 JFrog 已有内容（"+m.scrubDetail(err.Error())+"），本次速度可能含秒传")
+	} else if hits > 0 {
+		m.logTask(id, fmt.Sprintf("文件夹 %s：%d 个文件的内容 JFrog 已有，将秒传，不计入速度", fr.Name, hits))
 	}
 }

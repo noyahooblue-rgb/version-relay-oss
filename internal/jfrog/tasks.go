@@ -111,6 +111,10 @@ type FileEntry struct {
 	// instead of a per-file one.
 	ChecksumHit bool `json:"checksum_hit,omitempty"`
 	BatchWindow bool `json:"batch_window,omitempty"`
+	// MaybeHit: on Path A (CLI) the pre-transfer read-only content
+	// lookup could not run, so this file may have been deployed by
+	// checksum without anyone knowing; its rate is uncertain.
+	MaybeHit bool `json:"maybe_checksum_hit,omitempty"`
 }
 
 // FolderResult is one version folder's sub-result inside a layer
@@ -451,7 +455,6 @@ func (m *Manager) finishStopped(id string) {
 		t.Message += fmt.Sprintf("；%d 个失败（可重试）", failed)
 	}
 	t.FinishedAt = time.Now()
-	t.Speed = computeSpeed(t)
 	t.Speed = computeSpeed(t)
 	if t.Speed != nil && t.Speed.Bytes > 0 {
 		m.logLocked(t, "传输速度："+t.Speed.Text())
@@ -818,6 +821,11 @@ func (m *Manager) SelfCheck() SelfCheck {
 
 func (m *Manager) saveLocked(t *Task) error {
 	t.UpdatedAt = time.Now()
+	if m.dir == "" {
+		// A manager without a directory is memory-only (unit tests):
+		// never write "<id>.json" into the working directory.
+		return nil
+	}
 	data, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
@@ -836,6 +844,9 @@ func (m *Manager) logLocked(t *Task, line string) {
 	t.LogTail = append(t.LogTail, line)
 	if len(t.LogTail) > 60 {
 		t.LogTail = t.LogTail[len(t.LogTail)-60:]
+	}
+	if m.dir == "" {
+		return // memory-only manager (unit tests)
 	}
 	f, err := os.OpenFile(filepath.Join(m.dir, t.ID+".log"),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)

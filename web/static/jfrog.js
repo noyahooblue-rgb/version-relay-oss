@@ -1920,6 +1920,7 @@
     var rows = files.slice(0, 50).map(function (f) {
       var name = String(f.rel || "").slice(fr.name.length + 1);
       var rate = f.checksum_hit ? "秒传" : (f.batch_window ? "" : fmtRate(f.size, f.duration_ms));
+      if (!f.checksum_hit && f.maybe_checksum_hit) rate = (rate ? rate + " · " : "") + "可能秒传";
       return "<li><span>" + esc(name) + '</span><span class="muted num">' + esc(C.fmtSize(f.size || 0)) +
         (f.batch_window ? "" : " · " + esc(C.fmtDuration(f.duration_ms))) + (rate ? " · " + esc(rate) : "") + "</span></li>";
     });
@@ -1946,7 +1947,8 @@
     var h = '<div class="speed-sum" data-speed-sum>';
     if (sp && sp.bytes > 0) {
       h += '<p class="facts"><b>本次上传速度：' + esc(sp.mb_s.toFixed(1)) + " MB/s</b>（实际传输 " + sp.files + " 个文件 " + esc(C.fmtSize(sp.bytes)) + "，用时 " + esc(C.fmtDuration(sp.transfer_ms)) + "）" +
-        (sp.checksum_hit_files ? "；另有 " + sp.checksum_hit_files + " 个文件秒传，不计入速度" : "") + "</p>";
+        (sp.checksum_hit_files ? "；另有 " + sp.checksum_hit_files + " 个文件秒传，不计入速度" : "") +
+        (sp.checksum_unknown ? '；<span class="warn-t">可能含秒传</span>（没能查到 JFrog 已有哪些内容，速度可能偏高）' : "") + "</p>";
     } else if (sp && sp.checksum_hit_files) {
       h += '<p class="facts">全部 ' + sp.checksum_hit_files + " 个文件秒传（JFrog 已有相同内容），没有实际传输</p>";
     }

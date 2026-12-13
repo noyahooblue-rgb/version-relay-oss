@@ -636,6 +636,12 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 	m.setFolderPhase(id, idx, PhaseUpload)
 	folderAbs := filepath.Join(layerAbs, filepath.FromSlash(fr.Name))
 	missing := cls.Missing
+	// rc6 B3: the CLI deploys by checksum silently; find out which
+	// files JFrog already holds by content so their time is never
+	// taken for a transfer rate (read-only AQL; Path B knows itself).
+	if m.HTTP == nil {
+		m.markKnownContent(id, idx, fr, missing, manifest)
+	}
 	var settled map[string]remoteEntry
 	if m.SpecUpload || m.HTTP != nil {
 		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest)
