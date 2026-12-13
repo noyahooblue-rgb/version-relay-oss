@@ -176,7 +176,7 @@
     }
     h += '<div class="diff-sql-more">';
     if (ddl.length) {
-      h += "<details><summary>其他（非 DML：DDL / 存储过程等） " + ddl.length + " 条</summary>" + sqlChangeRows(ddl) + "</details>";
+      h += "<details><summary>其他：DDL " + ddl.length + " 条</summary>" + sqlChangeRows(ddl) + "</details>";
     }
     if (mods.length) {
       h += '<details open><summary>涉及 SQL 的模块（' + mods.length + "）</summary><ul>" +
