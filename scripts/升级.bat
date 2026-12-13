@@ -367,6 +367,7 @@ if /I "%RUN_MODE%"=="process" (
     powershell -NoProfile -Command "$exe=$env:EXE_CUR; $procs=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'version-relay.exe' -and $_.ExecutablePath -ieq $exe }; foreach($p in $procs){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; for($i=0;$i -lt 30;$i++){ $still=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'version-relay.exe' -and $_.ExecutablePath -ieq $exe }; if(-not $still){ exit 0 }; Start-Sleep -Milliseconds 500 }; exit 1" >> "%LOG_FILE%" 2>&1
     exit /b !errorlevel!
 )
+if "%SVC_NAME%"=="" exit /b 1
 sc query "%SVC_NAME%" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
     call :log "[WARN] 服务 %SVC_NAME% 未注册或查询失败，跳过 sc stop。"
