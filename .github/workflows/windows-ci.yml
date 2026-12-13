@@ -236,6 +236,8 @@ jobs:
             $script:batOut = ($out | Out-String)
             $out | Write-Host
             Write-Host "$Name ($Dir) exit=$script:batCode"
+            $tail = ($out | Select-Object -Last 8) -join " | "
+            Write-Host "::warning::B3 $Name exit=$script:batCode tail: $tail"
           }
           function Assert-Health($Port, $Label) {
             for ($i = 0; $i -lt 30; $i++) {
@@ -279,7 +281,7 @@ jobs:
             if ((Marker "$dirA\tools\marker.txt") -ne "OLD-TOOLS") { throw "A tools not rolled back to OLD" }
             if ((Marker "$dirA\tools\jfrog\jfrog.exe") -ne "OLD-JFROG") { throw "A jfrog.exe not rolled back to OLD" }
             Assert-Health 18801 "A rolled back"
-            Write-Host "B3 TOOLS SCENARIO A PASS"
+            Write-Host "::warning::B3 TOOLS SCENARIO A PASS"
           } finally { Stop-FixtureExe $dirA }
 
           Write-Host "=== B3 TOOLS SCENARIO B: upgrade + rollback WITHOUT tools ==="
@@ -300,7 +302,7 @@ jobs:
             if ($verB2 -ne $oldVer) { throw "B exe not rolled back: $verB2 vs $oldVer" }
             if (Test-Path "$dirB\tools") { throw "B tools\ appeared on rollback" }
             Assert-Health 18802 "B rolled back"
-            Write-Host "B3 TOOLS SCENARIO B PASS"
+            Write-Host "::warning::B3 TOOLS SCENARIO B PASS"
           } finally { Stop-FixtureExe $dirB }
 
           Write-Host "=== B3 TOOLS SCENARIO C: tools\jfrog\jfrog.exe occupied -> upgrade rolls back ==="
@@ -308,7 +310,10 @@ jobs:
           New-ToolsFixture $dirC 18803 $true
           Copy-Item "$env:SystemRoot\System32\cmd.exe" "$dirC\tools\jfrog\jfrog.exe" -Force
           $holder = Start-Process -FilePath "$dirC\tools\jfrog\jfrog.exe" -ArgumentList "/c", "ping -n 60 127.0.0.1 >nul" -WindowStyle Hidden -PassThru
-          Write-Host "C holder pid=$($holder.Id) image=$dirC\tools\jfrog\jfrog.exe"
+          # Also hold the file open share-read-only: the backup copy
+          # can still read it, but renaming/deleting tools\ must fail.
+          $holdStream = [IO.File]::Open("$dirC\tools\jfrog\jfrog.exe", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+          Write-Host "C holder pid=$($holder.Id) image=$dirC\tools\jfrog\jfrog.exe (running + open share-read)"
           Start-Sleep -Seconds 2
           try {
             Invoke-ToolsBat $dirC "升级.bat" ""
@@ -319,8 +324,9 @@ jobs:
             if ($verC -ne $oldVer) { throw "C exe not restored to old: $verC vs $oldVer" }
             if ((Marker "$dirC\tools\marker.txt") -ne "OLD-TOOLS") { throw "C old tools not intact" }
             Assert-Health 18803 "C rolled back"
-            Write-Host "B3 TOOLS SCENARIO C PASS"
+            Write-Host "::warning::B3 TOOLS SCENARIO C PASS"
           } finally {
+            if ($holdStream) { $holdStream.Dispose() }
             if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
             Stop-FixtureExe $dirC
           }
