@@ -447,7 +447,11 @@ func (s *Server) moveFeatureToTrash(abs, rel string, beforeMove func(session str
 	}
 	dst, err = upload.MoveIntoTrashSession(s.trashDir, session, abs, rel)
 	if err != nil {
-		_ = os.RemoveAll(filepath.Join(s.trashDir, session))
+		// Only an empty session goes: a failed cross-volume rollback
+		// may have left files there, and those must never be deleted.
+		if sessDir := filepath.Join(s.trashDir, session); !subtreeHasRegularFile(sessDir) {
+			_ = os.RemoveAll(sessDir)
+		}
 		return "", "", err
 	}
 	return session, dst, nil
