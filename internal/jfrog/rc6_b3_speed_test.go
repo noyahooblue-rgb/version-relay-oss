@@ -111,7 +111,7 @@ func TestRC6B3DiagnosisIsReadOnly(t *testing.T) {
 func TestRC6B3ProxyFor(t *testing.T) {
 	old := proxyFunc
 	defer func() { proxyFunc = old }()
-	pu, _ := url.Parse("http://user:secret@proxy.example:3128")
+	pu := &url.URL{Scheme: "http", Host: "proxy.example:3128", User: url.UserPassword("user", "secret")}
 	proxyFunc = http.ProxyURL(pu)
 	got := proxyFor("http://jfrog.example/artifactory/")
 	if got != "http://proxy.example:3128" || strings.Contains(got, "secret") {
