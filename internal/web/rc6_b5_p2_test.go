@@ -14,27 +14,23 @@ func TestRC6B5_LegacyP2_ErrorAndProxyFilter(t *testing.T) {
 		t.Fatal("upload.ErrMoveRollbackFailed must be non-nil")
 	}
 
-	// P2-3: task.diag.proxy must be stripped for non-admin users, kept for admin
+	// P2-3: task.diag proxy flag must be hidden from non-admin users, kept for admin
 	task := &jfrog.Task{
-		TaskID: "t1",
+		ID: "t1",
 		Diag: &jfrog.SpeedDiag{
 			ViaProxy: true,
-			Proxy:    "http://proxy.demo.local:8080",
 		},
 	}
 	nonAdmin := sanitizeTaskForRole(task, false)
 	if nonAdmin.Diag == nil {
 		t.Fatal("expected Diag non-nil")
 	}
-	if nonAdmin.Diag.Proxy != "" {
-		t.Fatalf("non-admin saw task.Diag.Proxy = %q, want empty", nonAdmin.Diag.Proxy)
-	}
-	if !nonAdmin.Diag.ViaProxy {
-		t.Fatal("non-admin should still see ViaProxy=true")
+	if nonAdmin.Diag.ViaProxy {
+		t.Fatalf("non-admin saw task.Diag.ViaProxy = true, want false")
 	}
 	adm := sanitizeTaskForRole(task, true)
-	if adm.Diag.Proxy != "http://proxy.demo.local:8080" {
-		t.Fatalf("admin should keep task.Diag.Proxy, got %q", adm.Diag.Proxy)
+	if !adm.Diag.ViaProxy {
+		t.Fatalf("admin should keep task.Diag.ViaProxy = true")
 	}
 
 	// P2-1: seal.Store.MarkAbnormal method must exist (compile-time check)

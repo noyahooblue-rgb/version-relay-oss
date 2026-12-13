@@ -236,6 +236,28 @@ func checkGuard(g *UnsealGuard, tree *layerTree, folders []FolderDigest, rootDig
 	return strings.Join(bad, "；")
 }
 
+// MarkAbnormal transitions a layer into StateAbnormal ("需要处理") with reason
+// (rc6 B5 P2-1: used when cross-volume trash move and its rollback both fail,
+// so the layer is never silently resealed over a half-moved folder).
+func (s *Store) MarkAbnormal(rel, reason string) error {
+	unlock := s.locks.Lock(rel)
+	defer unlock()
+	rec, err := s.loadLayerRecord(rel)
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		rec = &LayerRecord{Rel: rel}
+	}
+	rec.State = StateAbnormal
+	rec.AbnormalReason = reason
+	if err := s.saveLayerRecord(rec); err != nil {
+		return err
+	}
+	s.Invalidate(rel)
+	return nil
+}
+
 // ClearAbnormalBy is the admin-only exit from "需要处理" (v1.5): the
 // layer returns to unsealed with no guard and no read-only
 // attributes, ready for a fresh seal. The web layer restricts it to

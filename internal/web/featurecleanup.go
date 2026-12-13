@@ -373,6 +373,26 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 		return s.saveCleanupJournal(j)
 	})
 	if err != nil {
+		// rc6 B5 P2-1 & P2-2: if cross-volume move AND its rollback both failed,
+		// partial files remain in the trash session. Register them in trashIdx so
+		// they are never silently purged after 7 days, and mark the layer abnormal
+		// instead of resealing over a half-moved folder.
+		if errors.Is(err, upload.ErrMoveRollbackFailed) {
+			if session != "" {
+				s.trashIdx.recordReplace(session, verRel, "跨盘移入失败且未能全部移回，请人工核对", op)
+			}
+			var abnormalErr error
+			if wasSealed {
+				abnormalErr = s.seals.MarkAbnormal(layer, "清理旧功能版跨盘移入失败且回滚未完成，需要人工处理")
+			}
+			s.dropCleanupJournal(layer)
+			detail := "失败（跨盘移入回收区失败且回滚未完成，部分文件留在回收区 " + session + "，层已置为需要处理）：" + err.Error()
+			if abnormalErr != nil {
+				detail += "；标记异常失败：" + abnormalErr.Error()
+			}
+			s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic(detail))
+			return errors.New(s.sanitizePublic(err.Error()))
+		}
 		rerr := s.resealAfterCleanup(layer, op, wasSealed)
 		s.dropCleanupJournal(layer)
 		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic("失败（移入回收区失败，版本留在原位"+resealText(rerr, wasSealed)+"）："+err.Error()))
@@ -382,15 +402,24 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	if rerr := s.resealAfterCleanup(layer, op, wasSealed); rerr != nil {
 		// Put the folder back and seal again: the layer ends as it began.
 		back := s.restoreFeatureFromTrash(session, dst, abs, verRel, size)
-		r2 := s.resealAfterCleanup(layer, op, wasSealed)
+		var r2 error
+		if back == nil {
+			r2 = s.resealAfterCleanup(layer, op, wasSealed)
+		} else {
+			// rc6 B5 P2-1 & P2-2: restore failed -> keep registered in trashIdx
+			// and stop the layer in abnormal ("需要处理") instead of resealing.
+			s.trashIdx.recordReplace(session, verRel, "重封失败且未能移回原位，请人工核对", op)
+			if wasSealed {
+				r2 = s.seals.MarkAbnormal(layer, "清理旧功能版重封失败且版本未能移回原位，需要人工处理")
+			}
+		}
 		s.dropCleanupJournal(layer)
 		detail := "失败（重封未通过：" + rerr.Error() + "）；版本"
 		if back == nil {
-			detail += "已移回原位"
+			detail += "已移回原位" + resealText(r2, wasSealed)
 		} else {
-			detail += "未能移回原位（" + back.Error() + "），仍在回收区 " + session
+			detail += "未能移回原位（" + back.Error() + "），仍在回收区 " + session + "，类型层已置为需要处理"
 		}
-		detail += resealText(r2, wasSealed)
 		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic(detail))
 		return errors.New(s.sanitizePublic(rerr.Error()))
 	}

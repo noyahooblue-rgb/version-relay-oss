@@ -337,6 +337,12 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if exePath, eerr := os.Executable(); eerr == nil {
+		diffSt.SetDecompiler(diffstore.DiscoverBundledDecompiler(
+			filepath.Dir(exePath),
+			filepath.Join(cfg.Storage.DataDir, "diff", "decompile-cache"),
+		))
+	}
 	s := &Server{
 		pathB: pathB,
 		cfg:          cfg,

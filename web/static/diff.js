@@ -115,6 +115,7 @@
     }
     list.forEach(function (f) {
       var note = f.is_container ? ' <span class="diff-badge src">容器</span>' : "";
+      if (f.decompiled) note += ' <span class="diff-badge src">反编译源码</span>';
       var big = f.line_diff_note ? '<p class="muted t13">' + esc(f.line_diff_note) + "</p>" : "";
       html += '<div class="diff-file-item"><div class="diff-file-row"><span class="diff-file-path">' + esc(f.path) + "</span>" + note + "</div>" + big + renderLineDiff(f.line_diff) + "</div>";
     });

@@ -212,6 +212,14 @@ type Store struct {
 	degraded      bool
 	degradeReason string
 	migEvent      *MigrationEvent
+	decompiler    *Decompiler // rc6 B5: optional Vineflower decompiler
+}
+
+// SetDecompiler attaches a Vineflower decompiler for own .class comparisons.
+func (s *Store) SetDecompiler(d *Decompiler) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.decompiler = d
 }
 
 // Open initializes or loads a diffstore rooted at dir (e.g. <data_dir>/diff).

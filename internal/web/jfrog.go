@@ -172,8 +172,22 @@ func (s *Server) handleJFrogStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stopping": true})
 }
 
+// sanitizeTaskForRole redacts admin-only diagnosis details (proxy routing
+// state) before returning a task snapshot to non-admin users (rc6 B5 P2-3).
+func sanitizeTaskForRole(task *jfrog.Task, isAdmin bool) *jfrog.Task {
+	if task == nil || isAdmin || task.Diag == nil {
+		return task
+	}
+	cp := *task
+	d := *task.Diag
+	d.ViaProxy = false
+	cp.Diag = &d
+	return &cp
+}
+
 func (s *Server) handleJFrogStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardWrite(w, r); !ok {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
 		return
 	}
 	id, ok := decodeTaskID(w, r)
@@ -185,7 +199,7 @@ func (s *Server) handleJFrogStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "任务不存在")
 		return
 	}
-	writeJSON(w, http.StatusOK, task)
+	writeJSON(w, http.StatusOK, sanitizeTaskForRole(task, ac.IsAdmin()))
 }
 
 // stripFolderStatusIdentity applies the 2-3/H4 serving rule
@@ -243,7 +257,7 @@ func (s *Server) handleJFrogLatest(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"self_check": chk}
 	if task, found := s.jfrog.LatestForLayer(rel); found {
-		resp["task"] = task
+		resp["task"] = sanitizeTaskForRole(task, ac.IsAdmin())
 	} else {
 		resp["task"] = nil
 	}

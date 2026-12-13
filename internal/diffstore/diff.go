@@ -18,8 +18,9 @@ type FileDiff struct {
 	OldSHA256   string     `json:"old_sha256,omitempty"`
 	NewSHA256   string     `json:"new_sha256,omitempty"`
 	IsContainer bool       `json:"is_container,omitempty"`
+	Decompiled  bool       `json:"decompiled,omitempty"` // rc6 B5: LineDiff comes from Vineflower decompilation
 	LineDiff    []DiffLine `json:"line_diff,omitempty"`
-	// LineDiffNote says why there is no line diff (rc5 §6.2: too large).
+	// LineDiffNote says why there is no line diff (rc5 §6.2: too large, or rc6 B5 decompile fallback).
 	LineDiffNote string `json:"line_diff_note,omitempty"`
 }
 
@@ -141,6 +142,9 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if raw, err := s.ReadBlob(nf.SHA256); err == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", string(decodeTextForDiff(raw)))
 				}
+			} else if nf.IsOwnClass && s.decompiler != nil {
+				nfCopy := nf
+				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(nil, &nfCopy)
 			}
 			added = append(added, fd)
 			continue
@@ -161,6 +165,9 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if err1 == nil && err2 == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
 				}
+			} else if (nf.IsOwnClass || of.IsOwnClass) && s.decompiler != nil {
+				ofCopy, nfCopy := of, nf
+				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(&ofCopy, &nfCopy)
 			}
 			modified = append(modified, fd)
 		}
@@ -184,6 +191,9 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if raw, err := s.ReadBlob(of.SHA256); err == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(raw)), "")
 				}
+			} else if of.IsOwnClass && s.decompiler != nil {
+				ofCopy := of
+				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(&ofCopy, nil)
 			}
 			deleted = append(deleted, fd)
 		}

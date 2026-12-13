@@ -85,6 +85,48 @@ elif [ -n "$exe" ]; then
   fail=1
 fi
 
+# rc6 B5: verify SHA256SUMS covers version-relay.exe and every file under tools/ (if present)
+# and that every listed checksum matches the extracted archive.
+python3 - "$tmp" <<'PY' || fail=1
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+sums_files = list(root.rglob("SHA256SUMS"))
+if not sums_files:
+    print("G-H FAIL: SHA256SUMS not found after extract")
+    sys.exit(1)
+sums_path = sums_files[0]
+base = sums_path.parent
+recorded = {}
+for line in sums_path.read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    parts = line.split(None, 1)
+    if len(parts) != 2:
+        print(f"G-H FAIL: malformed SHA256SUMS line: {line}")
+        sys.exit(1)
+    h, rel = parts[0].lower(), parts[1].lstrip("*").replace("\\", "/").lstrip("./")
+    recorded[rel] = h
+for rel, want in recorded.items():
+    p = base / rel
+    if not p.is_file():
+        print(f"G-H FAIL: SHA256SUMS entry missing in zip: {rel}")
+        sys.exit(1)
+    got = hashlib.sha256(p.read_bytes()).hexdigest().lower()
+    if got != want:
+        print(f"G-H FAIL: SHA256 mismatch for {rel}: got {got} want {want}")
+        sys.exit(1)
+tools_dir = base / "tools"
+if tools_dir.is_dir():
+    for f in sorted(tools_dir.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(base).as_posix()
+            if rel not in recorded:
+                print(f"G-H FAIL: tools file not covered by SHA256SUMS: {rel}")
+                sys.exit(1)
+print(f"G-H SHA256SUMS verified ({len(recorded)} entries, tools covered)")
+PY
+
 rm -rf "$tmp"
 [ "$fail" = 0 ] && echo "G-H PASS $ZIP $TAG" || echo "G-H FAIL $ZIP $TAG"
 exit $fail

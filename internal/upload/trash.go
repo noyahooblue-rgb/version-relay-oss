@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// ErrMoveRollbackFailed indicates a cross-volume move failed AND some
+// already-moved files could not be moved back (they stay in the trash session).
+var ErrMoveRollbackFailed = errors.New("跨盘移动失败且部分文件未能移回原位")
+
 // MoveToTrash moves the file or directory at abs into the trash area,
 // preserving its storage-relative path under a timestamped session
 // folder, and returns the trash-side path. Rename is tried first; a
@@ -159,7 +163,7 @@ func movePath(src, dst string) error {
 		}
 		return fmt.Errorf("跨盘移动失败，已移动的文件已全部移回原位: %w", werr)
 	}
-	return fmt.Errorf("跨盘移动失败，%d 个文件未能移回原位，仍保留在回收区（未删除），请人工核对: %w", len(stuck), werr)
+	return fmt.Errorf("%w，%d 个文件仍保留在回收区（未删除），请人工核对: %v", ErrMoveRollbackFailed, len(stuck), werr)
 }
 
 // CleanupTrash physically removes trash session folders whose
