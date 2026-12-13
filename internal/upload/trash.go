@@ -74,8 +74,14 @@ func MoveIntoTrashSession(trashDir, session, abs, rel string) (string, error) {
 
 // movePath renames, falling back to a recursive copy for directories
 // (moveFile covers the single-file case).
+// renameFn / moveFileFn are seams for fault-injection tests.
+var (
+	renameFn   = os.Rename
+	moveFileFn = moveFile
+)
+
 func movePath(src, dst string) error {
-	if err := os.Rename(src, dst); err == nil {
+	if err := renameFn(src, dst); err == nil {
 		return nil
 	}
 	fi, err := os.Stat(src)
@@ -104,7 +110,7 @@ func movePath(src, dst string) error {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("回收区移动遇到非普通文件 %s", path)
 		}
-		return moveFile(path, target)
+		return moveFileFn(path, target)
 	})
 	if err != nil {
 		os.RemoveAll(dst)
