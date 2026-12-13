@@ -35,7 +35,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -920,31 +919,25 @@ func (m *Manager) checkCaseCollisions(segs []string) error {
 	return nil
 }
 
-// moveFile renames, falling back to copy+remove across volumes (the
-// trash area may live on a different drive than the storage root).
+// moveFile renames, falling back to copy+remove ONLY across volumes
+// (the trash area may live on a different drive than the storage
+// root). Any other rename failure — a locked target above all —
+// aborts with src untouched and no copy left behind (rc6 B2 extra
+// acceptance, 2026-12-13).
 func moveFile(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
+	} else if !isCrossDevice(err) {
 		return err
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if err != nil {
+	if err := copyFileContents(src, dst); err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+	if err := os.Remove(src); err != nil {
 		os.Remove(dst)
 		return err
 	}
-	if err := out.Close(); err != nil {
-		os.Remove(dst)
-		return err
-	}
-	return os.Remove(src)
+	return nil
 }
 
 // keyedMutex is a refcounted per-key mutex (version-level locks, §4.2).

@@ -7,6 +7,7 @@ package upload
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,11 +73,26 @@ func MoveIntoTrashSession(trashDir, session, abs, rel string) (string, error) {
 	return dst, nil
 }
 
-// movePath renames, falling back to a recursive copy for directories
-// (moveFile covers the single-file case).
+// movePath moves src to dst failure-atomically: on ANY error the
+// source tree is still complete in place (rc6 B2 extra acceptance,
+// 2026-12-13: a version file held open without delete sharing must
+// leave the version intact, not half-moved).
+//
+// Rename is tried first. Only a cross-volume rename failure falls
+// back to copying: any other rename failure (locked file, sharing
+// violation, permission) aborts with src untouched — the old
+// copy-file-by-file fallback removed each source file as it went,
+// so hitting a locked file midway had already deleted the earlier
+// files from src, and the rollback then deleted their only copies.
+// The cross-volume path copies the WHOLE tree before removing
+// anything from src, and if the src removal still fails midway
+// (locked file), the already-removed files are restored from the
+// copies before the copies are dropped.
 func movePath(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
+	} else if !isCrossDevice(err) {
+		return err
 	}
 	fi, err := os.Stat(src)
 	if err != nil {
@@ -85,7 +101,22 @@ func movePath(src, dst string) error {
 	if !fi.IsDir() {
 		return moveFile(src, dst)
 	}
-	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+	if err := copyTree(src, dst); err != nil {
+		os.RemoveAll(dst)
+		return err
+	}
+	if err := os.RemoveAll(src); err != nil {
+		restoreMissing(src, dst)
+		os.RemoveAll(dst)
+		return err
+	}
+	return nil
+}
+
+// copyTree copies the directory tree src to dst without removing
+// anything from src.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -104,13 +135,54 @@ func movePath(src, dst string) error {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("回收区移动遇到非普通文件 %s", path)
 		}
-		return moveFile(path, target)
+		return copyFileContents(path, target)
 	})
+}
+
+// restoreMissing copies back every file of dst that is missing
+// under src (best effort; used to undo a partial src removal).
+func restoreMissing(src, dst string) {
+	_ = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(dst, path)
+		if err != nil {
+			return nil
+		}
+		target := filepath.Join(src, rel)
+		if _, err := os.Stat(target); err == nil {
+			return nil // still in place
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return nil
+		}
+		_ = copyFileContents(path, target)
+		return nil
+	})
+}
+
+// copyFileContents copies one regular file, refusing to overwrite.
+func copyFileContents(src, dst string) error {
+	in, err := os.Open(src)
 	if err != nil {
-		os.RemoveAll(dst)
 		return err
 	}
-	return os.RemoveAll(src)
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return nil
 }
 
 // CleanupTrash physically removes trash session folders whose
