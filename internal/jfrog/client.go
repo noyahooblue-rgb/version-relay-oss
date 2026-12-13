@@ -44,8 +44,39 @@ type Client struct {
 	ProgressInterval time.Duration // outer-layer CLI progress poll cadence (default 250ms)
 }
 
-// ResolvePath finds the CLI: the configured absolute path when given,
-// otherwise a PATH lookup for jfrog / jfrog.exe.
+// BundledCLIDir is where the release package ships its own JFrog CLI
+// (rc6 R6-4): tools\jfrog\ next to version-relay.exe, the same v1
+// 1.39.7 that passed G-B. It reads the same CLI home (credentials are
+// never entered twice).
+const BundledCLIDir = "tools/jfrog"
+
+// bundledCLI returns the packaged CLI next to the running executable,
+// or "" when the package has none.
+func bundledCLI() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(exe), filepath.FromSlash(BundledCLIDir))
+	for _, name := range []string{"jfrog.exe", "jfrog"} {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// IsBundledCLI reports whether path is the packaged CLI.
+func IsBundledCLI(path string) bool {
+	b := bundledCLI()
+	return b != "" && strings.EqualFold(filepath.Clean(b), filepath.Clean(path))
+}
+
+// ResolvePath finds the CLI: the configured absolute path when given
+// (the field can point back at an installed jfrog.exe), otherwise the
+// packaged tools\jfrog\jfrog.exe (rc6), otherwise a PATH lookup for
+// jfrog / jfrog.exe.
 func ResolvePath(configured string) (string, error) {
 	if configured != "" {
 		p, fi, err := statExecutable(configured)
@@ -56,6 +87,9 @@ func ResolvePath(configured string) (string, error) {
 			return "", fmt.Errorf("配置的 jfrog.cli_path %s 是目录，不是可执行文件", configured)
 		}
 		return p, nil
+	}
+	if b := bundledCLI(); b != "" {
+		return b, nil
 	}
 	for _, name := range []string{"jfrog", "jfrog.exe"} {
 		if p, err := exec.LookPath(name); err == nil {

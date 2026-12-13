@@ -30,6 +30,17 @@
   </div>
   {{end}}
 
+  {{if .Proxy}}
+  <div class="banner section" data-tone="danger" id="set-proxy-banner">
+    <svg class="i" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+    {{if .IsAdmin}}<p class="grow"><b>JFrog 地址走了代理（{{.Proxy}}），上传会被拖慢，建议加入 NO_PROXY。</b><br>用管理员身份打开 cmd 执行：<code class="mono">{{.NoProxyCmd}}</code>，然后重启中转站服务。</p>
+    {{else}}<p class="grow"><b>JFrog 地址走了代理，上传会被拖慢。</b>请联系系统管理员在本页查看处理办法。</p>{{end}}
+  </div>
+  {{end}}
+  {{if .CLIPath}}
+  <p class="meta section" id="set-cli-line"><span>JFrog CLI：{{if .CLIBundled}}发布包自带（tools\jfrog，v1 1.39.7）{{else}}部署机上另装的 jfrog（配置项 jfrog.cli_path 或 PATH）{{end}}</span></p>
+  {{end}}
+
   <div class="banner section set-effect" data-tone="primary">
     <svg class="i" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5zM12 15.5v-6m0 0l-2.5 2.5M12 9.5l2.5 2.5"/></svg>
     <p class="grow"><span class="t12 muted set-effect-l">当前生效</span><span id="cur-effect">{{.EffectSentence}}</span></p>

@@ -28,6 +28,16 @@ if not "%~1"=="" (
     set "EXE_NEW=%BASE_DIR%\version-relay.exe.new"
 )
 set "EXE_BAK=%BASE_DIR%\version-relay.exe.prev"
+REM rc6: 发布包自带 tools\（jfrog CLI 等）。新版 tools 取自新 exe 同目录下的 tools\
+REM （传参时），或部署目录下的 tools.new\（未传参时）；旧 tools\ 改名为 tools.prev 留作回滚。
+if not "%~1"=="" (
+    set "TOOLS_NEW=%~dp1tools"
+) else (
+    set "TOOLS_NEW=%BASE_DIR%\tools.new"
+)
+set "TOOLS_CUR=%BASE_DIR%\tools"
+set "TOOLS_BAK=%BASE_DIR%\tools.prev"
+set "TOOLS_SWAPPED=0"
 
 set "TMP_KV=%TEMP%\vr-upgrade-kv-%RANDOM%-%RANDOM%.tmp"
 powershell -NoProfile -Command "Write-Output ('TS='+(Get-Date -Format 'yyyyMMdd-HHmmss')); Write-Output ('NOW_EPOCH='+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" > "%TMP_KV%"
@@ -119,6 +129,14 @@ copy /Y "%CFG_FILE%" "%BAK_DIR%\version-relay.yaml" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
     call :log "[ERROR] 备份配置文件失败: %CFG_FILE%"
     goto :fail_no_rollback
+)
+
+if exist "%TOOLS_CUR%\" (
+    xcopy /E /I /Y /Q "%TOOLS_CUR%" "%BAK_DIR%\tools" >> "%LOG_FILE%" 2>&1
+    if errorlevel 1 (
+        call :log "[ERROR] 备份 tools\ 到备份目录失败"
+        goto :fail_no_rollback
+    )
 )
 
 if exist "%EXE_CUR%" (
@@ -226,6 +244,30 @@ if errorlevel 1 (
     call :log "[ERROR] 替换新 exe 失败（请确认服务已完全停止且无杀毒占用）"
     goto :rollback
 )
+if not exist "%TOOLS_NEW%\" (
+    call :log "      未找到新版 tools（%TOOLS_NEW%），保留现有 tools\"
+    goto :tools_done
+)
+if /I "%TOOLS_NEW%"=="%TOOLS_CUR%" (
+    call :log "      新版 tools 已在部署目录，无需替换"
+    goto :tools_done
+)
+call :log "      替换 tools\（旧的改名为 tools.prev）..."
+if exist "%TOOLS_BAK%\" rmdir /S /Q "%TOOLS_BAK%" >> "%LOG_FILE%" 2>&1
+if exist "%TOOLS_CUR%\" (
+    move "%TOOLS_CUR%" "%TOOLS_BAK%" >> "%LOG_FILE%" 2>&1
+    if errorlevel 1 (
+        call :log "[ERROR] 旧 tools\ 改名失败（可能有文件被占用）"
+        goto :rollback
+    )
+)
+set "TOOLS_SWAPPED=1"
+xcopy /E /I /Y /Q "%TOOLS_NEW%" "%TOOLS_CUR%" >> "%LOG_FILE%" 2>&1
+if errorlevel 1 (
+    call :log "[ERROR] 复制新版 tools\ 失败"
+    goto :rollback
+)
+:tools_done
 
 REM ============================================================================
 REM Step 4: 启动服务
@@ -276,6 +318,11 @@ REM ============================================================================
 :rollback
 call :log "[WARN] 升级步骤失败，开始自动回滚旧版本..."
 call :stop_runtime
+if "%TOOLS_SWAPPED%"=="1" (
+    if exist "%TOOLS_CUR%\" rmdir /S /Q "%TOOLS_CUR%" >> "%LOG_FILE%" 2>&1
+    if exist "%TOOLS_BAK%\" move "%TOOLS_BAK%" "%TOOLS_CUR%" >> "%LOG_FILE%" 2>&1
+    call :log "[ROLLBACK] 已换回旧版 tools\"
+)
 if exist "%EXE_BAK%" (
     copy /Y "%EXE_BAK%" "%EXE_CUR%" >> "%LOG_FILE%" 2>&1
     call :start_runtime

@@ -14,7 +14,7 @@ done
 
 fail=0
 list=$(python3 -c "import zipfile,sys; print('\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))" "$ZIP") || { echo "G-H FAIL: unreadable zip $ZIP"; exit 1; }
-for req in "example.yaml" "docs/" "ops/" "scripts/" "升级.bat" "SHA256SUMS" "version-relay.exe"; do
+for req in "example.yaml" "docs/" "ops/" "scripts/" "升级.bat" "SHA256SUMS" "version-relay.exe" "tools/jfrog/jfrog.exe"; do
   if ! grep -qF "$req" <<<"$list"; then echo "G-H FAIL: missing $req"; fail=1; fi
 done
 
@@ -22,6 +22,39 @@ ver="${TAG#v}"
 tmp=$(mktemp -d)
 python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$ZIP" "$tmp" 2>/dev/null
 exe=$(find "$tmp" -name 'version-relay.exe' | head -1)
+
+# rc6 R6-4: the package ships its own tools (tools/jfrog/jfrog.exe, the
+# v1 1.39.7 that passed G-B). SHA256SUMS must list every file under
+# tools/ with the right hash, so a swapped or missing tool is caught.
+if [ -d "$tmp" ]; then
+  sums=$(find "$tmp" -name SHA256SUMS | head -1)
+  if [ -n "$sums" ]; then
+    pkgroot=$(dirname "$sums")
+    if ! python3 - "$pkgroot" <<'PY'
+import hashlib, os, sys
+root = sys.argv[1]
+want = {}
+for line in open(os.path.join(root, "SHA256SUMS"), encoding="utf-8"):
+    line = line.strip()
+    if not line:
+        continue
+    h, _, name = line.partition(" ")
+    want[name.lstrip(" *").replace("\\", "/")] = h.lower()
+bad = 0
+tools = os.path.join(root, "tools")
+for dp, _, fns in os.walk(tools):
+    for fn in fns:
+        rel = os.path.relpath(os.path.join(dp, fn), root).replace(os.sep, "/")
+        h = hashlib.sha256(open(os.path.join(dp, fn), "rb").read()).hexdigest()
+        if rel not in want:
+            print("G-H FAIL: " + rel + " not listed in SHA256SUMS"); bad = 1
+        elif want[rel] != h:
+            print("G-H FAIL: " + rel + " hash differs from SHA256SUMS"); bad = 1
+sys.exit(bad)
+PY
+    then fail=1; fi
+  fi
+fi
 
 # Every .bat must be pure CRLF: cmd.exe misparses LF-only batch files
 # (rc5 field report: 升级.bat printed garbage on a code page 936 console).

@@ -84,6 +84,13 @@ jobs:
           # inside the full-suite line above (item ④).
           Invoke-NamedTest "TestReplaceRetriesTransient" "./internal/atomicfile/"
           Invoke-NamedTest "TestReplaceRealFile" "./internal/atomicfile/"
+          # rc6 B3 acceptance (PR #34 supplement items 2-3), verbose so
+          # the speed summary, verdict and AQL status codes are in the
+          # raw CI log: CLI 秒传 excluded from speed with no 网络到顶
+          # conclusion, and the Deploy/Read AQL lookup status codes
+          # (stub; no real JFrog credentials in CI).
+          Invoke-NamedTest "TestRC6B3AcceptanceCLIHitExcludedNoNetworkLimit" "./internal/jfrog/"
+          Invoke-NamedTest "TestRC6B3AcceptanceAQLDeployReadStatusCodes" "./internal/jfrog/"
 
       - name: Hashcache invalidation stability (count=5)
         shell: pwsh
@@ -185,6 +192,172 @@ jobs:
               ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           }
           Write-Host "bat EOL regression PASS: LF exit=$lfCode, CRLF upgrade+rollback exit=0"
+
+      # rc6 B3 acceptance (PR #34 supplement item 1): the bundled
+      # tools\ (jfrog CLI) ride along with upgrade/rollback on real
+      # Windows, process mode. Three runs: with tools, without
+      # tools, tools\jfrog truly held (cwd inside + share-read:
+      # rename fails, upgrade rolls back, old exe + old tools
+      # intact), and jfrog.exe merely running (upgrade succeeds).
+      - name: rc6 B3 tools upgrade/rollback (with tools, without tools, jfrog.exe occupied)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "vr-rc6-b3-tools"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $env:CGO_ENABLED = "0"
+          $newExe = Join-Path $root "version-relay-new.exe"
+          go build -trimpath -ldflags "-X main.Version=rc6-b3-new" -o $newExe .
+          if ($LASTEXITCODE -ne 0) { throw "build new exe failed" }
+          $oldVer = (& .\version-relay.exe version).Trim()
+          Write-Host "old exe: $oldVer ; new exe: $((& $newExe version).Trim())"
+          function New-ToolsFixture($Dir, $Port, $WithTools) {
+            New-Item -ItemType Directory -Force -Path $Dir, "$Dir\versions", "$Dir\data" | Out-Null
+            Copy-Item version-relay.exe (Join-Path $Dir "version-relay.exe")
+            Copy-Item $newExe (Join-Path $Dir "version-relay.exe.new")
+            Copy-Item "scripts\升级.bat" (Join-Path $Dir "升级.bat")
+            Copy-Item "scripts\回退.bat" (Join-Path $Dir "回退.bat")
+            $yaml = "server:`n  listen: '127.0.0.1:$Port'`nstorage:`n  root: '$Dir\versions'`n  data_dir: '$Dir\data'`n"
+            [IO.File]::WriteAllText((Join-Path $Dir "version-relay.yaml"), $yaml, [Text.UTF8Encoding]::new($false))
+            if ($WithTools) {
+              New-Item -ItemType Directory -Force -Path "$Dir\tools\jfrog", "$Dir\tools.new\jfrog" | Out-Null
+              [IO.File]::WriteAllText("$Dir\tools\marker.txt", "OLD-TOOLS")
+              [IO.File]::WriteAllText("$Dir\tools\jfrog\jfrog.exe", "OLD-JFROG")
+              [IO.File]::WriteAllText("$Dir\tools.new\marker.txt", "NEW-TOOLS")
+              [IO.File]::WriteAllText("$Dir\tools.new\jfrog\jfrog.exe", "NEW-JFROG")
+            }
+          }
+          function Invoke-ToolsBat($Dir, $Name, $ArgLine) {
+            $env:VR_RUN_MODE = "process"
+            $ErrorActionPreference = "Continue"
+            $out = & cmd.exe /c "call `"$Dir\$Name`" $ArgLine" 2>&1
+            $script:batCode = $LASTEXITCODE
+            $script:batOut = ($out | Out-String)
+            $out | Write-Host
+            Write-Host "$Name ($Dir) exit=$script:batCode"
+            $tail = ($out | Select-Object -Last 8) -join " | "
+            Write-Host "::warning::B3 $Name exit=$script:batCode tail: $tail"
+          }
+          function Assert-Health($Port, $Label) {
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $h = (Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2 -UseBasicParsing).StatusCode
+                if ($h -eq 200) { Write-Host "$Label health HTTP 200"; return }
+              } catch {}
+              Start-Sleep -Milliseconds 500
+            }
+            throw "$Label health check failed on port $Port"
+          }
+          function Stop-FixtureExe($Dir) {
+            $exe = Join-Path $Dir "version-relay.exe"
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -ieq "version-relay.exe" -and $_.ExecutablePath -ieq $exe } |
+              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          }
+          function Marker($Path) {
+            if (-not (Test-Path $Path)) { return "<missing>" }
+            return ([IO.File]::ReadAllText($Path)).Trim()
+          }
+
+          Write-Host "=== B3 TOOLS SCENARIO A: upgrade + rollback WITH tools ==="
+          $dirA = Join-Path $root "with-tools"
+          New-ToolsFixture $dirA 18801 $true
+          try {
+            Invoke-ToolsBat $dirA "升级.bat" ""
+            if ($script:batCode -ne 0) { throw "A upgrade exit=$script:batCode" }
+            $verA = (& "$dirA\version-relay.exe" version).Trim()
+            Write-Host "A after upgrade: ver=$verA tools=$(Marker "$dirA\tools\marker.txt") jfrog=$(Marker "$dirA\tools\jfrog\jfrog.exe") tools.prev=$(Marker "$dirA\tools.prev\marker.txt")"
+            if ($verA -notmatch "rc6-b3-new") { throw "A exe not upgraded: $verA" }
+            if ((Marker "$dirA\tools\marker.txt") -ne "NEW-TOOLS") { throw "A tools not swapped to NEW" }
+            if ((Marker "$dirA\tools\jfrog\jfrog.exe") -ne "NEW-JFROG") { throw "A jfrog.exe not swapped to NEW" }
+            if ((Marker "$dirA\tools.prev\marker.txt") -ne "OLD-TOOLS") { throw "A tools.prev does not hold OLD tools" }
+            Assert-Health 18801 "A upgraded"
+            Invoke-ToolsBat $dirA "回退.bat" "--yes"
+            if ($script:batCode -ne 0) { throw "A rollback exit=$script:batCode" }
+            $verA2 = (& "$dirA\version-relay.exe" version).Trim()
+            Write-Host "A after rollback: ver=$verA2 tools=$(Marker "$dirA\tools\marker.txt") jfrog=$(Marker "$dirA\tools\jfrog\jfrog.exe")"
+            if ($verA2 -ne $oldVer) { throw "A exe not rolled back: $verA2 vs $oldVer" }
+            if ((Marker "$dirA\tools\marker.txt") -ne "OLD-TOOLS") { throw "A tools not rolled back to OLD" }
+            if ((Marker "$dirA\tools\jfrog\jfrog.exe") -ne "OLD-JFROG") { throw "A jfrog.exe not rolled back to OLD" }
+            Assert-Health 18801 "A rolled back"
+            Write-Host "::warning::B3 TOOLS SCENARIO A PASS"
+          } finally { Stop-FixtureExe $dirA }
+
+          Write-Host "=== B3 TOOLS SCENARIO B: upgrade + rollback WITHOUT tools ==="
+          $dirB = Join-Path $root "without-tools"
+          New-ToolsFixture $dirB 18802 $false
+          try {
+            Invoke-ToolsBat $dirB "升级.bat" ""
+            if ($script:batCode -ne 0) { throw "B upgrade exit=$script:batCode" }
+            $verB = (& "$dirB\version-relay.exe" version).Trim()
+            Write-Host "B after upgrade: ver=$verB toolsExists=$(Test-Path "$dirB\tools")"
+            if ($verB -notmatch "rc6-b3-new") { throw "B exe not upgraded: $verB" }
+            if (Test-Path "$dirB\tools") { throw "B tools\ appeared although the package had none" }
+            Assert-Health 18802 "B upgraded"
+            Invoke-ToolsBat $dirB "回退.bat" "--yes"
+            if ($script:batCode -ne 0) { throw "B rollback exit=$script:batCode" }
+            $verB2 = (& "$dirB\version-relay.exe" version).Trim()
+            Write-Host "B after rollback: ver=$verB2 toolsExists=$(Test-Path "$dirB\tools")"
+            if ($verB2 -ne $oldVer) { throw "B exe not rolled back: $verB2 vs $oldVer" }
+            if (Test-Path "$dirB\tools") { throw "B tools\ appeared on rollback" }
+            Assert-Health 18802 "B rolled back"
+            Write-Host "::warning::B3 TOOLS SCENARIO B PASS"
+          } finally { Stop-FixtureExe $dirB }
+
+          Write-Host "=== B3 TOOLS SCENARIO C1: tools\jfrog held (cwd inside + share-read, no delete share) -> rename truly fails, upgrade rolls back ==="
+          $dirC = Join-Path $root "occupied"
+          New-ToolsFixture $dirC 18803 $true
+          Copy-Item "$env:SystemRoot\System32\cmd.exe" "$dirC\tools\jfrog\jfrog.exe" -Force
+          # Holder process with its working directory inside
+          # tools\jfrog, plus the file held open share-read-only
+          # (FileShare.Read = no delete sharing): backup xcopy can
+          # still read, but moving tools\ to tools.prev must fail.
+          $holder = Start-Process -FilePath "$dirC\tools\jfrog\jfrog.exe" -ArgumentList "/c", "ping -n 60 127.0.0.1 >nul" -WorkingDirectory "$dirC\tools\jfrog" -WindowStyle Hidden -PassThru
+          $holdStream = [IO.File]::Open("$dirC\tools\jfrog\jfrog.exe", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+          Write-Host "C1 holder pid=$($holder.Id) cwd=$dirC\tools\jfrog (running + cwd inside + open share-read, no delete share)"
+          Start-Sleep -Seconds 2
+          try {
+            Invoke-ToolsBat $dirC "升级.bat" ""
+            if ($script:batCode -eq 0) { throw "C1 upgrade unexpectedly succeeded while tools rename was blocked" }
+            if ($script:batOut -notmatch "\[ROLLBACK\]") { throw "C1 output has no [ROLLBACK] confirmation" }
+            $verC = (& "$dirC\version-relay.exe" version).Trim()
+            Write-Host "C1 after failed upgrade: exit=$script:batCode ver=$verC tools=$(Marker "$dirC\tools\marker.txt")"
+            if ($verC -ne $oldVer) { throw "C1 exe not restored to old: $verC vs $oldVer" }
+            if ((Marker "$dirC\tools\marker.txt") -ne "OLD-TOOLS") { throw "C1 old tools not intact" }
+            Assert-Health 18803 "C1 rolled back"
+            Write-Host "::warning::B3 TOOLS SCENARIO C1 PASS"
+          } finally {
+            if ($holdStream) { $holdStream.Dispose() }
+            if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
+            Stop-FixtureExe $dirC
+          }
+
+          Write-Host "=== B3 TOOLS SCENARIO C2: jfrog.exe merely running -> upgrade still succeeds ==="
+          $dirD = Join-Path $root "running-only"
+          New-ToolsFixture $dirD 18804 $true
+          Copy-Item "$env:SystemRoot\System32\cmd.exe" "$dirD\tools\jfrog\jfrog.exe" -Force
+          # Running image only, cwd elsewhere, no extra handle:
+          # Windows allows renaming the directory, so the upgrade
+          # succeeding is the correct behaviour.
+          $runner = Start-Process -FilePath "$dirD\tools\jfrog\jfrog.exe" -ArgumentList "/c", "ping -n 60 127.0.0.1 >nul" -WorkingDirectory $root -WindowStyle Hidden -PassThru
+          Write-Host "C2 runner pid=$($runner.Id) image=$dirD\tools\jfrog\jfrog.exe (running only)"
+          Start-Sleep -Seconds 2
+          try {
+            Invoke-ToolsBat $dirD "升级.bat" ""
+            if ($script:batCode -ne 0) { throw "C2 upgrade failed although jfrog.exe was merely running: exit=$script:batCode" }
+            $verD = (& "$dirD\version-relay.exe" version).Trim()
+            Write-Host "C2 after upgrade: ver=$verD tools=$(Marker "$dirD\tools\marker.txt") jfrog=$(Marker "$dirD\tools\jfrog\jfrog.exe") tools.prev=$(Marker "$dirD\tools.prev\marker.txt")"
+            if ($verD -notmatch "rc6-b3-new") { throw "C2 exe not upgraded: $verD" }
+            if ((Marker "$dirD\tools\marker.txt") -ne "NEW-TOOLS") { throw "C2 tools not swapped to NEW" }
+            if ((Marker "$dirD\tools.prev\marker.txt") -ne "OLD-TOOLS") { throw "C2 tools.prev does not hold OLD tools" }
+            Assert-Health 18804 "C2 upgraded"
+            Write-Host "::warning::B3 TOOLS SCENARIO C2 PASS"
+          } finally {
+            if ($runner -and -not $runner.HasExited) { Stop-Process -Id $runner.Id -Force -ErrorAction SilentlyContinue }
+            Stop-FixtureExe $dirD
+          }
+          Write-Host "rc6 B3 tools upgrade/rollback PASS: with-tools, without-tools, occupied-rollback, running-only-upgrade"
 
       - name: Upload Windows exe for hands-on review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
