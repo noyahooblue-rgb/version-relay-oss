@@ -462,6 +462,9 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.handler = s.accessLog(s.withSanitizer(mux))
 	s.instanceLock = lk
 	built = true
+	// rc6 B2: finish a 清理旧功能版 that a kill interrupted before the
+	// background loops start (the reseal holds the layer lock).
+	s.recoverFeatureCleanups()
 	go s.cleanupLoop()
 	go s.searchLoop()
 	go s.pendingLoop()
@@ -599,6 +602,10 @@ func (s *Server) cleanupLoop() {
 			}
 			if n := s.purgeTrashRetention(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期回收项", n))
+			}
+			// rc6 B2: cleaned 功能版本 stay 7 days, not the configured value.
+			if n := s.purgeFeatureCleanupTrash(now); n > 0 {
+				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期的旧功能版清理项（保留 %d 天）", n, featureCleanupRetentionDays))
 			}
 			s.sessions.Purge(now)
 			s.flushRejectAgg()

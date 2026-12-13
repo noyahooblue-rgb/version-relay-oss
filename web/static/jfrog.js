@@ -1009,7 +1009,12 @@
     var cmpHref = "/diff?target=" + encodeURIComponent(layer + "/" + fs.name);
     // rc6 B1: 功能版本 are not compared — no conclusion, no 「与…比对」.
     var cmpBtn = isFeatureLayer() ? "" : '<a class="btn btn-sm btn-ghost" href="' + esc(cmpHref) + '">与…比对</a>';
-    html += diffBarHTML(fs.name) + "<footer>" + act + cmpBtn +
+    // rc6 B2: 「清理」 on an old 功能版本 that has a newer build of the
+    // same sub-version on this site (the newest is never offered).
+    var fc = J.user && !running && cleanable && cleanable[fs.name]
+      ? '<button type="button" class="btn btn-sm btn-ghost" data-fclean="' + esc(fs.name) + '" data-tip="已有更新的 ' + esc(cleanable[fs.name].newer_by) + '，移入回收区（保留 7 天），JFrog 上的文件保留">' + ICON.trash + "清理</button>"
+      : "";
+    html += diffBarHTML(fs.name) + "<footer>" + act + cmpBtn + fc +
       '<a class="btn btn-sm btn-soft push-right" href="' + esc(browseHref(layer + "/" + fs.name)) + '">' + ICON.open + "打开</a>" +
       '<a class="btn btn-sm btn-ghost" href="' + esc(zipHref(layer + "/" + fs.name)) + '">' + ICON.down + "打包下载</a>" + del + "</footer>";
     return html + "</article>";
@@ -1334,6 +1339,117 @@
       C.toast("删除失败：" + e.message, { error: true });
     });
   }
+
+  // ---------- rc6 B2: 清理旧功能版 ----------
+  // Only on a 功能版本 layer, only for logged-in users (版本管理员 and
+  // 系统管理员). Removes the site copy only — JFrog is never touched.
+  var cleanable = {};
+  var cleanList = [];
+  var fcleanSlot = null;
+  function loadCleanable() {
+    if (!isFeatureLayer() || !J.user) return;
+    api("/api/feature-cleanup/preview", { layer: layer }).then(function (r) {
+      cleanList = (r && r.cleanable) || [];
+      cleanable = {};
+      cleanList.forEach(function (c) { cleanable[c.name] = c; });
+      if (lastLatest) renderLatest(lastLatest);
+      renderCleanAll();
+    }).catch(function () {});
+  }
+  function renderCleanAll() {
+    if (!copySlot) return;
+    if (!fcleanSlot) {
+      fcleanSlot = document.createElement("span");
+      fcleanSlot.id = "fclean-slot";
+      copySlot.parentNode.insertBefore(fcleanSlot, copySlot.nextSibling);
+    }
+    fcleanSlot.innerHTML = cleanList.length
+      ? '<button type="button" class="btn btn-sm" id="btn-fclean-all" data-tip="每个子版本只保留最新的功能版，其余 ' + cleanList.length + ' 个移入回收区（保留 7 天），JFrog 上的文件保留">' + ICON.trash + "只保留最新功能版</button>"
+      : "";
+  }
+  function batchName() {
+    var segs = String(layer).split("/");
+    return segs.length >= 2 ? segs[1] : "";
+  }
+  function cleanFeatures(btn, names, all) {
+    if (running) { C.toast(BUSY_TIP, { error: true }); return; }
+    var items = names.map(function (n) { return cleanable[n]; }).filter(Boolean);
+    if (!items.length) { C.toast("没有可清理的旧功能版", { error: true }); return; }
+    var target = all ? batchName() : names[0];
+    var total = items.reduce(function (a, c) { return a + (c.size || 0); }, 0);
+    var cons = items.map(function (c) { return c.name + "（" + C.fmtSize(c.size || 0) + "，已有更新的 " + c.newer_by + "）"; });
+    cons.push("合计 " + C.fmtSize(total) + "，移入回收区，保留 7 天，期间系统管理员可以恢复。");
+    cons.push("只删本站，JFrog 上的文件保留。");
+    if (isSealed()) cons.push("本层已封版：会先解封、移走再重新封版，其余版本内容不变。");
+    var reasonDefault = "已被新功能版替代";
+    C.confirm({
+      title: all ? "只保留最新功能版？（清理 " + items.length + " 个）" : "清理旧功能版「" + names[0] + "」？",
+      level: 3,
+      cons: cons,
+      bodyHtml:
+        '<div class="lf" style="margin-top:10px">' +
+        '<label for="vr-fclean-reason">原因（必填）</label>' +
+        '<span class="field"><textarea id="vr-fclean-reason" class="sans" rows="2">' + esc(reasonDefault) + "</textarea></span>" +
+        "</div>",
+      confirmText: all ? "清理 " + items.length + " 个" : "清理",
+      danger: true,
+      requireText: target,
+      returnFocus: btn,
+      onOpen: function (modal, okBtn) {
+        var typeInput = modal.querySelector("#vr-confirm-type");
+        var reasonInput = modal.querySelector("#vr-fclean-reason");
+        function syncOk() {
+          var textOk = !typeInput || typeInput.value === target;
+          okBtn.disabled = !(textOk && reasonInput && reasonInput.value.trim());
+        }
+        if (typeInput) typeInput.addEventListener("input", syncOk);
+        if (reasonInput) reasonInput.addEventListener("input", syncOk);
+        syncOk();
+      },
+      onConfirm: function (modal) {
+        var reasonInput = modal.querySelector("#vr-fclean-reason");
+        var reason = reasonInput ? reasonInput.value.trim() : "";
+        if (!reason) return false;
+        return { reason: reason };
+      }
+    }).then(function (res) {
+      if (!res || !res.reason) return null;
+      var body = { layer: layer, reason: res.reason, confirm: target };
+      if (all) body.all_older = true; else body.folders = names;
+      return api("/api/feature-cleanup", body);
+    }).then(function (resp) {
+      if (!resp || !resp.task_id) return;
+      C.toast("正在清理旧功能版…", { icon: "trash", tone: "idle" });
+      pollCleanup(resp.task_id);
+    }).catch(function (e) {
+      if (sessionExpired(e)) return;
+      C.toast("清理失败：" + e.message, { error: true });
+      loadCleanable();
+    });
+  }
+  function pollCleanup(id) {
+    api("/api/seal/status", { task_id: id }).then(function (t) {
+      if (t.state === "running") { setTimeout(function () { pollCleanup(id); }, 800); return; }
+      var n = (t.cleaned || []).length;
+      if (t.state === "done") {
+        C.toast("已清理 " + n + " 个旧功能版，移入回收区（保留 7 天）", { icon: "trash", tone: "idle" });
+      } else {
+        C.toast("清理未全部完成（已清理 " + n + " 个）：" + (t.error || "未知原因"), { error: true });
+      }
+      setTimeout(function () { window.location.reload(); }, 800);
+    }).catch(function (e) {
+      if (sessionExpired(e)) return;
+      setTimeout(function () { pollCleanup(id); }, 2000);
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest ? e.target : null;
+    if (!t) return;
+    var one = t.closest("[data-fclean]");
+    if (one && gridEl.contains(one)) { cleanFeatures(one, [one.getAttribute("data-fclean")], false); return; }
+    var all = t.closest("#btn-fclean-all");
+    if (all) cleanFeatures(all, cleanList.map(function (c) { return c.name; }), true);
+  });
 
   // ---------- loading ----------
   function loadLayerStatus() {
@@ -1982,6 +2098,7 @@
     }
   });
   loadDiffCards();
+  loadCleanable();
 
   // ---------- N9-08 一键发布 + N9-09 清理单与自动复检 ----------
   (function initOneClickPublish() {

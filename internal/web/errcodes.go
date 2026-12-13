@@ -76,6 +76,11 @@ var errorCodes = map[string]errorCodeInfo{
 	"production_feature": {http.StatusConflict, "功能版本不能标已上生产"},
 	"diff_formal_only":   {http.StatusConflict, "只能比对同一子版本的正式版本"},
 
+	// rc6 B2: 清理旧功能版.
+	"not_feature":     {http.StatusConflict, "清理旧功能版只能用于功能版本类型层"},
+	"not_cleanable":   {http.StatusConflict, "只能清理已有更新 build 的旧功能版本，每个子版本最新的一个不能清理"},
+	"cleanup_blocked": {http.StatusConflict, "类型层处于解封窗口、正在封版或需要处理，暂不能清理"},
+
 	// Audit viewer (S8-2).
 	"audit_range_too_long": {http.StatusBadRequest, "审计查询时间范围超过最长 90 天"},
 }
