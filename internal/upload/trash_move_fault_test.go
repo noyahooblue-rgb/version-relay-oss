@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -129,6 +130,77 @@ func TestMovePathCrossVolumeSuccess(t *testing.T) {
 	}
 	if got := treeFiles(t, dst); len(got) != len(sampleTree) {
 		t.Fatalf("trash has %v", got)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("source still there")
+	}
+}
+
+// Rollback itself fails for one file: nothing is lost — every file is
+// either back at the source or still in the trash, and the error says so.
+func TestMovePathCrossVolumeRollbackStuckKeepsFiles(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "v")
+	dst := filepath.Join(t.TempDir(), "trash", "v")
+	seedTree(t, src, sampleTree)
+	_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+	oldRename, oldMove := renameFn, moveFileFn
+	defer func() { renameFn, moveFileFn = oldRename, oldMove }()
+	first := true
+	renameFn = func(a, b string) error {
+		if first {
+			first = false
+			return &os.LinkError{Op: "rename", Old: a, New: b, Err: errCrossDevice}
+		}
+		return os.Rename(a, b)
+	}
+	forward := 0
+	moveFileFn = func(a, b string) error {
+		if filepath.Dir(b) == filepath.Dir(src) || strings.HasPrefix(b, src+string(os.PathSeparator)) {
+			// a rollback move: the first one back fails
+			if forward == 2 {
+				forward = 99
+				return errors.New("injected rollback failure")
+			}
+			return moveFile(a, b)
+		}
+		if forward == 2 {
+			return errors.New("injected copy failure")
+		}
+		forward++
+		return moveFile(a, b)
+	}
+	err := movePath(src, dst)
+	if err == nil || !strings.Contains(err.Error(), "未能移回") {
+		t.Fatalf("err = %v, want a 未能移回 report", err)
+	}
+	all := treeFiles(t, src)
+	for k, v := range treeFiles(t, dst) {
+		all[k] = v
+	}
+	for k, v := range sampleTree {
+		if all[k] != v {
+			t.Fatalf("%s lost (src+trash = %v)", k, all)
+		}
+	}
+}
+
+func TestMovePathCrossVolumeSingleFile(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.txt")
+	dst := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(src, []byte("A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldRename := renameFn
+	defer func() { renameFn = oldRename }()
+	renameFn = func(a, b string) error {
+		return &os.LinkError{Op: "rename", Old: a, New: b, Err: errCrossDevice}
+	}
+	if err := movePath(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "A" {
+		t.Fatal("not moved")
 	}
 	if _, err := os.Stat(src); !os.IsNotExist(err) {
 		t.Fatal("source still there")
