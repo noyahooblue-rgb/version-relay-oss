@@ -221,8 +221,10 @@ func TestStaticAPIContractGate(t *testing.T) {
 	// the sysadmin's retry of a failed diff-data migration; permAdmin)
 	// -> 76 (rc5 P1c UI: seal.js gained /api/seal/clear-abnormal,
 	// the sysadmin's clear-abnormal action; permAdmin).
-	if len(unique) != 76 {
-		t.Fatalf("API surface moved: %d unique paths extracted, pin is 76 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
+	// -> 79 (rc6 B2: /api/feature-cleanup, /api/feature-cleanup/preview,
+	// /api/trash/release).
+	if len(unique) != 79 {
+		t.Fatalf("API surface moved: %d unique paths extracted, pin is 79 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
 	}
 	if len(sites) < 30 {
 		t.Fatalf("API call extraction collapsed: only %d sites — the extractor is broken, not the surface", len(sites))
