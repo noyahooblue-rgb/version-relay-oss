@@ -6,6 +6,7 @@ package upload
 // and both are subject to the same retention cleanup.
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -72,26 +73,39 @@ func MoveIntoTrashSession(trashDir, session, abs, rel string) (string, error) {
 	return dst, nil
 }
 
-// movePath renames, falling back to a recursive copy for directories
-// (moveFile covers the single-file case).
 // renameFn / moveFileFn are seams for fault-injection tests.
 var (
 	renameFn   = os.Rename
 	moveFileFn = moveFile
 )
 
+// movePath moves src to dst without ever losing a file:
+//   - same volume: one rename of the whole file or directory. If it
+//     fails (a file held open, no permission) nothing is touched and
+//     the caller is told to try again later;
+//   - another volume (the rename says so): files are copied one by one
+//     (moveFile). If one fails, every file already moved is moved back
+//     to where it was; nothing is deleted. Only after all files are
+//     across is the emptied source tree removed.
 func movePath(src, dst string) error {
-	if err := renameFn(src, dst); err == nil {
+	err := renameFn(src, dst)
+	if err == nil {
 		return nil
 	}
-	fi, err := os.Stat(src)
-	if err != nil {
-		return err
+	if !errors.Is(err, errCrossDevice) {
+		return fmt.Errorf("文件被占用或无权限，未做任何移动，请稍后再试: %w", err)
+	}
+	fi, serr := os.Stat(src)
+	if serr != nil {
+		return serr
 	}
 	if !fi.IsDir() {
-		return moveFile(src, dst)
+		return moveFileFn(src, dst)
 	}
-	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+	type pair struct{ from, to string }
+	var moved []pair
+	var made []string // directories created under dst, outermost first
+	werr := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -105,18 +119,44 @@ func movePath(src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.MkdirAll(target, info.Mode().Perm())
+			if _, err := os.Stat(target); os.IsNotExist(err) {
+				if err := os.MkdirAll(target, info.Mode().Perm()); err != nil {
+					return err
+				}
+				made = append(made, target)
+			}
+			return nil
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("回收区移动遇到非普通文件 %s", path)
 		}
-		return moveFileFn(path, target)
+		if err := moveFileFn(path, target); err != nil {
+			return err
+		}
+		moved = append(moved, pair{path, target})
+		return nil
 	})
-	if err != nil {
-		os.RemoveAll(dst)
-		return err
+	if werr == nil {
+		return os.RemoveAll(src) // only empty directories are left there
 	}
-	return os.RemoveAll(src)
+	// Roll back: every moved file goes home; nothing is deleted.
+	var stuck []string
+	for i := len(moved) - 1; i >= 0; i-- {
+		p := moved[i]
+		if err := os.MkdirAll(filepath.Dir(p.from), 0o755); err == nil {
+			if err = moveFile(p.to, p.from); err == nil {
+				continue
+			}
+		}
+		stuck = append(stuck, p.to)
+	}
+	if len(stuck) == 0 {
+		for i := len(made) - 1; i >= 0; i-- {
+			_ = os.Remove(made[i]) // empty now; a non-empty one stays
+		}
+		return fmt.Errorf("跨盘移动失败，已移动的文件已全部移回原位: %w", werr)
+	}
+	return fmt.Errorf("跨盘移动失败，%d 个文件未能移回原位，仍保留在 %s，请人工核对: %w", len(stuck), dst, werr)
 }
 
 // CleanupTrash physically removes trash session folders whose
