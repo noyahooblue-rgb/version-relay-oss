@@ -229,6 +229,16 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/jfrog/targets/set", permAdmin, s.handleJFrogTargetsSet)
 	reg.handle("POST", "/api/jfrog/targets/preview", permUser, s.handleJFrogTargetsPreview)
 
+	// rc6 B6: independent file sharing area (public browse/download; version/sys admin upload/delete; sysadmin quota).
+	reg.handle("GET", "/share", permPublic, s.handleSharePage)
+	reg.handle("GET", "/share/{path...}", permPublic, s.handleSharePage)
+	reg.handle("GET", "/share-raw/{path...}", permPublic, s.handleShareDownload)
+	reg.handle("GET", "/api/share/list", permPublic, s.handleShareList)
+	reg.handle("POST", "/api/share/upload", permUser, s.handleShareUpload)
+	reg.handle("POST", "/api/share/mkdir", permUser, s.handleShareMkdir)
+	reg.handle("POST", "/api/share/delete", permUser, s.handleShareDelete)
+	reg.handle("POST", "/api/share/quota", permAdmin, s.handleShareQuota)
+
 	// M2.5 (plan-0.8.0 §13.6): the 「版本管理员」 admin API — every
 	// endpoint is sysadmin-only, enforced server-side (§13.5.1).
 	reg.handle("POST", "/api/admin/users/list", permAdmin, s.handleAdminUsersList)

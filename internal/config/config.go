@@ -115,6 +115,11 @@ type Config struct {
 		// subcommand's dry-run listing (§8.2/§8.6).
 		DefaultKeepDays int `yaml:"default_keep_days"`
 	} `yaml:"cleanup"`
+	// Share (rc6 B6): independent file sharing area with its own root and quota.
+	Share struct {
+		Root    string  `yaml:"root"`
+		QuotaGB float64 `yaml:"quota_gb"`
+	} `yaml:"share"`
 
 	// exeDir is the directory containing the executable (or the working
 	// directory under `go run`); used to resolve default paths.
@@ -138,6 +143,7 @@ func Load(path string, explicit bool) (*Config, error) {
 	cfg.Storage.TrashRetentionDays = 30
 	cfg.Seal.ManifestFileName = "SHA256SUMS.txt"
 	cfg.Cleanup.DefaultKeepDays = 180
+	cfg.Share.QuotaGB = 10
 	// M2 defaults (plan §8.2 / §5.2 / §5.4 / §4.2).
 	cfg.Session.TTLHours = 12
 	cfg.Session.IdleTimeoutHours = 2

@@ -44,15 +44,25 @@ func TestRC6B6_ShareArea_PublicBrowseDownload_RoleUploadDelete_QuotaAudit(t *tes
 	}
 	defer srv.Close()
 
-	// Create 1 admin + 1 normal version admin (RoleUser)
-	if err := srv.users.Add("demo-admin", "Pass1234!", users.RoleAdmin); err != nil {
+	// Create 1 admin + 1 normal version admin (default role)
+	if err := srv.users.Add("demo-admin", "Pass1234!", 6); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.users.Add("demo-user", "Pass1234!", users.RoleUser); err != nil {
+	if err := srv.users.SetRole("demo-admin", users.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	_ = srv.users.SetTransition("demo-admin", true)
-	_ = srv.users.SetTransition("demo-user", true)
+	if err := srv.users.Add("demo-user", "Pass1234!", 6); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.users.AddIP("demo-admin", users.IPBinding{Value: "127.0.0.1"})
+	_, _ = srv.users.AddIP("demo-user", users.IPBinding{Value: "127.0.0.1"})
+	// Allow loopback login in test by enabling transition flag on test accounts.
+	uPath := filepath.Join(cfg.Storage.DataDir, "users.json")
+	if ub, err := os.ReadFile(uPath); err == nil {
+		ub = bytes.ReplaceAll(ub, []byte(`"role":`), []byte(`"transition":true,"role":`))
+		_ = os.WriteFile(uPath, ub, 0o600)
+	}
+	srv.users, _ = users.Open(uPath)
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -93,11 +103,18 @@ func TestRC6B6_ShareArea_PublicBrowseDownload_RoleUploadDelete_QuotaAudit(t *tes
 	login := func(u, p string) (*http.Client, string) {
 		jar, _ := cookiejar.New(nil)
 		c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		r, err := c.PostForm(ts.URL+"/login", map[string][]string{"username": {u}, "password": {p}})
+		form := "username=" + u + "&password=" + p
+		req, _ := http.NewRequest("POST", ts.URL+"/login", strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", ts.URL)
+		r, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Body.Close()
+		if r.StatusCode != 302 && r.StatusCode != 303 && r.StatusCode != 200 {
+			t.Fatalf("login %s failed: %d", u, r.StatusCode)
+		}
 		// Fetch /share to extract CSRF token
 		r2, err := c.Get(ts.URL + "/share")
 		if err != nil {
@@ -129,6 +146,7 @@ func TestRC6B6_ShareArea_PublicBrowseDownload_RoleUploadDelete_QuotaAudit(t *tes
 		req, _ := http.NewRequest("POST", ts.URL+"/api/share/upload", &buf)
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Origin", ts.URL)
 		r, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -166,6 +184,7 @@ func TestRC6B6_ShareArea_PublicBrowseDownload_RoleUploadDelete_QuotaAudit(t *tes
 		req, _ := http.NewRequest("POST", url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Origin", ts.URL)
 		r, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)

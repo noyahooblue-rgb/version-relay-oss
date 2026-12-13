@@ -176,6 +176,10 @@ type Server struct {
 	// Same-machine handoff root (P1b); "" when disabled.
 	handoffOnce sync.Once
 	handoffDir  string
+	// rc6 B6: independent file sharing area.
+	shareRoot       string
+	shareQuotaMu    sync.RWMutex
+	shareQuotaBytes int64
 }
 
 // New builds a Server (creating the log writers under data_dir/logs and
@@ -293,7 +297,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	pathB := new(atomic.Bool)
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"experimentalTransport": pathB.Load,
-	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html")
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}
@@ -378,6 +382,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		pendingDone: make(chan struct{}),
 	}
 
+	s.initShare()
 	// N9-03: remove orphan .tmp files left under data_dir by a prior crash
 	// (strictly matching this service's naming rules; each removal is audited).
 	if n := s.cleanOrphanTmpFiles(); n > 0 {
