@@ -65,7 +65,7 @@ func TestRC6B4_ParseJarNameVersion(t *testing.T) {
 }
 
 func TestRC6B4_JarDiff_NameAndVersionAndSQLGroupedByProject(t *testing.T) {
-	st := NewStore(t.TempDir())
+	st := b3Store(t)
 	cfg := st.Config()
 	cfg.OwnJarPrefixes = []string{"demo-"}
 	if err := st.SaveConfig(cfg); err != nil {
