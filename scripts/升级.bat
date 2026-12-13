@@ -378,7 +378,7 @@ exit /b !errorlevel!
 
 :start_runtime
 if /I "%RUN_MODE%"=="process" (
-    powershell -NoProfile -Command "Start-Process -FilePath $env:EXE_CUR -ArgumentList @('serve','-config',$env:CFG_FILE) -WorkingDirectory $env:BASE_DIR -WindowStyle Hidden" >> "%LOG_FILE%" 2>&1
+    powershell -NoProfile -Command "$dq=[char]34; Start-Process -FilePath $env:EXE_CUR -ArgumentList @('serve','-config',($dq+$env:CFG_FILE+$dq)) -WorkingDirectory $env:BASE_DIR -WindowStyle Hidden" >> "%LOG_FILE%" 2>&1
     exit /b !errorlevel!
 )
 sc start "%SVC_NAME%" >> "%LOG_FILE%" 2>&1
