@@ -1,0 +1,43 @@
+{
+  "task_id": "t1",
+  "target": "",
+  "folders": [
+    {
+      "name": "V1",
+      "target_prefix": "DEMO-repo/V1/",
+      "digest": "",
+      "file_count": 0,
+      "total_bytes": 0,
+      "source_at": "0001-01-01T00:00:00Z",
+      "uploaded_count": 0,
+      "skipped_count": 0,
+      "failed_count": 0,
+      "done_bytes": 0,
+      "current_file": "f11.bin",
+      "checked_at": "0001-01-01T00:00:00Z",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "current_file_attempt": 1,
+      "current_file_started_at": "2026-12-13T14:34:07.57010392Z",
+      "batch_started": 7,
+      "batch_done": 7,
+      "batch_total": 7
+    }
+  ],
+  "user": "",
+  "ip": "",
+  "state": "",
+  "files": null,
+  "total_bytes": 0,
+  "done_bytes": 0,
+  "log_tail": [
+    "14:34:07 文件夹 V1：实验传输完成 5/12 个请求，其中秒传命中 5 个",
+    "14:34:07 文件夹 V1：实验传输完成 7/7 个请求，其中秒传命中 7 个"
+  ],
+  "created_at": "0001-01-01T00:00:00Z",
+  "started_at": "0001-01-01T00:00:00Z",
+  "finished_at": "0001-01-01T00:00:00Z",
+  "updated_at": "2026-12-13T14:34:07.570186747Z",
+  "uploaded_count": 0,
+  "skipped_count": 0,
+  "failed_count": 0
+}

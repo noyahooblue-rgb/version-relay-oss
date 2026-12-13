@@ -104,6 +104,13 @@ type FileEntry struct {
 	StartedAt  time.Time `json:"started_at,omitempty"`
 	FinishedAt time.Time `json:"finished_at,omitempty"`
 	DurationMS int64     `json:"duration_ms,omitempty"`
+	// rc6 B3: ChecksumHit marks a file deployed by checksum (no
+	// content sent; its time is not a transfer speed). BatchWindow
+	// marks a window shared by a whole CLI batch call (the CLI does
+	// not report per-file times): the page shows the folder's rate
+	// instead of a per-file one.
+	ChecksumHit bool `json:"checksum_hit,omitempty"`
+	BatchWindow bool `json:"batch_window,omitempty"`
 }
 
 // FolderResult is one version folder's sub-result inside a layer
@@ -254,6 +261,12 @@ type Task struct {
 	// its timing). Both ride the status API unchanged.
 	Phase string     `json:"phase,omitempty"`
 	Prep  *PrepState `json:"prep,omitempty"`
+
+	// rc6 B3: Speed is the task's measured transfer rate, set when
+	// the task ends; Diag is the read-only self-diagnosis that runs
+	// after it (GET/HEAD only).
+	Speed *SpeedSummary `json:"speed,omitempty"`
+	Diag  *SpeedDiag    `json:"diag,omitempty"`
 
 	// progressSaved throttles the persistence of preparation
 	// progress (not serialized).
@@ -438,6 +451,11 @@ func (m *Manager) finishStopped(id string) {
 		t.Message += fmt.Sprintf("；%d 个失败（可重试）", failed)
 	}
 	t.FinishedAt = time.Now()
+	t.Speed = computeSpeed(t)
+	t.Speed = computeSpeed(t)
+	if t.Speed != nil && t.Speed.Bytes > 0 {
+		m.logLocked(t, "传输速度："+t.Speed.Text())
+	}
 	m.logLocked(t, "任务结束："+t.State+" — "+t.Message)
 	_ = m.saveLocked(t)
 	delete(m.active, t.LayerRel)
@@ -490,6 +508,12 @@ func TerminalState(state string) bool { return terminal(state) }
 type SelfCheck struct {
 	Available  bool      `json:"available"`
 	CLIPath    string    `json:"cli_path,omitempty"`
+	// rc6 B3: CLIBundled says the packaged tools\jfrog CLI is in use;
+	// Proxy names the proxy (host:port, never credentials) the JFrog
+	// address goes through, with the NO_PROXY command to bypass it.
+	CLIBundled bool   `json:"cli_bundled,omitempty"`
+	Proxy      string `json:"proxy,omitempty"`
+	NoProxyCmd string `json:"no_proxy_cmd,omitempty"`
 	CLIVersion string    `json:"cli_version,omitempty"`
 	RepoName   string    `json:"repo_name,omitempty"`
 	Error      string    `json:"error,omitempty"`
@@ -764,6 +788,8 @@ func (m *Manager) CheckNow(ctx context.Context) SelfCheck {
 			break
 		}
 		chk.Available = true
+		chk.CLIBundled = IsBundledCLI(m.cli.Path)
+		chk.Proxy, chk.NoProxyCmd = m.proxyInfo()
 	}
 	m.mu.Lock()
 	m.selfChk = chk
@@ -838,6 +864,14 @@ func (m *Manager) getCopy(id string) (*Task, bool) {
 	if t.Prep != nil {
 		prep := *t.Prep
 		cp.Prep = &prep
+	}
+	if t.Speed != nil {
+		sp := *t.Speed
+		cp.Speed = &sp
+	}
+	if t.Diag != nil {
+		dg := *t.Diag
+		cp.Diag = &dg
 	}
 	if cp.LegacyLayout() {
 		cp.Legacy = true // display derivation for terminal old records (§7)
@@ -1197,6 +1231,10 @@ func (m *Manager) finishTask(id string) {
 		t.Message = fmt.Sprintf("失败：%d 个版本文件夹未能上传（%d 个需先清理远端、%d 个失败），可单独重试", len(t.Folders), blocked, failed)
 	}
 	t.FinishedAt = time.Now()
+	t.Speed = computeSpeed(t)
+	if t.Speed != nil && t.Speed.Bytes > 0 {
+		m.logLocked(t, "传输速度："+t.Speed.Text())
+	}
 	m.logLocked(t, "任务结束："+t.State+" — "+t.Message)
 	_ = m.saveLocked(t)
 	delete(m.active, t.LayerRel)
@@ -1246,6 +1284,10 @@ func (m *Manager) finishTaskWith(id, message string) {
 	t.State = StateFailed
 	t.Message = message
 	t.FinishedAt = time.Now()
+	t.Speed = computeSpeed(t)
+	if t.Speed != nil && t.Speed.Bytes > 0 {
+		m.logLocked(t, "传输速度："+t.Speed.Text())
+	}
 	m.logLocked(t, "任务结束："+t.State+" — "+t.Message)
 	_ = m.saveLocked(t)
 	delete(m.active, t.LayerRel)

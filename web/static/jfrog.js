@@ -1103,6 +1103,7 @@
     running = !!(task && !TERMINAL[task.state]);
     document.body.setAttribute("data-jfrog-running", running ? "1" : "0");
     var chk = latest.self_check || {};
+    renderProxyNote(chk);
     if (chk.available === false) {
       say("JFrog 一键上传未就绪：" + (chk.message || chk.reason || "自检未通过"), true);
     }
@@ -1901,6 +1902,112 @@
       '<span class="muted" style="margin-left:auto">展开查看</span></summary>' +
       '<div class="grp"><ul>' + rows.join("") + "</ul></div></details>";
   }
+  // ---------- rc6 B3: measured speed + read-only self-diagnosis ----------
+  function fmtRate(bytes, ms) {
+    if (!(bytes > 0) || !(ms > 0)) return "";
+    return (bytes / 1048576 / (ms / 1000)).toFixed(1) + " MB/s";
+  }
+  // Per-file time and MB/s of one folder (files deployed by checksum
+  // say 秒传; files of a CLI batch share one window, so the folder
+  // rate is shown instead of a per-file one).
+  function speedFoldHTML(fr, task) {
+    var files = (task.files || []).filter(function (f) {
+      return f.sub === fr.name && f.state === "uploaded" && f.duration_ms > 0;
+    });
+    if (!files.length) return "";
+    files.sort(function (a, b) { return (b.size || 0) - (a.size || 0); });
+    var batch = files.some(function (f) { return f.batch_window; });
+    var rows = files.slice(0, 50).map(function (f) {
+      var name = String(f.rel || "").slice(fr.name.length + 1);
+      var rate = f.checksum_hit ? "秒传" : (f.batch_window ? "" : fmtRate(f.size, f.duration_ms));
+      return "<li><span>" + esc(name) + '</span><span class="muted num">' + esc(C.fmtSize(f.size || 0)) +
+        (f.batch_window ? "" : " · " + esc(C.fmtDuration(f.duration_ms))) + (rate ? " · " + esc(rate) : "") + "</span></li>";
+    });
+    var head = "";
+    if (batch) {
+      var bytes = 0, s0 = Infinity, e0 = 0;
+      files.forEach(function (f) {
+        if (f.checksum_hit) return;
+        bytes += f.size || 0;
+        s0 = Math.min(s0, C.timeMs(f.started_at));
+        e0 = Math.max(e0, C.timeMs(f.finished_at));
+      });
+      var r = fmtRate(bytes, e0 - s0);
+      if (r) head = "<li><span>本文件夹（CLI 批量上传，按整批计）</span><span class=\"muted num\">" + esc(r) + "</span></li>";
+    }
+    return '<details class="detail" data-speed><summary>' + ICON.chev + "传输速度" +
+      '<span class="muted" style="margin-left:auto">' + files.length + " 个文件</span></summary>" +
+      '<div class="grp"><ul>' + head + rows.join("") + (files.length > 50 ? '<li class="muted">只列最大的 50 个</li>' : "") + "</ul></div></details>";
+  }
+  var DIAG_TONE = { network_limit: "sealed", proxy: "blocked", disk: "blocked", latency: "blocked", program: "blocked" };
+  function speedBlockHTML(task) {
+    var sp = task.speed, dg = task.diag;
+    if (!sp && !dg) return "";
+    var h = '<div class="speed-sum" data-speed-sum>';
+    if (sp && sp.bytes > 0) {
+      h += '<p class="facts"><b>本次上传速度：' + esc(sp.mb_s.toFixed(1)) + " MB/s</b>（实际传输 " + sp.files + " 个文件 " + esc(C.fmtSize(sp.bytes)) + "，用时 " + esc(C.fmtDuration(sp.transfer_ms)) + "）" +
+        (sp.checksum_hit_files ? "；另有 " + sp.checksum_hit_files + " 个文件秒传，不计入速度" : "") + "</p>";
+    } else if (sp && sp.checksum_hit_files) {
+      h += '<p class="facts">全部 ' + sp.checksum_hit_files + " 个文件秒传（JFrog 已有相同内容），没有实际传输</p>";
+    }
+    if (dg) {
+      if (dg.state === "running") {
+        h += '<p class="facts muted">正在做上传自诊断（只读下载、不写不删），约需几分钟…</p>';
+      } else if (dg.conclusion) {
+        h += '<p class="msg' + (dg.verdict === "network_limit" ? "" : " err") + '" data-tone="' + (DIAG_TONE[dg.verdict] || "idle") + '">上传自诊断：' + esc(dg.conclusion) + "</p>";
+      }
+    }
+    return h + "</div>";
+  }
+  // Keep asking while the diagnosis runs after the task ended.
+  var diagPolling = {};
+  function pollDiag(id, n) {
+    if (diagPolling[id] && !n) return;
+    diagPolling[id] = true;
+    n = n || 0;
+    if (n > 200) { delete diagPolling[id]; return; }
+    setTimeout(function () {
+      api("/api/jfrog/status", { task_id: id }).then(function (task) {
+        lastTask = task;
+        if (sheetMode === "task") renderTask(task);
+        if (task.diag && task.diag.state === "running") pollDiag(id, n + 1);
+        else delete diagPolling[id];
+      }).catch(function () { delete diagPolling[id]; });
+    }, 5000);
+  }
+  // 传完提醒: the tab title and a toast, so people can do something
+  // else meanwhile. The title mark goes when the tab is looked at.
+  var baseTitle = document.title;
+  function notifyDone(task) {
+    var ok = task.state === "done";
+    var mark = ok ? "✓ 上传完成 · " : "✗ 上传结束 · ";
+    document.title = mark + baseTitle;
+    C.toast((ok ? "JFrog 上传完成" : "JFrog 上传结束：" + (TASK_TEXT[task.state] || task.state)) +
+      (task.speed && task.speed.bytes > 0 ? " · " + task.speed.mb_s.toFixed(1) + " MB/s" : ""), { error: !ok, tone: ok ? "primary" : "idle", icon: ok ? "check-circle" : "warn" });
+    var clear = function () {
+      if (document.visibilityState === "visible") {
+        setTimeout(function () { document.title = baseTitle; }, 4000);
+        document.removeEventListener("visibilitychange", clear);
+      }
+    };
+    if (document.visibilityState === "visible") clear();
+    else document.addEventListener("visibilitychange", clear);
+  }
+  // 走代理就提示 (rc6 B3): red line with the cmd command.
+  function renderProxyNote(chk) {
+    var el = document.getElementById("jfrog-proxy-note");
+    if (!chk || !chk.proxy) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "jfrog-proxy-note";
+      el.className = "msg err";
+      resultEl.parentNode.insertBefore(el, resultEl);
+    }
+    el.innerHTML = "JFrog 地址走了代理（" + esc(chk.proxy) + "），上传会被拖慢，建议加入 NO_PROXY。用管理员身份打开 cmd 执行：" +
+      '<code class="mono">' + esc(chk.no_proxy_cmd || "") + "</code>，然后重启中转站服务。";
+    el.hidden = false;
+  }
+
   // The panel body is rebuilt on every poll; folds the user opened
   // are keyed by folder + position and opened again afterwards.
   function openFoldKeys(root) {
@@ -1960,8 +2067,9 @@
           : esc(fr.phase || "等待中")) +
         "</span><span>" + esc(files) + "</span></div>" +
         (!preparing && fr.mismatches && fr.mismatches.length ? mismatchGroups(fr.mismatches) : "") +
-        spansHTML(fr, task) + "</div>";
+        spansHTML(fr, task) + speedFoldHTML(fr, task) + "</div>";
     });
+    html += speedBlockHTML(task);
     var prevSession = document.getElementById("jsh-session");
     var sessionText = prevSession && !prevSession.hidden ? prevSession.textContent : "";
     shBody.innerHTML = html;
@@ -2059,6 +2167,8 @@
           // the cards' answer still shows this task as running (it
           // lags the task view), ask once more shortly.
           finishedAt[id] = Date.now();
+          notifyDone(task);
+          if (task.diag && task.diag.state === "running") pollDiag(id);
           refreshLayerPage().then(function () {
             if (running && lastLatest && lastLatest.task && lastLatest.task.task_id === id) setTimeout(refreshLayerPage, 3000);
           });

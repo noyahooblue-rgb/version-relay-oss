@@ -82,6 +82,10 @@ type Config struct {
 		// AutoPublish controls whether one-click publish auto-uploads to JFrog
 		// after sealing (N9-08, default true).
 		AutoPublish *bool `yaml:"auto_publish"`
+		// SelfDiagnosis (rc6 B3): after each publish, measure the
+		// network, disk and proxy read-only and say where the time
+		// went. Default on; false turns it off.
+		SelfDiagnosis *bool `yaml:"self_diagnosis"`
 		// RecheckIntervalSeconds is the N9-09 auto-recheck polling interval
 		// (default 600 = 10 minutes; configurable down to 30s for testing).
 		RecheckIntervalSeconds int `yaml:"recheck_interval_seconds"`

@@ -430,6 +430,8 @@ func (m *Manager) runTask(id string) {
 		return
 	}
 	m.finishTask(id)
+	// rc6 B3: read-only speed self-diagnosis in the background.
+	m.startSpeedDiag(id)
 }
 
 // precheckFolder runs the §5 ② execution precheck for ONE folder
