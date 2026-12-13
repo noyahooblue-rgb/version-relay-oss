@@ -497,7 +497,10 @@ func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[strin
 		if len(terms) == 0 {
 			continue
 		}
-		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("actual_sha1").limit(` + fmt.Sprint(len(terms)*20) + `)`
+		// repo, path and name must be in the include list: Artifactory
+		// refuses an AQL query from a non-admin account (the site has
+		// Deploy/Read only) whose results lack them.
+		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("repo","path","name","actual_sha1").limit(` + fmt.Sprint(len(terms)*20) + `)`
 		target := u.base.JoinPath(splitEscapedPath(aqlPath)...)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(q))
 		if err != nil {

@@ -60,6 +60,13 @@ func TestRC6B3CLIKnownContentNotCounted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		methods = append(methods, r.Method+" "+r.URL.Path)
 		body, _ := io.ReadAll(r.Body)
+		// As Artifactory for a non-admin account: an AQL query whose
+		// include list lacks repo, path or name is refused.
+		if !strings.Contains(string(body), `.include("repo","path","name"`) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"errors":[{"status":403,"message":"For permissions reasons AQL demands the following fields: repo, path and name."}]}`))
+			return
+		}
 		if strings.Contains(string(body), shaKnown) {
 			_, _ = w.Write([]byte(`{"results":[{"actual_sha1":"` + shaKnown + `"}]}`))
 			return
@@ -136,7 +143,7 @@ func TestRC6B3NetErrTextHidesAddresses(t *testing.T) {
 	if got := netErrText("单连接下载：下载返回 403"); got != "返回 403" {
 		t.Fatalf("status text = %q", got)
 	}
-	d := SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, Proxy: "http://198.51.100.9:3128"}
+	d := SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, ViaProxy: true}
 	judgeSpeed(&d)
 	if strings.Contains(d.Conclusion, "198.51.100.9") {
 		t.Fatalf("conclusion leaks the proxy: %s", d.Conclusion)

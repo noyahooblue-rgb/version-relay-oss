@@ -182,7 +182,10 @@ type SpeedDiag struct {
 	QuadMBps    float64   `json:"quad_mb_s,omitempty"`
 	DiskMBps    float64   `json:"disk_mb_s,omitempty"`
 	RTTMS       int64     `json:"rtt_ms,omitempty"`
-	Proxy       string    `json:"proxy,omitempty"`
+	// ViaProxy: the JFrog address goes through a proxy. The address
+	// itself is never kept here (task records are shown to every
+	// version admin; the address is for system admins, self_check).
+	ViaProxy    bool      `json:"via_proxy,omitempty"`
 	Ratio       float64   `json:"ratio,omitempty"` // upload ÷ single download
 	Verdict     string    `json:"verdict,omitempty"`
 	Conclusion  string    `json:"conclusion"`
@@ -318,7 +321,7 @@ func (m *Manager) runSpeedDiag(ctx context.Context, d SpeedDiag, local, repoPath
 		return fail(err.Error())
 	}
 	defer u.Close()
-	d.Proxy = proxyFor(cfg.URL)
+	d.ViaProxy = proxyFor(cfg.URL) != ""
 	n := diagSample
 	if size < n {
 		n = size
@@ -407,7 +410,7 @@ func judgeSpeed(d *SpeedDiag) {
 		if d.QuadMBps > d.SingleMBps*1.5 {
 			d.Conclusion += "；四连接明显更快，说明单连接被限速，可请 JFrog 管理员评估分片上传（需云存储）"
 		}
-	case d.Proxy != "":
+	case d.ViaProxy:
 		d.Verdict = DiagProxy
 		d.Conclusion = head + "。结论：JFrog 地址走了代理，建议加入 NO_PROXY（系统管理员可在 JFrog 设置页查看命令）"
 	case d.DiskMBps > 0 && d.DiskMBps < d.SingleMBps:

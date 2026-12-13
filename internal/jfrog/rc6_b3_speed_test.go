@@ -38,7 +38,7 @@ func TestRC6B3JudgeSpeed(t *testing.T) {
 		want string
 	}{
 		{SpeedDiag{UploadMBps: 9, SingleMBps: 10, DiskMBps: 500}, DiagNetworkLimit},
-		{SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, Proxy: "http://p:8080"}, DiagProxy},
+		{SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, ViaProxy: true}, DiagProxy},
 		{SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 5}, DiagDisk},
 		{SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, RTTMS: 200}, DiagLatency},
 		{SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, RTTMS: 2}, DiagProgram},
