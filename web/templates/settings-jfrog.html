@@ -33,7 +33,8 @@
   {{if .Proxy}}
   <div class="banner section" data-tone="danger" id="set-proxy-banner">
     <svg class="i" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
-    <p class="grow"><b>JFrog 地址走了代理（{{.Proxy}}），上传会被拖慢，建议加入 NO_PROXY。</b><br>用管理员身份打开 cmd 执行：<code class="mono">{{.NoProxyCmd}}</code>，然后重启中转站服务。</p>
+    {{if .IsAdmin}}<p class="grow"><b>JFrog 地址走了代理（{{.Proxy}}），上传会被拖慢，建议加入 NO_PROXY。</b><br>用管理员身份打开 cmd 执行：<code class="mono">{{.NoProxyCmd}}</code>，然后重启中转站服务。</p>
+    {{else}}<p class="grow"><b>JFrog 地址走了代理，上传会被拖慢。</b>请联系系统管理员在本页查看处理办法。</p>{{end}}
   </div>
   {{end}}
   {{if .CLIPath}}

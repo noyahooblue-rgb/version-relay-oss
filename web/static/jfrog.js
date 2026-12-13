@@ -1926,14 +1926,26 @@
     });
     var head = "";
     if (batch) {
-      var bytes = 0, s0 = Infinity, e0 = 0;
+      // Same rule as the server's computeSpeed: valid windows only,
+      // overlapping windows merged (a gap between the CLI batch and
+      // a per-file retry is not transfer time).
+      var bytes = 0, spans = [];
       files.forEach(function (f) {
         if (f.checksum_hit) return;
+        var a = C.timeMs(f.started_at), b = C.timeMs(f.finished_at);
+        if (isNaN(a) || isNaN(b) || b <= a) return;
         bytes += f.size || 0;
-        s0 = Math.min(s0, C.timeMs(f.started_at));
-        e0 = Math.max(e0, C.timeMs(f.finished_at));
+        spans.push([a, b]);
       });
-      var r = fmtRate(bytes, e0 - s0);
+      spans.sort(function (x, y) { return x[0] - y[0]; });
+      var total = 0, cur = null;
+      spans.forEach(function (sp) {
+        if (cur && sp[0] <= cur[1]) { if (sp[1] > cur[1]) cur[1] = sp[1]; return; }
+        if (cur) total += cur[1] - cur[0];
+        cur = [sp[0], sp[1]];
+      });
+      if (cur) total += cur[1] - cur[0];
+      var r = fmtRate(bytes, total);
       if (r) head = "<li><span>本文件夹（CLI 批量上传，按整批计）</span><span class=\"muted num\">" + esc(r) + "</span></li>";
     }
     return '<details class="detail" data-speed><summary>' + ICON.chev + "传输速度" +
@@ -1946,7 +1958,7 @@
     if (!sp && !dg) return "";
     var h = '<div class="speed-sum" data-speed-sum>';
     if (sp && sp.bytes > 0) {
-      h += '<p class="facts"><b>本次上传速度：' + esc(sp.mb_s.toFixed(1)) + " MB/s</b>（实际传输 " + sp.files + " 个文件 " + esc(C.fmtSize(sp.bytes)) + "，用时 " + esc(C.fmtDuration(sp.transfer_ms)) + "）" +
+      h += '<p class="facts"><b>本次上传速度：' + esc(Number(sp.mb_s || 0).toFixed(1)) + " MB/s</b>（实际传输 " + sp.files + " 个文件 " + esc(C.fmtSize(sp.bytes)) + "，用时 " + esc(C.fmtDuration(sp.transfer_ms)) + "）" +
         (sp.checksum_hit_files ? "；另有 " + sp.checksum_hit_files + " 个文件秒传，不计入速度" : "") +
         (sp.checksum_unknown ? '；<span class="warn-t">可能含秒传</span>（没能查到 JFrog 已有哪些内容，速度可能偏高）' : "") + "</p>";
     } else if (sp && sp.checksum_hit_files) {
@@ -1963,18 +1975,22 @@
   }
   // Keep asking while the diagnosis runs after the task ended.
   var diagPolling = {};
-  function pollDiag(id, n) {
+  function pollDiag(id, n, fails) {
     if (diagPolling[id] && !n) return;
     diagPolling[id] = true;
     n = n || 0;
+    fails = fails || 0;
     if (n > 200) { delete diagPolling[id]; return; }
     setTimeout(function () {
       api("/api/jfrog/status", { task_id: id }).then(function (task) {
         lastTask = task;
         if (sheetMode === "task") renderTask(task);
-        if (task.diag && task.diag.state === "running") pollDiag(id, n + 1);
+        if (task.diag && task.diag.state === "running") pollDiag(id, n + 1, 0);
         else delete diagPolling[id];
-      }).catch(function () { delete diagPolling[id]; });
+      }).catch(function (e) {
+        if (sessionExpired(e) || fails + 1 >= 4) { delete diagPolling[id]; return; }
+        pollDiag(id, n + 1, fails + 1);
+      });
     }, 5000);
   }
   // 传完提醒: the tab title and a toast, so people can do something
@@ -1985,7 +2001,7 @@
     var mark = ok ? "✓ 上传完成 · " : "✗ 上传结束 · ";
     document.title = mark + baseTitle;
     C.toast((ok ? "JFrog 上传完成" : "JFrog 上传结束：" + (TASK_TEXT[task.state] || task.state)) +
-      (task.speed && task.speed.bytes > 0 ? " · " + task.speed.mb_s.toFixed(1) + " MB/s" : ""), { error: !ok, tone: ok ? "primary" : "idle", icon: ok ? "check-circle" : "warn" });
+      (task.speed && task.speed.bytes > 0 ? " · " + Number(task.speed.mb_s || 0).toFixed(1) + " MB/s" : ""), { error: !ok, tone: ok ? "primary" : "idle", icon: ok ? "check-circle" : "warn" });
     var clear = function () {
       if (document.visibilityState === "visible") {
         setTimeout(function () { document.title = baseTitle; }, 4000);
@@ -1998,15 +2014,17 @@
   // 走代理就提示 (rc6 B3): red line with the cmd command.
   function renderProxyNote(chk) {
     var el = document.getElementById("jfrog-proxy-note");
-    if (!chk || !chk.proxy) { if (el) el.hidden = true; return; }
+    if (!chk || !(chk.proxy || chk.proxy_hidden)) { if (el) el.hidden = true; return; }
     if (!el) {
       el = document.createElement("p");
       el.id = "jfrog-proxy-note";
       el.className = "msg err";
       resultEl.parentNode.insertBefore(el, resultEl);
     }
-    el.innerHTML = "JFrog 地址走了代理（" + esc(chk.proxy) + "），上传会被拖慢，建议加入 NO_PROXY。用管理员身份打开 cmd 执行：" +
-      '<code class="mono">' + esc(chk.no_proxy_cmd || "") + "</code>，然后重启中转站服务。";
+    el.innerHTML = chk.proxy
+      ? "JFrog 地址走了代理（" + esc(chk.proxy) + "），上传会被拖慢，建议加入 NO_PROXY。用管理员身份打开 cmd 执行：" +
+        '<code class="mono">' + esc(chk.no_proxy_cmd || "") + "</code>，然后重启中转站服务。"
+      : "JFrog 地址走了代理，上传会被拖慢。请联系系统管理员在“JFrog 仓库路径”设置页查看处理办法。";
     el.hidden = false;
   }
 
@@ -2072,6 +2090,9 @@
         spansHTML(fr, task) + speedFoldHTML(fr, task) + "</div>";
     });
     html += speedBlockHTML(task);
+    // A page opened (or reloaded) while the diagnosis still runs
+    // keeps following it.
+    if (TERMINAL[task.state] && task.diag && task.diag.state === "running" && task.task_id) pollDiag(task.task_id);
     var prevSession = document.getElementById("jsh-session");
     var sessionText = prevSession && !prevSession.hidden ? prevSession.textContent : "";
     shBody.innerHTML = html;

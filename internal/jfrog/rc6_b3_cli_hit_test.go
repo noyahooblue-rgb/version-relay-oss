@@ -120,3 +120,25 @@ func TestRC6B3MemoryOnlyManagerWritesNothing(t *testing.T) {
 		t.Fatalf("memory-only manager wrote %v", ents[0].Name())
 	}
 }
+
+func TestRC6B3NetErrTextHidesAddresses(t *testing.T) {
+	for _, in := range []string{
+		`Get "http://192.0.2.3:8081/artifactory/repo/x.zip": proxyconnect tcp: dial tcp 198.51.100.9:3128: connect: connection refused`,
+		`Get "https://jfrog.example/artifactory/x": dial tcp: lookup jfrog.example: no such host`,
+		`Get "https://jfrog.example/x": context deadline exceeded`,
+		`weird: https://jfrog.example/x`,
+	} {
+		out := netErrText(in)
+		if strings.Contains(out, "://") || strings.Contains(out, "192.0.2") || strings.Contains(out, "198.51") || strings.Contains(out, "jfrog.example") {
+			t.Fatalf("%q -> %q leaks an address", in, out)
+		}
+	}
+	if got := netErrText("单连接下载：下载返回 403"); got != "返回 403" {
+		t.Fatalf("status text = %q", got)
+	}
+	d := SpeedDiag{UploadMBps: 3, SingleMBps: 10, DiskMBps: 500, Proxy: "http://198.51.100.9:3128"}
+	judgeSpeed(&d)
+	if strings.Contains(d.Conclusion, "198.51.100.9") {
+		t.Fatalf("conclusion leaks the proxy: %s", d.Conclusion)
+	}
+}

@@ -418,28 +418,45 @@ dispatch:
 // getRange downloads [off, off+n) of repoPath and throws it away,
 // returning the bytes read. GET only, through the request gate.
 func (u *HTTPUploader) getRange(ctx context.Context, repoPath string, off, n int64) (int64, error) {
+	if n <= 0 || off < 0 {
+		return 0, fmt.Errorf("下载范围无效")
+	}
 	if err := CheckArtifactoryRequest(http.MethodGet, "/"+strings.TrimLeft(repoPath, "/")); err != nil {
 		return 0, err
 	}
+	got, status, err := u.getRangeOnce(ctx, repoPath, off, n, u.authMode())
+	if status == http.StatusUnauthorized {
+		// As artifactoryDo: switch credential kind once and retry.
+		mode := u.authMode()
+		if alt, ok := u.altMode(mode); ok {
+			u.mode.CompareAndSwap(int32(mode), int32(alt))
+			got, _, err = u.getRangeOnce(ctx, repoPath, off, n, alt)
+		}
+	}
+	return got, err
+}
+
+func (u *HTTPUploader) getRangeOnce(ctx context.Context, repoPath string, off, n int64, mode credMode) (int64, int, error) {
 	target := u.base.JoinPath(splitEscapedPath(repoPath)...)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
-	u.authorize(req, u.authMode())
+	u.authorize(req, mode)
 	resp, err := u.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return 0, fmt.Errorf("下载返回 %d", resp.StatusCode)
+		return 0, resp.StatusCode, fmt.Errorf("下载返回 %d", resp.StatusCode)
 	}
 	// A server that ignores Range answers 200 with the whole file:
 	// read only what was asked for, then drop the connection.
-	return io.Copy(io.Discard, io.LimitReader(resp.Body, n))
+	got, err := io.Copy(io.Discard, io.LimitReader(resp.Body, n))
+	return got, resp.StatusCode, err
 }
 
 // headRTT times one HEAD of repoPath (round trip incl. server time).

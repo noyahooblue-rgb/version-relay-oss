@@ -517,6 +517,8 @@ type SelfCheck struct {
 	CLIBundled bool   `json:"cli_bundled,omitempty"`
 	Proxy      string `json:"proxy,omitempty"`
 	NoProxyCmd string `json:"no_proxy_cmd,omitempty"`
+	// ProxyHidden: a proxy is in use, details shown to system admins only.
+	ProxyHidden bool `json:"proxy_hidden,omitempty"`
 	CLIVersion string    `json:"cli_version,omitempty"`
 	RepoName   string    `json:"repo_name,omitempty"`
 	Error      string    `json:"error,omitempty"`

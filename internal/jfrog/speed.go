@@ -230,6 +230,13 @@ func (m *Manager) proxyInfo() (proxy, cmd string) {
 	if cur != "" {
 		val = cur + "," + host
 	}
+	// One quoted cmd argument: drop characters that would break it.
+	val = strings.Map(func(r rune) rune {
+		if r == '"' || r == '%' || r == '^' || r == '&' || r == '|' || r == '<' || r == '>' || r < 0x20 {
+			return -1
+		}
+		return r
+	}, val)
 	return proxy, fmt.Sprintf(`setx NO_PROXY "%s" /M`, val)
 }
 
@@ -299,7 +306,7 @@ func (m *Manager) setDiag(id string, d *SpeedDiag) {
 func (m *Manager) runSpeedDiag(ctx context.Context, d SpeedDiag, local, repoPath string, size int64) SpeedDiag {
 	fail := func(msg string) SpeedDiag {
 		d.State, d.Verdict = "failed", DiagFailed
-		d.Conclusion = "自诊断未完成：" + m.scrubDetail(msg) + "（只读，不影响已完成的上传）"
+		d.Conclusion = "自诊断未完成：" + netErrText(msg) + "（只读，不影响已完成的上传）"
 		return d
 	}
 	cfg, err := LoadHTTPServerConfig(m.cli.HomeDir, m.cli.ServerID)
@@ -402,7 +409,7 @@ func judgeSpeed(d *SpeedDiag) {
 		}
 	case d.Proxy != "":
 		d.Verdict = DiagProxy
-		d.Conclusion = head + "。结论：JFrog 地址走了代理（" + d.Proxy + "），建议加入 NO_PROXY"
+		d.Conclusion = head + "。结论：JFrog 地址走了代理，建议加入 NO_PROXY（系统管理员可在 JFrog 设置页查看命令）"
 	case d.DiskMBps > 0 && d.DiskMBps < d.SingleMBps:
 		d.Verdict = DiagDisk
 		d.Conclusion = head + "。结论：本机磁盘读得比网络慢，可能是杀毒软件扫描或磁盘繁忙"
@@ -473,8 +480,35 @@ func (m *Manager) markKnownContent(id string, idx int, fr FolderResult, missing 
 		}
 	})
 	if err != nil {
-		m.logTask(id, "文件夹 "+fr.Name+"：未能只读查询 JFrog 已有内容（"+m.scrubDetail(err.Error())+"），本次速度可能含秒传")
+		m.logTask(id, "文件夹 "+fr.Name+"：未能只读查询 JFrog 已有内容（"+netErrText(err.Error())+"），本次速度可能含秒传")
 	} else if hits > 0 {
 		m.logTask(id, fmt.Sprintf("文件夹 %s：%d 个文件的内容 JFrog 已有，将秒传，不计入速度", fr.Name, hits))
 	}
+}
+
+// netErrText turns a network/HTTP error into words without addresses:
+// net/http errors carry the request URL and proxy host:port, which must
+// not reach the page or the audit log (rc6 B3 walkthrough P1-2).
+func netErrText(msg string) string {
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "jfrog cli 配置"), strings.Contains(msg, "读取 JFrog CLI 配置失败"):
+		return "读不到 JFrog CLI 配置"
+	case strings.Contains(low, "timeout"), strings.Contains(low, "deadline exceeded"):
+		return "连接 JFrog 超时"
+	case strings.Contains(low, "proxyconnect"):
+		return "经代理连接 JFrog 失败"
+	case strings.Contains(low, "connection refused"), strings.Contains(low, "no such host"), strings.Contains(low, "connectex"), strings.Contains(low, "dial tcp"):
+		return "连接不上 JFrog"
+	case strings.Contains(low, "certificate"), strings.Contains(low, "tls"):
+		return "与 JFrog 的 TLS 握手失败"
+	}
+	// Our own texts ("下载返回 403", "AQL 查询返回 500") carry no address.
+	if i := strings.Index(msg, "返回 "); i >= 0 {
+		return strings.TrimSpace(msg[i:])
+	}
+	if !strings.ContainsAny(msg, ":/\\") {
+		return msg
+	}
+	return "网络请求失败"
 }
