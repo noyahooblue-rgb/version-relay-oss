@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,6 +326,17 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // server refused with 403 go into refused; the caller's fresh snapshot
 // decides what actually landed.
 func (m *Manager) httpTransfer(ctx context.Context, id string, idx int, folderAbs string, fr FolderResult, batch []string, manifest map[string]fileCheck, refused map[string]bool, mu *sync.Mutex) error {
+	return m.httpTransferTimed(ctx, id, idx, folderAbs, fr, batch, manifest, refused, map[string]fileWindow{}, mu)
+}
+
+// httpTransferTimed is httpTransfer that also records each file's own
+// transfer window into windows (guarded by mu; rc6 B3).
+func (m *Manager) httpTransferTimed(ctx context.Context, id string, idx int, folderAbs string, fr FolderResult, batch []string, manifest map[string]fileCheck, refused map[string]bool, windows map[string]fileWindow, mu *sync.Mutex) error {
+	// rc6 B3: largest first, so the total is not stretched by a big
+	// file that only starts when the small ones are done (ties keep
+	// the manifest order).
+	batch = append([]string(nil), batch...)
+	sort.SliceStable(batch, func(i, j int) bool { return manifest[batch[i]].Size > manifest[batch[j]].Size })
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	started, finished, hits := 0, 0, 0
@@ -354,8 +366,13 @@ func (m *Manager) httpTransfer(ctx context.Context, id string, idx int, folderAb
 					r.CurrentFileAttempt = 1
 					r.CurrentFileStartedAt = time.Now()
 				})
+				fileStart := time.Now()
 				res, err := m.HTTP.PutFile(ctx, filepath.Join(folderAbs, filepath.FromSlash(rel)), fr.TargetPrefix+rel, manifest[rel])
+				fileEnd := time.Now()
 				mu.Lock()
+				if err == nil {
+					windows[rel] = fileWindow{start: fileStart, end: fileEnd, hit: res.ChecksumHit}
+				}
 				finished++
 				if res.ChecksumHit {
 					hits++
@@ -394,4 +411,139 @@ dispatch:
 		return firstErr
 	}
 	return ctx.Err()
+}
+
+// rc6 B3 self-diagnosis reads (GET with Range, HEAD): kept here so
+// every Artifactory request is built in this one file.
+// getRange downloads [off, off+n) of repoPath and throws it away,
+// returning the bytes read. GET only, through the request gate.
+func (u *HTTPUploader) getRange(ctx context.Context, repoPath string, off, n int64) (int64, error) {
+	if n <= 0 || off < 0 {
+		return 0, fmt.Errorf("下载范围无效")
+	}
+	if err := CheckArtifactoryRequest(http.MethodGet, "/"+strings.TrimLeft(repoPath, "/")); err != nil {
+		return 0, err
+	}
+	got, status, err := u.getRangeOnce(ctx, repoPath, off, n, u.authMode())
+	if status == http.StatusUnauthorized {
+		// As artifactoryDo: switch credential kind once and retry.
+		mode := u.authMode()
+		if alt, ok := u.altMode(mode); ok {
+			u.mode.CompareAndSwap(int32(mode), int32(alt))
+			got, _, err = u.getRangeOnce(ctx, repoPath, off, n, alt)
+		}
+	}
+	return got, err
+}
+
+func (u *HTTPUploader) getRangeOnce(ctx context.Context, repoPath string, off, n int64, mode credMode) (int64, int, error) {
+	target := u.base.JoinPath(splitEscapedPath(repoPath)...)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
+	u.authorize(req, mode)
+	resp, err := u.client.Do(req)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return 0, resp.StatusCode, fmt.Errorf("下载返回 %d", resp.StatusCode)
+	}
+	// A server that ignores Range answers 200 with the whole file:
+	// read only what was asked for, then drop the connection.
+	got, err := io.Copy(io.Discard, io.LimitReader(resp.Body, n))
+	return got, resp.StatusCode, err
+}
+
+// headRTT times one HEAD of repoPath (round trip incl. server time).
+func (u *HTTPUploader) headRTT(ctx context.Context, repoPath string) (time.Duration, error) {
+	start := time.Now()
+	status, _, err := u.artifactoryDo(ctx, http.MethodHead, repoPath, nil, 0, nil)
+	if err != nil {
+		return 0, err
+	}
+	if status >= 400 {
+		return 0, fmt.Errorf("HEAD 返回 %d", status)
+	}
+	return time.Since(start), nil
+}
+
+// knownSHA1 asks JFrog (read-only AQL, POST /api/search/aql only) which
+// of the given SHA-1 values it already stores anywhere the configured
+// account can read. Such a file is deployed by checksum (no bytes sent)
+// by both the CLI and Path B. rc6 B3.
+func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[string]bool, error) {
+	const aqlPath = "/api/search/aql"
+	if err := CheckArtifactoryRequest(http.MethodPost, aqlPath); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for start := 0; start < len(sha1s); start += 100 {
+		end := start + 100
+		if end > len(sha1s) {
+			end = len(sha1s)
+		}
+		var terms []string
+		for _, h := range sha1s[start:end] {
+			if !isHexSHA1(h) {
+				continue
+			}
+			terms = append(terms, `{"actual_sha1":"`+h+`"}`)
+		}
+		if len(terms) == 0 {
+			continue
+		}
+		// repo, path and name must be in the include list: Artifactory
+		// refuses an AQL query from a non-admin account (the site has
+		// Deploy/Read only) whose results lack them.
+		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("repo","path","name","actual_sha1").limit(` + fmt.Sprint(len(terms)*20) + `)`
+		target := u.base.JoinPath(splitEscapedPath(aqlPath)...)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(q))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "text/plain")
+		u.authorize(req, u.authMode())
+		resp, err := u.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("AQL 查询返回 %d", resp.StatusCode)
+		}
+		var doc struct {
+			Results []struct {
+				SHA1 string `json:"actual_sha1"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("AQL 结果不可解析: %w", err)
+		}
+		for _, r := range doc.Results {
+			out[strings.ToLower(r.SHA1)] = true
+		}
+	}
+	return out, nil
+}
+
+func isHexSHA1(h string) bool {
+	if len(h) != 40 {
+		return false
+	}
+	for _, c := range h {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }

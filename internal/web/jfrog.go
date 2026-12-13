@@ -17,6 +17,7 @@ import (
 
 	"version-relay/internal/jfrog"
 	"version-relay/internal/seal"
+	"version-relay/internal/users"
 )
 
 // handleJFrogPlan returns the §9 layer plan: per-folder targets,
@@ -223,7 +224,8 @@ func stripFolderStatusIdentity(statuses []jfrog.FolderStatus, loggedIn bool) []j
 // reload: the solidified self-check, the newest task of the layer,
 // and the §4 derived per-folder statuses + layer summary.
 func (s *Server) handleJFrogLatest(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardWrite(w, r); !ok {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
 		return
 	}
 	rel, ok := decodePathReq(w, r)
@@ -233,7 +235,13 @@ func (s *Server) handleJFrogLatest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLayerDir(w, rel) {
 		return
 	}
-	resp := map[string]any{"self_check": s.jfrog.SelfCheck()}
+	chk := s.jfrog.SelfCheck()
+	// rc6 B3: the proxy address and the NO_PROXY command are ops
+	// details for system admins; others only learn that one exists.
+	if ac.Role != users.RoleAdmin && chk.Proxy != "" {
+		chk.Proxy, chk.NoProxyCmd, chk.ProxyHidden = "", "", true
+	}
+	resp := map[string]any{"self_check": chk}
 	if task, found := s.jfrog.LatestForLayer(rel); found {
 		resp["task"] = task
 	} else {

@@ -422,6 +422,9 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if cfg.JFrog.AutoPublish != nil {
 		pubCfg.AutoPublish = *cfg.JFrog.AutoPublish
 	}
+	if cfg.JFrog.SelfDiagnosis != nil {
+		pubCfg.SelfDiagnosisOff = !*cfg.JFrog.SelfDiagnosis
+	}
 	if cfg.JFrog.RecheckIntervalSeconds > 0 {
 		pubCfg.RecheckIntervalSeconds = cfg.JFrog.RecheckIntervalSeconds
 	}

@@ -287,6 +287,12 @@ type settingsJFrogData struct {
 	// EffectSentence is the plan-0.8.0 §2 one human sentence at the
 	// top of the page stating what the current settings DO.
 	EffectSentence string
+	// rc6 B3: the proxy the JFrog address goes through (red banner)
+	// and the CLI in use.
+	Proxy      string
+	NoProxyCmd string
+	CLIPath    string
+	CLIBundled bool
 	// M5 top bar fields.
 	DisplayName   string
 	Initial       string
@@ -373,6 +379,11 @@ func (s *Server) handleSettingsJFrogPage(w http.ResponseWriter, r *http.Request)
 		sort.Strings(names)
 		raw, _ := json.Marshal(names)
 		data.AdminNames = template.JS(raw)
+	}
+	if s.jfrog != nil {
+		chk := s.jfrog.SelfCheck()
+		data.Proxy, data.NoProxyCmd = chk.Proxy, chk.NoProxyCmd
+		data.CLIPath, data.CLIBundled = s.sanitizePublic(chk.CLIPath), chk.CLIBundled
 	}
 	ch := s.chrome(r)
 	data.DisplayName = ch.DisplayName

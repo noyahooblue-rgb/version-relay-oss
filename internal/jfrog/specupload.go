@@ -211,8 +211,9 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 		}
 		var mu sync.Mutex
 		m.logTask(id, fmt.Sprintf("文件夹 %s：%d 个文件经实验传输（HTTP，先秒传）上传", fr.Name, len(batch)))
-		return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, &mu, func(ctx context.Context) error {
-			return m.httpTransfer(ctx, id, idx, folderAbs, fr, batch, manifest, refused, &mu)
+		windows := map[string]fileWindow{}
+		return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, windows, &mu, func(ctx context.Context) error {
+			return m.httpTransferTimed(ctx, id, idx, folderAbs, fr, batch, manifest, refused, windows, &mu)
 		})
 	}
 	if len(batch) < 2 {
@@ -277,7 +278,7 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 		r := &t.Folders[idx]
 		r.BatchTotal, r.BatchStarted, r.BatchDone = len(batch), 0, 0
 	})
-	return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, &mu, func(ctx context.Context) error {
+	return m.settleBatch(id, idx, fr, missing, manifest, batch, refused, nil, &mu, func(ctx context.Context) error {
 		_, err := m.cli.UploadSpec(ctx, specPath, folderAbs, onLine)
 		return err
 	})
@@ -287,7 +288,16 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 // B's HTTP transfer) under the batch timeout, then settles every file
 // of batch against a fresh remote snapshot. refused collects files the
 // server answered 403 (guarded by mu).
-func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []string, manifest map[string]fileCheck, batch []string, refused map[string]bool, mu *sync.Mutex, transfer func(ctx context.Context) error) batchOutcome {
+// fileWindow is one file's own transfer window on Path B (rc6 B3).
+type fileWindow struct {
+	start, end time.Time
+	hit        bool // deployed by checksum
+}
+
+// settleBatch … windows (Path B only, guarded by mu) carries each
+// file's own transfer window; nil on Path A, where the CLI reports no
+// per-file times and every file gets the batch window.
+func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []string, manifest map[string]fileCheck, batch []string, refused map[string]bool, windows map[string]fileWindow, mu *sync.Mutex, transfer func(ctx context.Context) error) batchOutcome {
 	timeout := m.UploadTimeout * time.Duration(len(batch))
 	if timeout <= 0 || timeout > maxSpecTimeout {
 		timeout = maxSpecTimeout
@@ -301,6 +311,10 @@ func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []str
 	refusedNow := map[string]bool{}
 	for k, v := range refused {
 		refusedNow[k] = v
+	}
+	winNow := map[string]fileWindow{}
+	for k, v := range windows {
+		winNow[k] = v
 	}
 	mu.Unlock()
 	refused = refusedNow
@@ -340,7 +354,13 @@ func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []str
 					continue
 				}
 				f.State = FileUploaded
-				setTransferWindow(f, start, end)
+				if w, ok := winNow[rel]; ok {
+					setTransferWindow(f, w.start, w.end)
+					f.ChecksumHit = w.hit
+				} else {
+					setTransferWindow(f, start, end)
+					f.BatchWindow = len(batch) > 1
+				}
 				f.SentBytes = f.Size
 				f.Attempts = 1
 				r.Uploaded++

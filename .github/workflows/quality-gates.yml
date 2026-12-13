@@ -186,5 +186,8 @@ jobs:
           echo "ok" > /tmp/pkg-stage/ops/README.txt
           CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VER}" -o /tmp/vr-host-bin .
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VER}" -o /tmp/pkg-stage/version-relay.exe .
-          (cd /tmp/pkg-stage && sha256sum version-relay.exe > SHA256SUMS && zip -qr "/tmp/version-relay-${TAG}.zip" .)
+          # rc6 R6-4: a stand-in for the packaged CLI (the real jfrog.exe
+          # 1.39.7 is added when the release is packed).
+          mkdir -p /tmp/pkg-stage/tools/jfrog && echo "stand-in" > /tmp/pkg-stage/tools/jfrog/jfrog.exe
+          (cd /tmp/pkg-stage && sha256sum version-relay.exe $(find tools -type f | sort) > SHA256SUMS && zip -qr "/tmp/version-relay-${TAG}.zip" .)
           bash quality/package-check.sh "/tmp/version-relay-${TAG}.zip" "${TAG}" --bin /tmp/vr-host-bin

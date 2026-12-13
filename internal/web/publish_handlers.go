@@ -153,7 +153,8 @@ func (s *Server) handleAdminPublishConfigSet(w http.ResponseWriter, r *http.Requ
 	}
 	saved := s.jfrog.PublishConfig()
 	s.auditOp(ac.User, clientIP(r), "发布配置更新", "/api/admin/publish/config/set",
-		"recheck="+fmt.Sprintf("%ds/%dh", saved.RecheckIntervalSeconds, saved.RecheckMaxHours))
+		"recheck="+fmt.Sprintf("%ds/%dh", saved.RecheckIntervalSeconds, saved.RecheckMaxHours)+
+			fmt.Sprintf("；auto_publish=%v；上传自诊断=%s", saved.AutoPublish, map[bool]string{true: "关", false: "开"}[saved.SelfDiagnosisOff]))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"config": saved,

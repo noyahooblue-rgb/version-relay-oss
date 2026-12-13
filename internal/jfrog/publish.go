@@ -75,6 +75,10 @@ type PublishConfig struct {
 	AutoPublish            bool   `json:"auto_publish"`
 	RecheckIntervalSeconds int    `json:"recheck_interval_seconds"` // default 600 (10m)
 	RecheckMaxHours        int    `json:"recheck_max_hours"`        // default 24
+	// SelfDiagnosisOff (rc6 B3) turns off the read-only speed
+	// self-diagnosis after each publish (on by default; inverted so
+	// an older publish_config.json keeps it on).
+	SelfDiagnosisOff bool `json:"self_diagnosis_off"`
 }
 
 // CleanupItem describes one remote path that must be cleaned by the
