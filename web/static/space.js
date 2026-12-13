@@ -546,9 +546,39 @@
         "</span></span>" +
         '<span class="size">' + C.fmtSize(it.size) + "</span>" +
         '<span class="time">' + esc(it.deleted_at || "") + "</span>" +
-        '<span class="ops">' + (isAdmin ? '<button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(it.session) + '" data-restore-rel="' + esc(it.rel) + '">恢复</button>' : '<span class="muted t12">仅系统管理员可恢复</span>') + "</span></div>";
+        '<span class="ops">' + (isAdmin ? '<button type="button" class="btn btn-soft btn-sm" data-restore="' + esc(it.session) + '" data-restore-rel="' + esc(it.rel) + '">恢复</button>' +
+          // rc6 B2 (R6-6): free one item at once instead of waiting
+          // for its retention to run out.
+          ' <button type="button" class="btn btn-ghost btn-sm" data-release="' + esc(it.session) + '" data-release-rel="' + esc(it.rel) + '" data-release-size="' + (it.size || 0) + '">立即释放空间</button>'
+          : '<span class="muted t12">仅系统管理员可恢复</span>') + "</span></div>";
     }).join("");
   }
+  document.addEventListener("click", function (e) {
+    var rb = e.target.closest && e.target.closest("[data-release]");
+    if (!rb || !isAdmin) return;
+    var session = rb.getAttribute("data-release");
+    var rel = rb.getAttribute("data-release-rel") || "";
+    var base = rel.split("/").pop();
+    C.confirm({
+      title: "立即释放「" + base + "」？",
+      level: 3,
+      cons: ["这一项会被物理删除，之后不能再恢复。", "释放 " + C.fmtSize(Number(rb.getAttribute("data-release-size")) || 0) + " 磁盘空间。", "只删本站回收区，JFrog 上的文件不受影响。"],
+      confirmText: "立即释放",
+      danger: true,
+      requireText: base,
+      returnFocus: rb
+    }).then(function (ok) {
+      if (!ok) return;
+      rb.disabled = true;
+      C.api("/api/trash/release", { session: session, confirm: base }).then(function () {
+        C.toast("已释放：" + base);
+        load();
+      }).catch(function (err) {
+        rb.disabled = false;
+        C.toast("释放失败：" + err.message, { error: true });
+      });
+    });
+  });
   document.addEventListener("click", function (e) {
     var btn = e.target.closest && e.target.closest("[data-restore]");
     if (!btn) return;

@@ -462,6 +462,9 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.handler = s.accessLog(s.withSanitizer(mux))
 	s.instanceLock = lk
 	built = true
+	// rc6 B2: finish a 清理旧功能版 that a kill interrupted before the
+	// background loops start (the reseal holds the layer lock).
+	s.recoverFeatureCleanups()
 	go s.cleanupLoop()
 	go s.searchLoop()
 	go s.pendingLoop()
@@ -600,6 +603,10 @@ func (s *Server) cleanupLoop() {
 			if n := s.purgeTrashRetention(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期回收项", n))
 			}
+			// rc6 B2: cleaned 功能版本 stay 7 days, not the configured value.
+			if n := s.purgeFeatureCleanupTrash(now); n > 0 {
+				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期的旧功能版清理项（保留 %d 天）", n, featureCleanupRetentionDays))
+			}
 			s.sessions.Purge(now)
 			s.flushRejectAgg()
 			// rc5 §2.2(4): recompute keep reasons, recycle snapshots past
@@ -635,7 +642,11 @@ func (s *Server) cleanupLoop() {
 // one pass directly. Returns how many sessions were removed.
 func (s *Server) purgeTrashRetention(now time.Time) int {
 	s.trashMu.Lock()
-	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, s.diffs.PendingBusy)
+	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, func(name string) bool {
+		// rc6 B2: 清理旧功能版 items keep their own fixed 7 days
+		// (purgeFeatureCleanupTrash), whatever this setting is.
+		return isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
+	})
 	s.trashMu.Unlock()
 	for _, name := range removed {
 		s.filemeta.DropTrashSession(name)

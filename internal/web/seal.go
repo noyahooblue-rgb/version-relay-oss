@@ -67,6 +67,9 @@ type sealTask struct {
 	ProgressDone  int `json:"progress_done"`
 	ProgressTotal int `json:"progress_total"`
 	FolderCount   int `json:"folder_count,omitempty"`
+	// Cleaned lists the folders a feature_cleanup task moved to the
+	// trash (rc6 B2), in order; on failure, those done before it.
+	Cleaned []string `json:"cleaned,omitempty"`
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt time.Time  `json:"finished_at,omitempty"`
 
