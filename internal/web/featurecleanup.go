@@ -72,6 +72,7 @@ type featureCleanupJournal struct {
 	Session   string         `json:"session,omitempty"` // set once the folder is in the trash
 	Reason    string         `json:"reason"`
 	Op        users.Operator `json:"op"`
+	Size      int64          `json:"size,omitempty"`
 	At        time.Time      `json:"at"`
 }
 
@@ -330,6 +331,18 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	if s.diffs != nil && s.diffs.ProductionFor(verRel) {
 		return errors.New("版本标了“已上生产”") // unreachable since rc6 B1; kept as a guard
 	}
+	// Re-check under the layer op lock (taken by the handler) and the
+	// version op lock: the request validated a snapshot, and another
+	// delete or unseal may have run since. The newest of a sub-version
+	// must never go.
+	if cur, err := s.cleanableIn(layer); err != nil {
+		return err
+	} else if _, ok := cur[folder]; !ok {
+		return errNotCleanable
+	}
+	if lr := s.seals.LayerRecordOf(layer); lr != nil && (lr.State == seal.StateSealing || lr.State == seal.StateAbnormal || lr.Guard != nil) {
+		return errLayerInWindow
+	}
 	remote, err := s.remoteNoteReadOnly(ctx, layer, folder)
 	if err != nil {
 		return err
@@ -343,7 +356,7 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	wasSealed := lr != nil && lr.State == seal.StateSealed
 	before := layerStateText(lr)
 	digest := s.packingDigestOf(layer, folder)
-	j := &featureCleanupJournal{Layer: layer, Folder: folder, WasSealed: wasSealed, Reason: reason, Op: op, At: time.Now()}
+	j := &featureCleanupJournal{Layer: layer, Folder: folder, WasSealed: wasSealed, Reason: reason, Op: op, At: time.Now(), Size: size}
 	if err := s.saveCleanupJournal(j); err != nil {
 		return fmt.Errorf("写清理日志失败：%w", err)
 	}
@@ -353,15 +366,18 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 			return err
 		}
 	}
-	session, dst, err := s.moveFeatureToTrash(abs, verRel)
+	session, dst, err := s.moveFeatureToTrash(abs, verRel, func(session string) error {
+		// The session name is on disk before the move, so a kill
+		// at any point leaves recovery able to find the folder.
+		j.Session = session
+		return s.saveCleanupJournal(j)
+	})
 	if err != nil {
 		rerr := s.resealAfterCleanup(layer, op, wasSealed)
 		s.dropCleanupJournal(layer)
-		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, "失败（移入回收区失败，版本留在原位"+resealText(rerr, wasSealed)+"）："+err.Error())
-		return err
+		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic("失败（移入回收区失败，版本留在原位"+resealText(rerr, wasSealed)+"）："+err.Error()))
+		return errors.New(s.sanitizePublic(err.Error()))
 	}
-	j.Session = session
-	_ = s.saveCleanupJournal(j)
 	s.afterFeatureTrashed(session, verRel, size, op)
 	if rerr := s.resealAfterCleanup(layer, op, wasSealed); rerr != nil {
 		// Put the folder back and seal again: the layer ends as it began.
@@ -375,8 +391,8 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 			detail += "未能移回原位（" + back.Error() + "），仍在回收区 " + session
 		}
 		detail += resealText(r2, wasSealed)
-		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, detail)
-		return rerr
+		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic(detail))
+		return errors.New(s.sanitizePublic(rerr.Error()))
 	}
 	s.dropCleanupJournal(layer)
 	superseded := s.supersedeV1SessionsFor(verRel)
@@ -418,12 +434,16 @@ func (s *Server) resealAfterCleanup(layer string, op users.Operator, wasSealed b
 // moveFeatureToTrash moves one version folder into a fresh
 // featureCleanupTag session. 功能版本 are not captured before delete
 // (rc6 B1), so no pending capture is registered.
-func (s *Server) moveFeatureToTrash(abs, rel string) (session, dst string, err error) {
+func (s *Server) moveFeatureToTrash(abs, rel string, beforeMove func(session string) error) (session, dst string, err error) {
 	s.trashMu.RLock()
 	defer s.trashMu.RUnlock()
 	session, err = upload.NewTrashSession(s.trashDir, featureCleanupTag)
 	if err != nil {
 		return "", "", err
+	}
+	if err := beforeMove(session); err != nil {
+		_ = os.RemoveAll(filepath.Join(s.trashDir, session))
+		return "", "", fmt.Errorf("写清理日志失败：%w", err)
 	}
 	dst, err = upload.MoveIntoTrashSession(s.trashDir, session, abs, rel)
 	if err != nil {
@@ -438,11 +458,12 @@ func (s *Server) moveFeatureToTrash(abs, rel string) (session, dst string, err e
 func (s *Server) afterFeatureTrashed(session, rel string, size int64, op users.Operator) {
 	_ = s.seals.Forget(rel)
 	_ = s.filemeta.ToTrash(session, rel)
-	s.trashIdx.record(session, rel, op)
 	s.space.AddUsage(rel, -size)
 	if s.diffs != nil {
 		s.diffs.MarkSourceDeleted(rel, true)
 	}
+	// Last: recovery reads a trash index entry as "already booked".
+	s.trashIdx.record(session, rel, op)
 }
 
 // restoreFeatureFromTrash undoes moveFeatureToTrash + afterFeatureTrashed.
@@ -491,11 +512,17 @@ func (s *Server) recoverFeatureCleanups() {
 		verRel := j.Layer + "/" + j.Folder
 		where := "原位"
 		if j.Session != "" {
-			if _, err := os.Stat(filepath.Join(s.trashDir, j.Session, filepath.FromSlash(verRel))); err == nil {
+			sessDir := filepath.Join(s.trashDir, j.Session)
+			if _, err := os.Stat(filepath.Join(sessDir, filepath.FromSlash(verRel))); err == nil {
 				where = "回收区 " + j.Session
 				if _, ok := s.trashIdx.lookup(j.Session); !ok {
-					s.trashIdx.record(j.Session, verRel, j.Op)
+					// Killed between the move and the booking: book it now.
+					s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+					where += "（已补记回收区、空间占用）"
 				}
+			} else if !subtreeHasRegularFile(sessDir) {
+				// Killed before the move: drop the empty session.
+				_ = os.RemoveAll(sessDir)
 			}
 		}
 		detail := "启动恢复：版本在" + where
@@ -504,7 +531,7 @@ func (s *Server) recoverFeatureCleanups() {
 			if lr.State == seal.StateAbnormal {
 				detail += "；类型层处于“需要处理”，须系统管理员核对后清除"
 			} else if _, _, serr := s.seals.SealLayerBy(j.Layer, users.Operator{Login: "system"}, nil); serr != nil {
-				detail += "；重封失败：" + serr.Error() + "，须系统管理员处理"
+				detail += "；重封失败：" + s.sanitizePublic(serr.Error()) + "，须系统管理员处理"
 			} else {
 				detail += "；类型层已重封"
 			}
@@ -522,7 +549,7 @@ func (s *Server) recoverFeatureCleanups() {
 func (s *Server) purgeFeatureCleanupTrash(now time.Time) int {
 	s.trashMu.Lock()
 	removed := upload.CleanupTrashSessionsSkip(s.trashDir, featureCleanupRetentionDays, now, func(name string) bool {
-		return !isFeatureCleanupSession(name) || s.diffs.PendingBusy(name)
+		return !isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
 	})
 	s.trashMu.Unlock()
 	for _, name := range removed {
@@ -564,17 +591,21 @@ func (s *Server) handleTrashRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "回收项不合法")
 		return
 	}
+	// Look up under the lock so two releases (or a release and the
+	// retention purge) cannot both succeed and both audit.
+	s.trashMu.Lock()
 	it, ok := s.findTrashItem(req.Session)
 	if !ok {
+		s.trashMu.Unlock()
 		writeJSONError(w, http.StatusNotFound, "回收项不存在")
 		return
 	}
 	if req.Confirm != baseName(it.Rel) {
+		s.trashMu.Unlock()
 		writeCodedError(w, http.StatusBadRequest, "confirm_mismatch", "二次确认失败：请输入「"+baseName(it.Rel)+"」", "")
 		return
 	}
-	s.trashMu.Lock()
-	if s.diffs.PendingBusy(req.Session) {
+	if s.diffs != nil && s.diffs.PendingBusy(req.Session) {
 		s.trashMu.Unlock()
 		writeJSONError(w, http.StatusConflict, "该项正在建比对快照，稍后再释放")
 		return
@@ -582,8 +613,9 @@ func (s *Server) handleTrashRelease(w http.ResponseWriter, r *http.Request) {
 	err := os.RemoveAll(filepath.Join(s.trashDir, req.Session))
 	s.trashMu.Unlock()
 	if err != nil {
-		s.auditOp(ac.User, clientIP(r), "立即释放空间", it.Rel, "失败: "+err.Error())
-		writeJSONError(w, http.StatusInternalServerError, "释放失败: "+err.Error())
+		msg := s.sanitizePublic(err.Error())
+		s.auditOp(ac.User, clientIP(r), "立即释放空间", it.Rel, "失败: "+msg)
+		writeJSONError(w, http.StatusInternalServerError, "释放失败: "+msg)
 		return
 	}
 	_ = s.filemeta.DropTrashSession(req.Session)

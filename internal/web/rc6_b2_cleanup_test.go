@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"version-relay/internal/seal"
+	"version-relay/internal/users"
 )
 
 func managerSessionForTest(t *testing.T, srv *Server) (*http.Cookie, string) {
@@ -134,6 +137,11 @@ func TestRC6B2CleanSealedFeatureLayer(t *testing.T) {
 		}
 	}
 
+	// The site-wide retention never takes a 清理旧功能版 item early.
+	srv.cfg.Storage.TrashRetentionDays = 1
+	if n := srv.purgeTrashRetention(time.Now().Add(3 * 24 * time.Hour)); n != 0 {
+		t.Fatalf("site-wide retention purged %d fclean item(s)", n)
+	}
 	// 7-day retention: not before, gone after.
 	if n := srv.purgeFeatureCleanupTrash(time.Now().Add(6 * 24 * time.Hour)); n != 0 {
 		t.Fatalf("purged %d before 7 days", n)
@@ -156,5 +164,43 @@ func TestRC6B2RefusesFormalAndReleaseNeedsAdmin(t *testing.T) {
 	rec = doAuthPOST(t, srv, "/api/trash/release", `{"session":"x","confirm":"x"}`, ck, csrf)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("release by version admin = %d, want 403", rec.Code)
+	}
+}
+
+// A kill between the move into the trash and the booking: start-up
+// recovery books the item and reseals the layer.
+func TestRC6B2RecoverAfterMoveBeforeBooking(t *testing.T) {
+	srv, root, _ := newM2Server(t, "")
+	layer := "DEMO-PROJ/DEMO-B64/功能版本"
+	old := "DEMO-G-APP_V01.1Y_B64.03"
+	rc6Ver(t, root, layer+"/"+old, "old")
+	rc6Ver(t, root, layer+"/DEMO-G-APP_V01.1Y_B64.04", "cur")
+	if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
+		t.Fatal(err)
+	}
+	op := users.Operator{Login: m2User}
+	if err := srv.Seals().UnsealLayerMode(layer, op, seal.UnsealDelete, old); err != nil {
+		t.Fatal(err)
+	}
+	verRel := layer + "/" + old
+	j := &featureCleanupJournal{Layer: layer, Folder: old, WasSealed: true, Reason: "x", Op: op, At: time.Now(), Size: 3}
+	abs := filepath.Join(root, filepath.FromSlash(verRel))
+	session, _, err := srv.moveFeatureToTrash(abs, verRel, func(sess string) error {
+		j.Session = sess
+		return srv.saveCleanupJournal(j)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.recoverFeatureCleanups()
+	if _, ok := srv.trashIdx.lookup(session); !ok {
+		t.Fatal("recovery did not book the trash item")
+	}
+	lr := srv.Seals().LayerRecordOf(layer)
+	if lr == nil || lr.State != "sealed" || lr.Guard != nil {
+		t.Fatalf("layer not resealed by recovery: %+v", lr)
+	}
+	if js, _ := filepath.Glob(filepath.Join(srv.cleanupJournalDir(), "*.json")); len(js) != 0 {
+		t.Fatalf("journal left behind: %v", js)
 	}
 }

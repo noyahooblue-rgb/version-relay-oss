@@ -642,7 +642,11 @@ func (s *Server) cleanupLoop() {
 // one pass directly. Returns how many sessions were removed.
 func (s *Server) purgeTrashRetention(now time.Time) int {
 	s.trashMu.Lock()
-	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, s.diffs.PendingBusy)
+	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, func(name string) bool {
+		// rc6 B2: 清理旧功能版 items keep their own fixed 7 days
+		// (purgeFeatureCleanupTrash), whatever this setting is.
+		return isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
+	})
 	s.trashMu.Unlock()
 	for _, name := range removed {
 		s.filemeta.DropTrashSession(name)

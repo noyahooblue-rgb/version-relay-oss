@@ -1354,7 +1354,10 @@
       cleanList.forEach(function (c) { cleanable[c.name] = c; });
       if (lastLatest) renderLatest(lastLatest);
       renderCleanAll();
-    }).catch(function () {});
+    }).catch(function (e) {
+      if (sessionExpired(e)) return;
+      C.toast("读取可清理的旧功能版失败：" + e.message, { error: true });
+    });
   }
   function renderCleanAll() {
     if (!copySlot) return;
@@ -1427,9 +1430,10 @@
       loadCleanable();
     });
   }
-  function pollCleanup(id) {
+  function pollCleanup(id, fails) {
+    fails = fails || 0;
     api("/api/seal/status", { task_id: id }).then(function (t) {
-      if (t.state === "running") { setTimeout(function () { pollCleanup(id); }, 800); return; }
+      if (t.state === "running") { setTimeout(function () { pollCleanup(id, 0); }, 800); return; }
       var n = (t.cleaned || []).length;
       if (t.state === "done") {
         C.toast("已清理 " + n + " 个旧功能版，移入回收区（保留 7 天）", { icon: "trash", tone: "idle" });
@@ -1439,7 +1443,11 @@
       setTimeout(function () { window.location.reload(); }, 800);
     }).catch(function (e) {
       if (sessionExpired(e)) return;
-      setTimeout(function () { pollCleanup(id); }, 2000);
+      if (fails + 1 >= 5) {
+        C.toast("读取清理进度失败：" + e.message + "。请刷新页面查看结果（清理在服务器上继续进行）", { error: true });
+        return;
+      }
+      setTimeout(function () { pollCleanup(id, fails + 1); }, 2000);
     });
   }
   document.addEventListener("click", function (e) {
