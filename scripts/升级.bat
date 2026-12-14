@@ -86,26 +86,31 @@ if "!PRE_NEW_VER!"=="" (
 )
 call :log "[CHECK] 新版本预检通过: !PRE_NEW_VER!"
 
-REM rc6 B5 P2-4: 若新版本同目录（或部署目录）带 SHA256SUMS，先校验 exe 与 tools\ 哈希再停服替换
+REM rc6 B5 P2-4/P2-5: 校验 SHA256SUMS（含 tools\）
 set "SUMS_FILE="
 for %%I in ("!EXE_NEW!") do set "NEW_DIR=%%~dpI"
 if exist "!NEW_DIR!SHA256SUMS" set "SUMS_FILE=!NEW_DIR!SHA256SUMS"
 if "!SUMS_FILE!"=="" if exist "!BASE_DIR!\SHA256SUMS" set "SUMS_FILE=!BASE_DIR!\SHA256SUMS"
-if not "!SUMS_FILE!"=="" (
-    call :log "[CHECK] 校验 SHA256SUMS（含 tools\）: !SUMS_FILE!"
-    powershell -NoProfile -Command "$sums=$env:SUMS_FILE; $newExe=$env:EXE_NEW; $newTools=$env:TOOLS_NEW; $sumsDir=Split-Path -Parent $sums; $checked=0; foreach($line in Get-Content -LiteralPath $sums -Encoding UTF8){ $t=$line.Trim(); if($t -eq '' -or $t.StartsWith('#')){continue}; $parts=$t -split '\s+',2; if($parts.Count -ne 2){ Write-Error ('SHA256SUMS 格式错误: '+$t); exit 1 }; $want=$parts[0].ToLower(); $rel=$parts[1].TrimStart('*').Replace('\','/').TrimStart('./'); $target=''; if($rel -ieq 'version-relay.exe'){ $target=$newExe } elseif($rel.ToLower().StartsWith('tools/')){ if(Test-Path -LiteralPath $newTools){ $target=Join-Path $newTools ($rel.Substring(6).Replace('/','\')) } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) } } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) }; if(-not (Test-Path -LiteralPath $target)){ Write-Error ('SHA256SUMS 缺失文件: '+$rel); exit 1 }; $got=(Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLower(); if($got -ne $want){ Write-Error ('SHA256 不一致: '+$rel+' got='+$got+' want='+$want); exit 1 }; $checked++ }; Write-Output ('[CHECK] SHA256SUMS 校验通过（共 '+$checked+' 项，含 tools\）')" >> "!LOG_FILE!" 2>&1
-    if errorlevel 1 (
-        call :log "[ERROR] SHA256SUMS 校验失败（exe 或 tools\ 损坏/缺失），已中止升级。"
-        goto :fail_no_rollback
-    )
-) else (
-    if exist "!TOOLS_NEW!" (
-        call :log "[ERROR] 检测到新版 tools\（!TOOLS_NEW!），但未找到 SHA256SUMS，已中止升级。"
-        goto :fail_no_rollback
-    ) else (
-        call :log "[WARN] 未找到 SHA256SUMS，跳过哈希校验（仅替换 exe）；建议随发布包附带 SHA256SUMS。"
-    )
+if not "!SUMS_FILE!"=="" goto :do_verify_sums
+if exist "!TOOLS_NEW!" (
+    call :log "[ERROR] 检测到新版 tools\（!TOOLS_NEW!），但未找到 SHA256SUMS，已中止升级。"
+    goto :fail_no_rollback
 )
+call :log "[WARN] 未找到 SHA256SUMS，跳过哈希校验（仅替换 exe）；建议随发布包附带 SHA256SUMS。"
+goto :after_verify_sums
+:do_verify_sums
+call :log "[CHECK] 校验 SHA256SUMS（含 tools\）: !SUMS_FILE!"
+powershell -NoProfile -Command "$sums=$env:SUMS_FILE; $newExe=$env:EXE_NEW; $newTools=$env:TOOLS_NEW; $sumsDir=Split-Path -Parent $sums; $checked=0; foreach($line in [IO.File]::ReadAllLines($sums,[Text.Encoding]::UTF8)){ $t=$line.Trim(); if($t -eq '' -or $t.StartsWith('#')){continue}; $parts=$t -split '\s+',2; if($parts.Count -ne 2){ Write-Output ('BAD_LINE: '+$t); exit 1 }; $want=$parts[0].ToLower(); $rel=$parts[1].TrimStart('*').Replace('\','/'); while($rel.StartsWith('./')){$rel=$rel.Substring(2)}; if($rel -ieq 'version-relay.exe'){ $target=$newExe } elseif($rel.ToLower().StartsWith('tools/')){ if(Test-Path -LiteralPath $newTools){ $target=Join-Path $newTools ($rel.Substring(6).Replace('/','\')) } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) } } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) }; if(-not (Test-Path -LiteralPath $target)){ Write-Output ('MISSING: '+$rel+' -> '+$target); exit 1 }; $got=(Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLower(); if($got -ne $want){ Write-Output ('MISMATCH: '+$rel+' got=' + $got + ' want=' + $want); exit 1 }; $checked++ }; Write-Output ('SHA256SUMS_OK: '+$checked)" > "%TMP_KV%" 2>&1
+set "SUMS_RC=!errorlevel!"
+type "%TMP_KV%" >> "!LOG_FILE!" 2>&1
+if not "!SUMS_RC!"=="0" (
+    type "%TMP_KV%"
+    del /Q "%TMP_KV%" >nul 2>&1
+    call :log "[ERROR] SHA256SUMS 校验失败（exe 或 tools\ 损坏/缺失），已中止升级。"
+    goto :fail_no_rollback
+)
+del /Q "%TMP_KV%" >nul 2>&1
+:after_verify_sums
 
 set "OLD_VER=unknown"
 if exist "!EXE_CUR!" (
