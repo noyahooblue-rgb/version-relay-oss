@@ -121,7 +121,7 @@ func TestN08FsDeleteTrashListCarriesDeletedBy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rel, content := range map[string]string{
-		fileRel:               "x",
+		fileRel:              "x",
 		folderRel + "/内.txt": "y",
 	} {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {

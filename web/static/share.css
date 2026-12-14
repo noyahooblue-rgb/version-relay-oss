@@ -1,0 +1,78 @@
+/* rc6 Batch 6: Independent file sharing area styles (uses tokens.css only). */
+.share-card {
+  padding: 16px 20px;
+}
+
+.share-list-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.share-list-body {
+  padding: 16px 20px;
+}
+
+.share-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.share-quota-text {
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.share-admin-quota {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-admin-quota[hidden] {
+  display: none;
+}
+
+.share-quota-input {
+  width: 110px;
+}
+
+.share-quota-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-card-sub);
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.share-quota-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--c-primary);
+  transition: width .25s ease;
+}
+
+.share-manage-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.share-file-input {
+  max-width: 300px;
+}
+
+.share-mkdir-input {
+  max-width: 200px;
+}
+
+.share-msg {
+  margin-top: 8px;
+}
+
+.share-row {
+  border-top: 1px solid var(--line);
+}

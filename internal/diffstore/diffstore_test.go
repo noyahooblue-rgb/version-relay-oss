@@ -128,9 +128,9 @@ func TestSampleB44ToB4401MatchesExpectedDiffAndSQL(t *testing.T) {
 		t.Fatalf("modified mismatch:\ngot = %v\nwant= %v", gotModified, expModified)
 	}
 
-	// Verify third-party jars are listed separately.
-	if len(rep.ThirdPartyJars) != 2 {
-		t.Fatalf("expected 2 third-party jar changes (2.1 deleted, 2.2 added), got %+v", rep.ThirdPartyJars)
+	// Verify third-party jars are matched by artifact+version (rc6 B4: 2.1 -> 2.2 = 1 upgraded entry).
+	if len(rep.ThirdPartyJars) != 1 || rep.ThirdPartyJars[0].ChangeType != "upgraded" || rep.ThirdPartyJars[0].OldVersion != "2.1" || rep.ThirdPartyJars[0].NewVersion != "2.2" {
+		t.Fatalf("expected 1 upgraded third-party jar (2.1 -> 2.2), got %+v", rep.ThirdPartyJars)
 	}
 
 	// rc5 §4.3(3) (user decision D-2, 12-09): the SQL list holds only

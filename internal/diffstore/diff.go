@@ -1,10 +1,10 @@
 package diffstore
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -19,8 +19,9 @@ type FileDiff struct {
 	OldSHA256   string     `json:"old_sha256,omitempty"`
 	NewSHA256   string     `json:"new_sha256,omitempty"`
 	IsContainer bool       `json:"is_container,omitempty"`
+	Decompiled  bool       `json:"decompiled,omitempty"` // rc6 B5: LineDiff comes from Vineflower decompilation
 	LineDiff    []DiffLine `json:"line_diff,omitempty"`
-	// LineDiffNote says why there is no line diff (rc5 §6.2: too large).
+	// LineDiffNote says why there is no line diff (rc5 §6.2: too large, or rc6 B5 decompile fallback).
 	LineDiffNote string `json:"line_diff_note,omitempty"`
 }
 
@@ -33,11 +34,16 @@ type DiffLine struct {
 	NewLine int    `json:"new_line,omitempty"`
 }
 
-// JarDiff lists third-party jar changes separately (N9-05).
+// JarDiff lists third-party jar changes separately (N9-05 / rc6 B4: by artifact + version).
 type JarDiff struct {
 	Path       string `json:"path"`
+	OldPath    string `json:"old_path,omitempty"`
 	Name       string `json:"name"`
-	ChangeType string `json:"change_type"` // added | deleted | modified
+	Artifact   string `json:"artifact,omitempty"`
+	OldVersion string `json:"old_version,omitempty"`
+	NewVersion string `json:"new_version,omitempty"`
+	Project    string `json:"project,omitempty"`
+	ChangeType string `json:"change_type"` // added | deleted | upgraded | downgraded | modified
 	OldSize    uint64 `json:"old_size,omitempty"`
 	NewSize    uint64 `json:"new_size,omitempty"`
 	OldSHA256  string `json:"old_sha256,omitempty"`
@@ -56,14 +62,17 @@ type Report struct {
 	Modified       []FileDiff   `json:"modified"`
 	ThirdPartyJars []JarDiff    `json:"third_party_jars"`
 	SQLChanges     []SQLChange  `json:"sql_changes"`
+	// rc6 B4: DML SQL changes grouped by deployable project.
+	SQLGroups []SQLProjectGroup `json:"sql_groups,omitempty"`
 	// rc5 §4.3(5)(7)(2)
-	SQLDDLChanges []SQLChange `json:"sql_ddl_changes,omitempty"`
-	SQLModules    []SQLModule `json:"sql_modules,omitempty"`
-	SQLUnparsable []string    `json:"sql_unparsable,omitempty"`
-	SQLUnscanned  []SQLSkip   `json:"sql_unscanned,omitempty"`
-	SQLPartial    bool        `json:"sql_partial,omitempty"`
-	SQLLegacy     bool        `json:"sql_legacy,omitempty"` // a side was captured under older SQL rules
-	SummaryText   string      `json:"summary_text"`
+	SQLDDLChanges     []SQLChange `json:"sql_ddl_changes,omitempty"`
+	SQLModules        []SQLModule `json:"sql_modules,omitempty"`
+	SQLUnparsable     []string    `json:"sql_unparsable,omitempty"`
+	SQLUnscanned      []SQLSkip   `json:"sql_unscanned,omitempty"`
+	SQLPartial        bool        `json:"sql_partial,omitempty"`
+	SQLLegacy         bool        `json:"sql_legacy,omitempty"`          // a side was captured under older SQL rules
+	DecompileTimedOut int         `json:"decompile_timed_out,omitempty"` // rc6 B5 P1-1: classes that hit report total budget
+	SummaryText       string      `json:"summary_text"`
 }
 
 // FormatCardSummary produces the canonical N9-07 version card conclusion text.
@@ -115,7 +124,13 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 	}
 
 	var added, deleted, modified []FileDiff
-	var thirdParty []JarDiff
+	type pendingClassJob struct {
+		bucket string // "added" | "modified" | "deleted"
+		idx    int
+		oldRec *FileRecord
+		newRec *FileRecord
+	}
+	var classJobs []pendingClassJob
 
 	// Added & Modified
 	for _, nf := range newSnap.Files {
@@ -136,17 +151,11 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if raw, err := s.ReadBlob(nf.SHA256); err == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", string(decodeTextForDiff(raw)))
 				}
+			} else if nf.IsOwnClass && s.decompiler != nil {
+				nfCopy := nf
+				classJobs = append(classJobs, pendingClassJob{bucket: "added", idx: len(added), newRec: &nfCopy})
 			}
 			added = append(added, fd)
-			if nf.IsThirdPartyJar {
-				thirdParty = append(thirdParty, JarDiff{
-					Path:       nf.Path,
-					Name:       path.Base(nf.Path),
-					ChangeType: "added",
-					NewSize:    nf.Size,
-					NewSHA256:  nf.SHA256,
-				})
-			}
 			continue
 		}
 		if recordChanged(of, nf, oldMap, newMap) {
@@ -165,19 +174,11 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if err1 == nil && err2 == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
 				}
+			} else if (nf.IsOwnClass || of.IsOwnClass) && s.decompiler != nil {
+				ofCopy, nfCopy := of, nf
+				classJobs = append(classJobs, pendingClassJob{bucket: "modified", idx: len(modified), oldRec: &ofCopy, newRec: &nfCopy})
 			}
 			modified = append(modified, fd)
-			if nf.IsThirdPartyJar || of.IsThirdPartyJar {
-				thirdParty = append(thirdParty, JarDiff{
-					Path:       nf.Path,
-					Name:       path.Base(nf.Path),
-					ChangeType: "modified",
-					OldSize:    of.Size,
-					NewSize:    nf.Size,
-					OldSHA256:  of.SHA256,
-					NewSHA256:  nf.SHA256,
-				})
-			}
 		}
 	}
 
@@ -199,24 +200,101 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				if raw, err := s.ReadBlob(of.SHA256); err == nil {
 					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(raw)), "")
 				}
+			} else if of.IsOwnClass && s.decompiler != nil {
+				ofCopy := of
+				classJobs = append(classJobs, pendingClassJob{bucket: "deleted", idx: len(deleted), oldRec: &ofCopy})
 			}
 			deleted = append(deleted, fd)
-			if of.IsThirdPartyJar {
-				thirdParty = append(thirdParty, JarDiff{
-					Path:       of.Path,
-					Name:       path.Base(of.Path),
-					ChangeType: "deleted",
-					OldSize:    of.Size,
-					OldSHA256:  of.SHA256,
-				})
+		}
+	}
+
+	// rc6 B5 P1-1: batch-decompile all changed own .class files under a single
+	// whole-report budget (default 120s) and single JVM invocation.
+	decompileTimedOut := 0
+	if len(classJobs) > 0 && s.decompiler != nil {
+		var batchItems []DecompileItem
+		missingNote := make(map[int]string)
+		for i, job := range classJobs {
+			if job.oldRec != nil {
+				if !job.oldRec.HasBlob {
+					missingNote[i] = "旧版 class 未留存字节内容，已退回按摘要比对"
+					continue
+				}
+				raw, err := s.ReadBlob(job.oldRec.SHA256)
+				if err != nil {
+					missingNote[i] = "读取旧版 class 内容失败，已退回按摘要比对"
+					continue
+				}
+				batchItems = append(batchItems, DecompileItem{SHA: job.oldRec.SHA256, ClassPath: job.oldRec.Path, Raw: raw})
 			}
+			if job.newRec != nil {
+				if !job.newRec.HasBlob {
+					missingNote[i] = "新版 class 未留存字节内容，已退回按摘要比对"
+					continue
+				}
+				raw, err := s.ReadBlob(job.newRec.SHA256)
+				if err != nil {
+					missingNote[i] = "读取新版 class 内容失败，已退回按摘要比对"
+					continue
+				}
+				batchItems = append(batchItems, DecompileItem{SHA: job.newRec.SHA256, ClassPath: job.newRec.Path, Raw: raw})
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), s.decompiler.ReportTimeout())
+		batchRes := s.decompiler.DecompileBatch(ctx, batchItems)
+		cancel()
+
+		for i, job := range classJobs {
+			var dst *FileDiff
+			switch job.bucket {
+			case "added":
+				dst = &added[job.idx]
+			case "modified":
+				dst = &modified[job.idx]
+			case "deleted":
+				dst = &deleted[job.idx]
+			}
+			if note, ok := missingNote[i]; ok {
+				dst.LineDiffNote = note
+				continue
+			}
+			var oldSrc, newSrc string
+			var failNote string
+			var timedOut bool
+			if job.oldRec != nil {
+				r := batchRes[job.oldRec.SHA256]
+				if r.Err != "" {
+					failNote = r.Err
+					timedOut = r.BudgetExceeded
+				} else {
+					oldSrc = r.Src
+				}
+			}
+			if failNote == "" && job.newRec != nil {
+				r := batchRes[job.newRec.SHA256]
+				if r.Err != "" {
+					failNote = r.Err
+					timedOut = r.BudgetExceeded
+				} else {
+					newSrc = r.Src
+				}
+			}
+			if failNote != "" {
+				dst.LineDiffNote = failNote
+				if timedOut {
+					decompileTimedOut++
+				}
+				continue
+			}
+			dst.LineDiff, dst.LineDiffNote = computeLineDiff(oldSrc, newSrc)
+			dst.Decompiled = true
 		}
 	}
 
 	sort.Slice(added, func(i, j int) bool { return added[i].Path < added[j].Path })
 	sort.Slice(deleted, func(i, j int) bool { return deleted[i].Path < deleted[j].Path })
 	sort.Slice(modified, func(i, j int) bool { return modified[i].Path < modified[j].Path })
-	sort.Slice(thirdParty, func(i, j int) bool { return thirdParty[i].Path < thirdParty[j].Path })
+	thirdParty := DiffThirdPartyJars(oldSnap.Files, newSnap.Files)
 
 	// rc5 §4.3(8): a side captured under older SQL rules is re-extracted
 	// from its stored mapper blobs; SQLLegacy says only that something
@@ -224,31 +302,38 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 	oldSQL, oldOK := s.sqlEntriesOf(oldSnap)
 	newSQL, newOK := s.sqlEntriesOf(newSnap)
 	sqlLegacy := !oldOK || !newOK
-	sqlChanges, sqlDDL := DiffSQL(oldSQL, newSQL)
+	rawSQLChanges, rawNonDML := DiffSQL(oldSQL, newSQL)
+	sqlChanges, sqlDDL := FilterDMLSQL(rawSQLChanges, rawNonDML)
+	sqlGroups := GroupSQLByProject(sqlChanges)
 	sqlPartial := len(newSnap.SQLUnscanned)+len(oldSnap.SQLUnscanned) > 0
 	summary := FormatCardSummary(len(added), len(modified), len(deleted), len(sqlChanges))
 	if sqlPartial || sqlLegacy {
 		summary += "（SQL 部分未扫描）"
 	}
+	if decompileTimedOut > 0 {
+		summary += fmt.Sprintf("（%d 个类反编译超时，已退回摘要比对）", decompileTimedOut)
+	}
 
 	rep := &Report{
-		ID:             newShortID(),
-		Kind:           kind,
-		CreatedAt:      time.Now().Unix(),
-		OldSnapshot:    oldSnap.Meta,
-		NewSnapshot:    newSnap.Meta,
-		Added:          added,
-		Deleted:        deleted,
-		Modified:       modified,
-		ThirdPartyJars: thirdParty,
-		SQLChanges:     sqlChanges,
-		SQLDDLChanges:  sqlDDL,
-		SQLModules:     sqlModules(newSQL),
-		SQLUnparsable:  newSnap.SQLUnparsable,
-		SQLUnscanned:   newSnap.SQLUnscanned,
-		SQLPartial:     sqlPartial,
-		SQLLegacy:      sqlLegacy,
-		SummaryText:    summary,
+		ID:                newShortID(),
+		Kind:              kind,
+		CreatedAt:         time.Now().Unix(),
+		OldSnapshot:       oldSnap.Meta,
+		NewSnapshot:       newSnap.Meta,
+		Added:             added,
+		Deleted:           deleted,
+		Modified:          modified,
+		ThirdPartyJars:    thirdParty,
+		SQLChanges:        sqlChanges,
+		SQLGroups:         sqlGroups,
+		SQLDDLChanges:     sqlDDL,
+		SQLModules:        sqlModules(newSQL),
+		SQLUnparsable:     newSnap.SQLUnparsable,
+		SQLUnscanned:      newSnap.SQLUnscanned,
+		SQLPartial:        sqlPartial,
+		SQLLegacy:         sqlLegacy,
+		DecompileTimedOut: decompileTimedOut,
+		SummaryText:       summary,
 	}
 	return rep
 }

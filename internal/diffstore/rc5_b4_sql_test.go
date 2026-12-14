@@ -241,9 +241,9 @@ func TestRC5B4IdentityAndTypes(t *testing.T) {
 	newV.sharedSQL = "SELECT id, v FROM demo_shared"
 	newV.stmtProc = "demo_proc_b"
 	rep := b4Compare(t, b4Base(), newV)
+	// rc6 B4: SQLChanges holds DML only; non-DML (<procedure>) is folded into SQLDDLChanges.
 	b4Want(t, rep,
 		"modified com.demo.core.SharedMapper.s1",
-		"modified demo-app!/BOOT-INF/classes/sqlmap/Legacy.xml#legacyProc",
 	)
 	for _, c := range rep.SQLChanges {
 		// The own jar sits in demo-svc-a (inside demo-app) and in
@@ -251,9 +251,15 @@ func TestRC5B4IdentityAndTypes(t *testing.T) {
 		if c.Key == "com.demo.core.SharedMapper.s1" && len(c.Modules) != 2 {
 			t.Errorf("shared statement modules = %v, want 2", c.Modules)
 		}
-		if c.Key == "demo-app!/BOOT-INF/classes/sqlmap/Legacy.xml#legacyProc" && c.StmtType != "procedure" {
-			t.Errorf("procedure type = %q", c.StmtType)
+	}
+	foundProc := false
+	for _, c := range rep.SQLDDLChanges {
+		if c.Key == "demo-app!/BOOT-INF/classes/sqlmap/Legacy.xml#legacyProc" && c.StmtType == "procedure" {
+			foundProc = true
 		}
+	}
+	if !foundProc {
+		t.Errorf("expected procedure change in SQLDDLChanges, got %+v", rep.SQLDDLChanges)
 	}
 
 	s := b3Store(t)

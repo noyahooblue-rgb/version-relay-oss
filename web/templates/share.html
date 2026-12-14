@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "文件共享区"}}
+<link rel="stylesheet" href="/static/share.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="container" id="share-app" data-path="{{.SharePath}}" data-can-manage="{{if .CanManage}}1{{else}}0{{end}}" data-admin="{{if .IsAdmin}}1{{else}}0{{end}}" data-csrf="{{.CSRFToken}}">
+  <nav class="crumbs" id="share-crumbs" aria-label="共享区路径">
+    <a href="/share">共享区</a>
+  </nav>
+
+  <div class="page-head section">
+    <div class="tile tile-lg tile-solid" data-tone="primary" aria-hidden="true">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg>
+    </div>
+    <div class="grow">
+      <h1>文件共享区</h1>
+      <p class="meta">独立文件共享空间（免登录浏览与下载；版本管理员/系统管理员可上传与删除）</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/browse/">返回版本库</a>
+    </div>
+  </div>
+
+  <section class="card section share-card">
+    <div class="share-quota-head">
+      <div>
+        <div class="eyebrow">独立配额</div>
+        <div id="share-quota-text" class="t14 share-quota-text">加载中…</div>
+      </div>
+      <div id="share-admin-quota" class="share-admin-quota" hidden>
+        <input type="number" id="inp-share-quota" class="input share-quota-input" min="0.1" step="0.5" placeholder="GB">
+        <button type="button" class="btn btn-sm" id="btn-save-quota">调整配额 (GB)</button>
+      </div>
+    </div>
+    <div class="share-quota-track">
+      <div id="share-quota-bar" class="share-quota-fill"></div>
+    </div>
+  </section>
+
+  <section class="card section share-card" id="share-manage-bar" hidden>
+    <div class="share-manage-row">
+      <input type="file" id="inp-share-file" class="input share-file-input">
+      <button type="button" class="btn btn-primary" id="btn-share-upload">上传文件</button>
+      <input type="text" id="inp-share-mkdir" class="input share-mkdir-input" placeholder="新建目录名">
+      <button type="button" class="btn" id="btn-share-mkdir">新建目录</button>
+    </div>
+    <p class="msg info share-msg" id="share-msg" aria-live="polite"></p>
+  </section>
+
+  <section class="card section share-list-card">
+    <div id="share-list-body" class="share-list-body">加载中…</div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/share.js"></script>
+</body>
+</html>

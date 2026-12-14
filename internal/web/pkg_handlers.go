@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"version-relay/internal/ioprio"
 	"version-relay/internal/access"
+	"version-relay/internal/ioprio"
 	"version-relay/internal/pkgview"
 	"version-relay/internal/seal"
 )
@@ -140,13 +140,13 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"path":        rel,
-		"dir":         dir,
-		"sealed":      sealed,
-		"total_files": idx.TotalFiles,
-		"truncated":   idx.Truncated,
-		"warnings":    idx.Warnings,
-		"entries":     items,
+		"path":         rel,
+		"dir":          dir,
+		"sealed":       sealed,
+		"total_files":  idx.TotalFiles,
+		"truncated":    idx.Truncated,
+		"warnings":     idx.Warnings,
+		"entries":      items,
 		"can_download": s.accessPolicy.FeatureEnabled(access.FeaturePkgDownload),
 		"can_preview":  s.accessPolicy.FeatureEnabled(access.FeaturePkgPreview),
 		"can_search":   s.accessPolicy.FeatureEnabled(access.FeaturePkgSearch),

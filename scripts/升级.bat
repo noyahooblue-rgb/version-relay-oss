@@ -17,15 +17,15 @@ REM ============================================================================
 set "BASE_DIR=%~dp0"
 if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
 
-if "%VR_SERVICE_NAME%"=="" (set "SVC_NAME=VersionRelay") else (set "SVC_NAME=%VR_SERVICE_NAME%")
-if "%VR_RUN_MODE%"=="" (set "RUN_MODE=service") else (set "RUN_MODE=%VR_RUN_MODE%")
-if "%VR_CONFIG_FILE%"=="" (set "CFG_FILE=%BASE_DIR%\version-relay.yaml") else (set "CFG_FILE=%VR_CONFIG_FILE%")
+if "!VR_SERVICE_NAME!"=="" (set "SVC_NAME=VersionRelay") else (set "SVC_NAME=!VR_SERVICE_NAME!")
+if "!VR_RUN_MODE!"=="" (set "RUN_MODE=service") else (set "RUN_MODE=!VR_RUN_MODE!")
+if "!VR_CONFIG_FILE!"=="" (set "CFG_FILE=!BASE_DIR!\version-relay.yaml") else (set "CFG_FILE=!VR_CONFIG_FILE!")
 
 set "EXE_CUR=%BASE_DIR%\version-relay.exe"
 if not "%~1"=="" (
     set "EXE_NEW=%~1"
 ) else (
-    set "EXE_NEW=%BASE_DIR%\version-relay.exe.new"
+    set "EXE_NEW=!BASE_DIR!\version-relay.exe.new"
 )
 set "EXE_BAK=%BASE_DIR%\version-relay.exe.prev"
 REM rc6: 发布包自带 tools\（jfrog CLI 等）。新版 tools 取自新 exe 同目录下的 tools\
@@ -33,7 +33,7 @@ REM （传参时），或部署目录下的 tools.new\（未传参时）；旧 t
 if not "%~1"=="" (
     set "TOOLS_NEW=%~dp1tools"
 ) else (
-    set "TOOLS_NEW=%BASE_DIR%\tools.new"
+    set "TOOLS_NEW=!BASE_DIR!\tools.new"
 )
 set "TOOLS_CUR=%BASE_DIR%\tools"
 set "TOOLS_BAK=%BASE_DIR%\tools.prev"
@@ -58,14 +58,14 @@ call :log "配置文件: %CFG_FILE%"
 call :log "新版本文件: %EXE_NEW%"
 call :log "===================================================================="
 
-if not exist "%EXE_NEW%" (
-    call :log "[ERROR] 未找到新版本程序: %EXE_NEW%"
+if not exist "!EXE_NEW!" (
+    call :log "[ERROR] 未找到新版本程序: !EXE_NEW!"
     call :log "[HINT] 请将新版本放为 version-relay.exe.new，或作为第一个参数传入路径。"
     goto :fail_no_rollback
 )
 
-if not exist "%CFG_FILE%" (
-    call :log "[ERROR] 未找到配置文件: %CFG_FILE%"
+if not exist "!CFG_FILE!" (
+    call :log "[ERROR] 未找到配置文件: !CFG_FILE!"
     goto :fail_no_rollback
 )
 
@@ -86,9 +86,35 @@ if "!PRE_NEW_VER!"=="" (
 )
 call :log "[CHECK] 新版本预检通过: !PRE_NEW_VER!"
 
+REM rc6 B5 P2-4/P2-5: 校验 SHA256SUMS（含 tools\）
+set "SUMS_FILE="
+for %%I in ("!EXE_NEW!") do set "NEW_DIR=%%~dpI"
+if exist "!NEW_DIR!SHA256SUMS" set "SUMS_FILE=!NEW_DIR!SHA256SUMS"
+if "!SUMS_FILE!"=="" if exist "!BASE_DIR!\SHA256SUMS" set "SUMS_FILE=!BASE_DIR!\SHA256SUMS"
+if not "!SUMS_FILE!"=="" goto :do_verify_sums
+if exist "!TOOLS_NEW!" (
+    call :log "[ERROR] 检测到新版 tools\（!TOOLS_NEW!），但未找到 SHA256SUMS，已中止升级。"
+    goto :fail_no_rollback
+)
+call :log "[WARN] 未找到 SHA256SUMS，跳过哈希校验（仅替换 exe）；建议随发布包附带 SHA256SUMS。"
+goto :after_verify_sums
+:do_verify_sums
+call :log "[CHECK] 校验 SHA256SUMS（含 tools\）: !SUMS_FILE!"
+powershell -NoProfile -Command "$sums=$env:SUMS_FILE; $newExe=$env:EXE_NEW; $newTools=$env:TOOLS_NEW; $sumsDir=Split-Path -Parent $sums; $checked=0; foreach($line in [IO.File]::ReadAllLines($sums,[Text.Encoding]::UTF8)){ $t=$line.Trim(); if($t -eq '' -or $t.StartsWith('#')){continue}; $parts=$t -split '\s+',2; if($parts.Count -ne 2){ Write-Output ('BAD_LINE: '+$t); exit 1 }; $want=$parts[0].ToLower(); $rel=$parts[1].TrimStart('*').Replace('\','/'); while($rel.StartsWith('./')){$rel=$rel.Substring(2)}; if($rel -ieq 'version-relay.exe'){ $target=$newExe } elseif($rel.ToLower().StartsWith('tools/')){ if(Test-Path -LiteralPath $newTools){ $target=Join-Path $newTools ($rel.Substring(6).Replace('/','\')) } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) } } else { $target=Join-Path $sumsDir ($rel.Replace('/','\')) }; if(-not (Test-Path -LiteralPath $target)){ Write-Output ('MISSING: '+$rel+' -> '+$target); exit 1 }; $sha=[Security.Cryptography.SHA256]::Create(); $fs=[IO.File]::OpenRead($target); $got=[BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-','').ToLower(); $fs.Close(); $sha.Dispose(); if($got -ne $want){ Write-Output ('MISMATCH: '+$rel+' got=' + $got + ' want=' + $want); exit 1 }; $checked++ }; Write-Output ('SHA256SUMS_OK: '+$checked)" > "%TMP_KV%" 2>&1
+set "SUMS_RC=!errorlevel!"
+type "%TMP_KV%" >> "!LOG_FILE!" 2>&1
+if not "!SUMS_RC!"=="0" (
+    type "%TMP_KV%"
+    del /Q "%TMP_KV%" >nul 2>&1
+    call :log "[ERROR] SHA256SUMS 校验失败（exe 或 tools\ 损坏/缺失），已中止升级。"
+    goto :fail_no_rollback
+)
+del /Q "%TMP_KV%" >nul 2>&1
+:after_verify_sums
+
 set "OLD_VER=unknown"
-if exist "%EXE_CUR%" (
-    "%EXE_CUR%" version > "%TMP_KV%" 2>&1
+if exist "!EXE_CUR!" (
+    "!EXE_CUR!" version > "%TMP_KV%" 2>&1
     set "OLD_VER="
     set /p OLD_VER=<"%TMP_KV%"
     del /Q "%TMP_KV%" >nul 2>&1
@@ -107,7 +133,7 @@ for /f "usebackq tokens=1,* delims==" %%A in ("%TMP_KV%") do (
 del /Q "%TMP_KV%" >nul 2>&1
 if not "%VR_HEALTH_URL%"=="" set "HEALTH_URL=%VR_HEALTH_URL%"
 
-if "%DATA_DIR%"=="" (
+if "!DATA_DIR!"=="" (
     call :log "[ERROR] 无法从配置文件解析 data_dir。"
     goto :fail_no_rollback
 )
@@ -121,26 +147,26 @@ call :log "[1/5] 白名单备份配置与核心元数据到 %BAK_DIR%..."
 call :log "      排除项: trash/、tmp/、diff/blobs/、pkgindex/、storage.root（绝不触碰）"
 mkdir "%BAK_DIR%" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
-    call :log "[ERROR] 创建备份目录失败: %BAK_DIR%"
+    call :log "[ERROR] 创建备份目录失败: !BAK_DIR!"
     goto :fail_no_rollback
 )
 
 copy /Y "%CFG_FILE%" "%BAK_DIR%\version-relay.yaml" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
-    call :log "[ERROR] 备份配置文件失败: %CFG_FILE%"
+    call :log "[ERROR] 备份配置文件失败: !CFG_FILE!"
     goto :fail_no_rollback
 )
 
-if exist "%TOOLS_CUR%\" (
-    xcopy /E /I /Y /Q "%TOOLS_CUR%" "%BAK_DIR%\tools" >> "%LOG_FILE%" 2>&1
+if exist "!TOOLS_CUR!\" (
+    xcopy /E /I /Y /Q "!TOOLS_CUR!" "!BAK_DIR!\tools" >> "!LOG_FILE!" 2>&1
     if errorlevel 1 (
         call :log "[ERROR] 备份 tools\ 到备份目录失败"
         goto :fail_no_rollback
     )
 )
 
-if exist "%EXE_CUR%" (
-    copy /Y "%EXE_CUR%" "%BAK_DIR%\version-relay.exe" >> "%LOG_FILE%" 2>&1
+if exist "!EXE_CUR!" (
+    copy /Y "!EXE_CUR!" "!BAK_DIR!\version-relay.exe" >> "!LOG_FILE!" 2>&1
     if errorlevel 1 (
         call :log "[ERROR] 备份当前 exe 到备份目录失败"
         goto :fail_no_rollback
@@ -149,14 +175,14 @@ if exist "%EXE_CUR%" (
 
 mkdir "%BAK_DIR%\data" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
-    call :log "[ERROR] 创建备份数据目录失败: %BAK_DIR%\data"
+    call :log "[ERROR] 创建备份数据目录失败: !BAK_DIR!\data"
     goto :fail_no_rollback
 )
-if exist "%DATA_DIR%" (
+if exist "!DATA_DIR!" (
     REM 白名单单文件：用户、空间、令牌、访问策略、文件元数据、JFrog目标与复检、回收区索引
     for %%F in (users.json space.json api_tokens.json access-policy.json filemeta.json jfrog-targets.json jfrog-rechecks.json trash-index.json vr.db vr.db-wal) do (
-        if exist "%DATA_DIR%\%%F" (
-            copy /Y "%DATA_DIR%\%%F" "%BAK_DIR%\data\%%F" >> "%LOG_FILE%" 2>&1
+        if exist "!DATA_DIR!\%%F" (
+            copy /Y "!DATA_DIR!\%%F" "!BAK_DIR!\data\%%F" >> "!LOG_FILE!" 2>&1
             if errorlevel 1 (
                 call :log "[ERROR] 白名单文件备份失败: %%F，中止升级（未停服务、未替换 exe）。"
                 goto :fail_no_rollback
@@ -166,8 +192,8 @@ if exist "%DATA_DIR%" (
     )
     REM 白名单子目录：封版记录与归档、JFrog任务与流水线、CLI配置
     for %%D in (seals seal-archive jfrog-tasks jfrog-cli-home) do (
-        if exist "%DATA_DIR%\%%D" (
-            xcopy /E /I /Y /Q "%DATA_DIR%\%%D" "%BAK_DIR%\data\%%D" >> "%LOG_FILE%" 2>&1
+        if exist "!DATA_DIR!\%%D" (
+            xcopy /E /I /Y /Q "!DATA_DIR!\%%D" "!BAK_DIR!\data\%%D" >> "!LOG_FILE!" 2>&1
             if errorlevel 1 (
                 call :log "[ERROR] 白名单目录备份失败: %%D\，中止升级（未停服务、未替换 exe）。"
                 goto :fail_no_rollback
@@ -176,15 +202,15 @@ if exist "%DATA_DIR%" (
         )
     )
     REM 白名单快照索引与报告：显式排除 diff\blobs\
-    if exist "%DATA_DIR%\diff" (
-        mkdir "%BAK_DIR%\data\diff" >> "%LOG_FILE%" 2>&1
+    if exist "!DATA_DIR!\diff" (
+        mkdir "!BAK_DIR!\data\diff" >> "!LOG_FILE!" 2>&1
         if errorlevel 1 (
-            call :log "[ERROR] 创建备份目录失败: %BAK_DIR%\data\diff"
+            call :log "[ERROR] 创建备份目录失败: !BAK_DIR!\data\diff"
             goto :fail_no_rollback
         )
         for %%F in (config.json state.json) do (
-            if exist "%DATA_DIR%\diff\%%F" (
-                copy /Y "%DATA_DIR%\diff\%%F" "%BAK_DIR%\data\diff\%%F" >> "%LOG_FILE%" 2>&1
+            if exist "!DATA_DIR!\diff\%%F" (
+                copy /Y "!DATA_DIR!\diff\%%F" "!BAK_DIR!\data\diff\%%F" >> "!LOG_FILE!" 2>&1
                 if errorlevel 1 (
                     call :log "[ERROR] 白名单快照文件备份失败: diff\%%F，中止升级（未停服务、未替换 exe）。"
                     goto :fail_no_rollback
@@ -193,8 +219,8 @@ if exist "%DATA_DIR%" (
             )
         )
         for %%D in (snapshots reports) do (
-            if exist "%DATA_DIR%\diff\%%D" (
-                xcopy /E /I /Y /Q "%DATA_DIR%\diff\%%D" "%BAK_DIR%\data\diff\%%D" >> "%LOG_FILE%" 2>&1
+            if exist "!DATA_DIR!\diff\%%D" (
+                xcopy /E /I /Y /Q "!DATA_DIR!\diff\%%D" "!BAK_DIR!\data\diff\%%D" >> "!LOG_FILE!" 2>&1
                 if errorlevel 1 (
                     call :log "[ERROR] 白名单快照目录备份失败: diff\%%D\，中止升级（未停服务、未替换 exe）。"
                     goto :fail_no_rollback
@@ -232,8 +258,8 @@ REM ============================================================================
 REM Step 3: 备份旧 exe 并替换为新 exe
 REM ============================================================================
 call :log "[3/5] 替换可执行文件..."
-if exist "%EXE_CUR%" (
-    copy /Y "%EXE_CUR%" "%EXE_BAK%" >> "%LOG_FILE%" 2>&1
+if exist "!EXE_CUR!" (
+    copy /Y "!EXE_CUR!" "!EXE_BAK!" >> "!LOG_FILE!" 2>&1
     if errorlevel 1 (
         call :log "[ERROR] 备份旧 exe 失败"
         goto :rollback
@@ -244,18 +270,18 @@ if errorlevel 1 (
     call :log "[ERROR] 替换新 exe 失败（请确认服务已完全停止且无杀毒占用）"
     goto :rollback
 )
-if not exist "%TOOLS_NEW%\" (
-    call :log "      未找到新版 tools（%TOOLS_NEW%），保留现有 tools\"
+if not exist "!TOOLS_NEW!\" (
+    call :log "      未找到新版 tools（!TOOLS_NEW!），保留现有 tools\"
     goto :tools_done
 )
-if /I "%TOOLS_NEW%"=="%TOOLS_CUR%" (
+if /I "!TOOLS_NEW!"=="!TOOLS_CUR!" (
     call :log "      新版 tools 已在部署目录，无需替换"
     goto :tools_done
 )
 call :log "      替换 tools\（旧的改名为 tools.prev）..."
 if exist "%TOOLS_BAK%\" rmdir /S /Q "%TOOLS_BAK%" >> "%LOG_FILE%" 2>&1
-if exist "%TOOLS_CUR%\" (
-    move "%TOOLS_CUR%" "%TOOLS_BAK%" >> "%LOG_FILE%" 2>&1
+if exist "!TOOLS_CUR!\" (
+    move "!TOOLS_CUR!" "!TOOLS_BAK!" >> "!LOG_FILE!" 2>&1
     if errorlevel 1 (
         call :log "[ERROR] 旧 tools\ 改名失败（可能有文件被占用）"
         goto :rollback
@@ -319,25 +345,25 @@ REM ============================================================================
 call :log "[WARN] 升级步骤失败，开始自动回滚旧版本..."
 call :stop_runtime
 if "%TOOLS_SWAPPED%"=="1" (
-    if exist "%TOOLS_CUR%\" rmdir /S /Q "%TOOLS_CUR%" >> "%LOG_FILE%" 2>&1
-    if exist "%TOOLS_BAK%\" move "%TOOLS_BAK%" "%TOOLS_CUR%" >> "%LOG_FILE%" 2>&1
+    if exist "!TOOLS_CUR!\" rmdir /S /Q "!TOOLS_CUR!" >> "!LOG_FILE!" 2>&1
+    if exist "!TOOLS_BAK!\" move "!TOOLS_BAK!" "!TOOLS_CUR!" >> "!LOG_FILE!" 2>&1
     call :log "[ROLLBACK] 已换回旧版 tools\"
 )
-if exist "%EXE_BAK%" (
-    copy /Y "%EXE_BAK%" "%EXE_CUR%" >> "%LOG_FILE%" 2>&1
+if exist "!EXE_BAK!" (
+    copy /Y "!EXE_BAK!" "!EXE_CUR!" >> "!LOG_FILE!" 2>&1
     call :start_runtime
     call :wait_health
     if errorlevel 1 (
-        call :log "[ERROR] 自动回滚后健康检查仍未通过，请人工核查日志: %LOG_FILE%"
+        call :log "[ERROR] 自动回滚后健康检查仍未通过，请人工核查日志: !LOG_FILE!"
         exit /b 1
     )
     set "RB_VER="
-    "%EXE_CUR%" version > "%TMP_KV%" 2>&1
+    "!EXE_CUR!" version > "%TMP_KV%" 2>&1
     set /p RB_VER=<"%TMP_KV%"
     del /Q "%TMP_KV%" >nul 2>&1
     call :log "[ROLLBACK] 已自动换回旧版本 (!RB_VER!) 并恢复服务；data_dir、logs/ 与存储目录未做任何删除。"
 ) else (
-    call :log "[ERROR] 未找到旧版本备份 %EXE_BAK%，请人工核查日志: %LOG_FILE%"
+    call :log "[ERROR] 未找到旧版本备份 !EXE_BAK!，请人工核查日志: !LOG_FILE!"
 )
 exit /b 1
 
@@ -353,6 +379,7 @@ if /I "%RUN_MODE%"=="process" (
     powershell -NoProfile -Command "$exe=$env:EXE_CUR; $procs=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'version-relay.exe' -and $_.ExecutablePath -ieq $exe }; foreach($p in $procs){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; for($i=0;$i -lt 30;$i++){ $still=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'version-relay.exe' -and $_.ExecutablePath -ieq $exe }; if(-not $still){ exit 0 }; Start-Sleep -Milliseconds 500 }; exit 1" >> "%LOG_FILE%" 2>&1
     exit /b !errorlevel!
 )
+if "%SVC_NAME%"=="" exit /b 1
 sc query "%SVC_NAME%" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
     call :log "[WARN] 服务 %SVC_NAME% 未注册或查询失败，跳过 sc stop。"
@@ -364,7 +391,7 @@ exit /b !errorlevel!
 
 :start_runtime
 if /I "%RUN_MODE%"=="process" (
-    powershell -NoProfile -Command "Start-Process -FilePath $env:EXE_CUR -ArgumentList @('serve','-config',$env:CFG_FILE) -WorkingDirectory $env:BASE_DIR -WindowStyle Hidden" >> "%LOG_FILE%" 2>&1
+    powershell -NoProfile -Command "$dq=[char]34; Start-Process -FilePath $env:EXE_CUR -ArgumentList @('serve','-config',($dq+$env:CFG_FILE+$dq)) -WorkingDirectory $env:BASE_DIR -WindowStyle Hidden" >> "%LOG_FILE%" 2>&1
     exit /b !errorlevel!
 )
 sc start "%SVC_NAME%" >> "%LOG_FILE%" 2>&1

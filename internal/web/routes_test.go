@@ -188,6 +188,8 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 		"POST /login": true, "POST /logout": true,
 		"GET /latest/{chain...}": true, "GET /p/{rest...}": true,
 		"GET /api/search": true, "GET /api/home/chains": true,
+		"GET /share": true, "GET /share/{path...}": true,
+		"GET /share-raw/{path...}": true, "GET /api/share/list": true,
 	}
 	var exceptions []string
 	for _, e := range entries {

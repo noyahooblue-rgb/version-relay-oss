@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"version-relay/internal/diffstore"
 	"version-relay/internal/ioprio"
 	"version-relay/internal/upload"
+	"version-relay/internal/users"
 )
 
 // rc5 batch 3c (design-rc5-field-fixes §2.2(1)): capture before
@@ -61,12 +63,26 @@ func relDepth(rel string) int {
 
 func (s *Server) diffDir() string { return filepath.Join(s.cfg.Storage.DataDir, "diff") }
 
+// moveIntoTrashSession is a seam for fault-injection tests (rc6 B5 P2-4).
+var moveIntoTrashSession = upload.MoveIntoTrashSession
+
 // trashMove moves abs (root-relative rel) into a new trash session,
 // registering the pre-delete capture first when the move takes version
 // folders out of the root (rel is a version folder or above).
 func (s *Server) trashMove(abs, rel string) (string, error) {
 	if relDepth(rel) > 4 {
-		return upload.MoveToTrash(s.trashDir, abs, rel, "del")
+		sess, serr := upload.NewTrashSession(s.trashDir, "del")
+		if serr != nil {
+			return "", serr
+		}
+		dst, merr := moveIntoTrashSession(s.trashDir, sess, abs, rel)
+		if merr != nil {
+			if errors.Is(merr, upload.ErrMoveRollbackFailed) {
+				s.trashIdx.recordReplace(sess, rel, "跨盘移入失败且未能全部移回，请人工核对", users.Operator{})
+			}
+			return "", merr
+		}
+		return dst, nil
 	}
 	s.trashMu.RLock()
 	defer s.trashMu.RUnlock()
@@ -78,9 +94,12 @@ func (s *Server) trashMove(abs, rel string) (string, error) {
 		// A capture problem never blocks the deletion (§2.2(1)).
 		s.auditOp("-", "-", "删除前补拍登记失败", rel, rerr.Error())
 	}
-	dst, err := upload.MoveIntoTrashSession(s.trashDir, sess, abs, rel)
+	dst, err := moveIntoTrashSession(s.trashDir, sess, abs, rel)
 	if err != nil {
 		s.diffs.DonePending(sess)
+		if errors.Is(err, upload.ErrMoveRollbackFailed) {
+			s.trashIdx.recordReplace(sess, rel, "跨盘移入失败且未能全部移回，请人工核对", users.Operator{})
+		}
 		return "", err
 	}
 	select {

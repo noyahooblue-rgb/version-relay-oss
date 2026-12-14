@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sort"
+	"strings"
 )
 
 var (
@@ -36,7 +36,7 @@ var (
 	reSealTmpFile = regexp.MustCompile(`^[0-9a-f]{64}(\.checks)?\.json\.tmp$`)
 
 	// <data_dir>/jfrog-tasks/<32-hex>.json.tmp
-	reTaskTmpFile = regexp.MustCompile(`^[0-9a-f]{32}\.json\.tmp$`)
+	reTaskTmpFile   = regexp.MustCompile(`^[0-9a-f]{32}\.json\.tmp$`)
 	rePkgIdxTmpFile = regexp.MustCompile(`^[0-9a-f]{64}\.json\.gz\.tmp$`)
 )
 

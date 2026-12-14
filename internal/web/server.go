@@ -42,10 +42,9 @@ import (
 
 	"version-relay/internal/access"
 	"version-relay/internal/apitoken"
-	"version-relay/internal/diffstore"
 	"version-relay/internal/audit"
-	"version-relay/internal/pkgview"
 	"version-relay/internal/config"
+	"version-relay/internal/diffstore"
 	"version-relay/internal/filemeta"
 	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
@@ -53,6 +52,7 @@ import (
 	"version-relay/internal/ioprio"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/oplock"
+	"version-relay/internal/pkgview"
 	"version-relay/internal/seal"
 	"version-relay/internal/session"
 	"version-relay/internal/space"
@@ -176,6 +176,14 @@ type Server struct {
 	// Same-machine handoff root (P1b); "" when disabled.
 	handoffOnce sync.Once
 	handoffDir  string
+	// rc6 B6: independent file sharing area.
+	shareRoot       string
+	shareQuotaMu    sync.RWMutex
+	shareQuotaBytes int64
+	shareWriteMu    sync.Mutex
+	shareUsedMu     sync.RWMutex
+	shareUsed       int64
+	shareUsedInit   bool
 }
 
 // New builds a Server (creating the log writers under data_dir/logs and
@@ -293,7 +301,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	pathB := new(atomic.Bool)
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"experimentalTransport": pathB.Load,
-	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html")
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}
@@ -337,8 +345,14 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if exePath, eerr := os.Executable(); eerr == nil {
+		diffSt.SetDecompiler(diffstore.DiscoverBundledDecompiler(
+			filepath.Dir(exePath),
+			filepath.Join(cfg.Storage.DataDir, "diff", "decompile-cache"),
+		))
+	}
 	s := &Server{
-		pathB: pathB,
+		pathB:        pathB,
 		cfg:          cfg,
 		version:      version,
 		store:        st,
@@ -347,31 +361,32 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		pkgIdx:       pkgMgr,
 		diffs:        diffSt,
 		tokens:       tokStore,
-		access:      aw,
-		auditLog:    ow,
-		auditDir:    srvAuditDir,
-		users:       us,
-		sessions:    sm,
-		uploads:     um,
-		filemeta:    fm,
-		space:       sp,
-		seals:       sealStore,
-		cache:       hashCache,
-		trashDir:    trashDir,
-		sealTasks:   newTaskRegistry(),
-		delTokens:   newDeleteTokenStore(),
-		rejAgg:      newRejectAggregator(),
-		trashIdx:    openTrashIndex(filepath.Join(cfg.Storage.DataDir, "trash-index.json")),
-		ops:         ops,
-		tmpl:        tmpl,
-		sanitizer:   newPathSanitizer(cfg),
-		stopCleanup: make(chan struct{}),
-		cleanupDone: make(chan struct{}),
-		searchDone:  make(chan struct{}),
-		pendingKick: make(chan struct{}, 1),
-		pendingDone: make(chan struct{}),
+		access:       aw,
+		auditLog:     ow,
+		auditDir:     srvAuditDir,
+		users:        us,
+		sessions:     sm,
+		uploads:      um,
+		filemeta:     fm,
+		space:        sp,
+		seals:        sealStore,
+		cache:        hashCache,
+		trashDir:     trashDir,
+		sealTasks:    newTaskRegistry(),
+		delTokens:    newDeleteTokenStore(),
+		rejAgg:       newRejectAggregator(),
+		trashIdx:     openTrashIndex(filepath.Join(cfg.Storage.DataDir, "trash-index.json")),
+		ops:          ops,
+		tmpl:         tmpl,
+		sanitizer:    newPathSanitizer(cfg),
+		stopCleanup:  make(chan struct{}),
+		cleanupDone:  make(chan struct{}),
+		searchDone:   make(chan struct{}),
+		pendingKick:  make(chan struct{}, 1),
+		pendingDone:  make(chan struct{}),
 	}
 
+	s.initShare()
 	// N9-03: remove orphan .tmp files left under data_dir by a prior crash
 	// (strictly matching this service's naming rules; each removal is audited).
 	if n := s.cleanOrphanTmpFiles(); n > 0 {

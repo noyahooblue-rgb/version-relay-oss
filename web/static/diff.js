@@ -115,6 +115,7 @@
     }
     list.forEach(function (f) {
       var note = f.is_container ? ' <span class="diff-badge src">容器</span>' : "";
+      if (f.decompiled) note += ' <span class="diff-badge src">反编译源码</span>';
       var big = f.line_diff_note ? '<p class="muted t13">' + esc(f.line_diff_note) + "</p>" : "";
       html += '<div class="diff-file-item"><div class="diff-file-row"><span class="diff-file-path">' + esc(f.path) + "</span>" + note + "</div>" + big + renderLineDiff(f.line_diff) + "</div>";
     });
@@ -156,7 +157,20 @@
       h += '<p class="msg info">部分包未扫描（见下方“未扫描”），SQL 清单可能不全。</p>';
     }
     if (sqls.length) {
-      h += sqlChangeRows(sqls);
+      var groups = rep.sql_groups || [];
+      if (groups.length) {
+        h += '<p class="muted t13" style="margin:0 0 12px">涉及 DML 变更工程：<b>' + groups.length + '</b> 个，共 <b>' + sqls.length + '</b> 条 DML 语句</p>';
+        groups.forEach(function (g) {
+          var badges = [];
+          if (g.added) badges.push('<span class="diff-badge add">+' + g.added + '</span>');
+          if (g.modified) badges.push('<span class="diff-badge mod">~' + g.modified + '</span>');
+          if (g.deleted) badges.push('<span class="diff-badge del">-' + g.deleted + '</span>');
+          h += '<details open class="diff-sql-group" style="margin-bottom:12px"><summary class="mono" style="cursor:pointer;font-weight:600;padding:6px 0">' +
+            esc(g.project) + ' ' + badges.join(' ') + '</summary>' + sqlChangeRows(g.changes || []) + '</details>';
+        });
+      } else {
+        h += sqlChangeRows(sqls);
+      }
     } else {
       h += '<div class="empty"><h3>无 SQL 变更</h3><p>已自动忽略仅改缩进、换行或关键字大小写的差异。</p></div>';
     }
@@ -204,17 +218,31 @@
       renderFileSection("修改文件", "mod", "修改", modified) +
       renderFileSection("删除文件", "del", "删除", deleted);
 
-    // Third-party jars
+    // Third-party jars (rc6 B4: matched by artifact name + version)
     var jars = rep.third_party_jars || [];
     var jEl = document.getElementById("diff-jars-body");
     if (!jars.length) {
       jEl.innerHTML = '<div class="empty"><h3>无第三方 JAR 变更</h3></div>';
     } else {
-      var jh = '<table class="diff-table"><thead><tr><th>变化</th><th>JAR 名称</th><th>包内路径</th></tr></thead><tbody>';
+      var jarBadge = {
+        added: '<span class="diff-badge add">新增</span>',
+        deleted: '<span class="diff-badge del">删除</span>',
+        upgraded: '<span class="diff-badge add">升级</span>',
+        downgraded: '<span class="diff-badge del">降级</span>',
+        modified: '<span class="diff-badge mod">内容变化</span>'
+      };
+      var jh = '<table class="diff-table"><thead><tr><th>变化</th><th>组件名</th><th>版本变化</th><th>所属工程</th><th>包内路径</th></tr></thead><tbody>';
       jars.forEach(function (j) {
-        var b = j.change_type === "added" ? '<span class="diff-badge add">新增</span>' :
-          (j.change_type === "deleted" ? '<span class="diff-badge del">删除</span>' : '<span class="diff-badge mod">内容变化</span>');
-        jh += "<tr><td>" + b + '</td><td class="mono">' + esc(j.name) + '</td><td class="mono">' + esc(j.path) + "</td></tr>";
+        var b = jarBadge[j.change_type] || '<span class="diff-badge mod">变化</span>';
+        var ver = "—";
+        if (j.old_version && j.new_version && j.old_version !== j.new_version) {
+          ver = esc(j.old_version) + " → " + esc(j.new_version);
+        } else if (j.new_version) {
+          ver = esc(j.new_version);
+        } else if (j.old_version) {
+          ver = esc(j.old_version);
+        }
+        jh += "<tr><td>" + b + '</td><td class="mono">' + esc(j.artifact || j.name) + '</td><td class="mono">' + ver + '</td><td class="mono">' + esc(j.project || "—") + '</td><td class="mono">' + esc(j.path) + "</td></tr>";
       });
       jEl.innerHTML = jh + "</tbody></table>";
     }

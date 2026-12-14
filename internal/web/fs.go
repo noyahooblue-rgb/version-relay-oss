@@ -8,6 +8,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 	"version-relay/internal/seal"
 	"version-relay/internal/store"
+	"version-relay/internal/upload"
 )
 
 // dirSize sums the logical sizes of regular files under abs
@@ -281,6 +283,11 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	dst, err := s.trashMove(abs, rel)
 	if err != nil {
+		if errors.Is(err, upload.ErrMoveRollbackFailed) {
+			if layerRel, ok := seal.GoverningLayer(rel); ok && layerRel != "" {
+				_ = s.seals.MarkAbnormal(layerRel, "删除时跨盘移动及回滚均失败: "+rel)
+			}
+		}
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
 		return
 	}
