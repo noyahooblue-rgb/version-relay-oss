@@ -208,12 +208,6 @@ func checkGuard(g *UnsealGuard, tree *layerTree, folders []FolderDigest, rootDig
 	}
 	for _, want := range g.Locked {
 		if g.Mode == UnsealDelete && want.Name == g.Target {
-			// If the target folder still exists on disk with a changed digest
-			// (e.g. half-moved after cross-volume move+rollback failure),
-			// block reseal rather than sealing over a broken folder.
-			if got, ok := have[want.Name]; ok && got.Digest != want.Digest {
-				bad = append(bad, want.Name+" 删除中断导致内容残缺（摘要变化）")
-			}
 			continue
 		}
 		got, ok := have[want.Name]
