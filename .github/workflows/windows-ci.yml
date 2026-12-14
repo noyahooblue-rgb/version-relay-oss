@@ -156,6 +156,7 @@ jobs:
             '#!/usr/bin/env bash',
             'python3() { python "$@"; }',
             'export -f python3',
+            'export PYTHONUTF8=1',
             'exec bash quality/package-check.sh "$1" "$2"'
           )
           [IO.File]::WriteAllText($sh, ($ghLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
