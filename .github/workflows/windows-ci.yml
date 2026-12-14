@@ -152,13 +152,13 @@ jobs:
             throw "tools/jfrog/jfrog.exe missing in bundle"
           }
           $sh = Join-Path $tmp "run-gh.sh"
-          $ghScript = @'
-#!/usr/bin/env bash
-python3() { python "$@"; }
-export -f python3
-exec bash quality/package-check.sh "$1" "$2"
-'@
-          [IO.File]::WriteAllText($sh, ($ghScript -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+          $ghLines = @(
+            '#!/usr/bin/env bash',
+            'python3() { python "$@"; }',
+            'export -f python3',
+            'exec bash quality/package-check.sh "$1" "$2"'
+          )
+          [IO.File]::WriteAllText($sh, ($ghLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
           & bash ($sh.Replace("\", "/")) ($outZip.Replace("\", "/")) "v0.9.0-rc6"
           if ($LASTEXITCODE -ne 0) { throw "package-check.sh failed with exit $LASTEXITCODE" }
 
