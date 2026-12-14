@@ -1,7 +1,8 @@
 ﻿<#
 .SYNOPSIS
-  Build a self-contained Windows rc6 VersionRelay release bundle (with bundled tools\:
-  jfrog.exe, minimal Java 17 jre, vineflower.jar, and SHA256SUMS covering exe + tools\).
+  Build a self-contained Windows rc6 VersionRelay release bundle (with 升级.bat /
+  回退.bat at bundle root matching %~dp0, bundled tools\jfrog\jfrog.exe, minimal
+  Java 17 tools\jre, tools\vineflower.jar, and SHA256SUMS covering exe + tools\).
 #>
 param(
   [string]$Version = "0.9.0-rc6",
@@ -21,24 +22,38 @@ try {
   Push-Location $repoRoot
   try {
     $env:CGO_ENABLED = "0"
-    & $GoExe build -ldflags "-s -w -X main.version=$Version" -o "$stage\version-relay.exe" .
+    & $GoExe build -trimpath -ldflags "-s -w -X main.Version=$Version" -o "$stage\version-relay.exe" .
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
   } finally { Pop-Location }
 
   Copy-Item "$repoRoot\version-relay.example.yaml" "$stage\version-relay.example.yaml"
   if (Test-Path "$repoRoot\docs") { Copy-Item "$repoRoot\docs\*" "$stage\docs\" -Recurse -Force }
   if (Test-Path "$repoRoot\ops") { Copy-Item "$repoRoot\ops\*" "$stage\ops\" -Recurse -Force }
-  Copy-Item "$repoRoot\scripts\升级.bat" "$stage\scripts\"
-  Copy-Item "$repoRoot\scripts\回退.bat" "$stage\scripts\"
+  # 升级.bat / 回退.bat use %~dp0 as the deployment root (rc5 convention), so
+  # place them at the bundle root; keep helper scripts under scripts\.
+  Copy-Item "$repoRoot\scripts\升级.bat" "$stage\升级.bat"
+  Copy-Item "$repoRoot\scripts\回退.bat" "$stage\回退.bat"
+  foreach ($helper in @("upload_version.sh", "upload_version.conf.example", "api-v1-smoke.ps1")) {
+    $src = Join-Path "$repoRoot\scripts" $helper
+    if (Test-Path $src) { Copy-Item $src "$stage\scripts\" }
+  }
 
   if ($JfrogExe -and (Test-Path $JfrogExe)) {
-    Copy-Item $JfrogExe "$stage\tools\jfrog.exe"
+    New-Item -ItemType Directory -Force -Path "$stage\tools\jfrog" | Out-Null
+    Copy-Item $JfrogExe "$stage\tools\jfrog\jfrog.exe"
   }
   if ($VineflowerJar -and (Test-Path $VineflowerJar)) {
     Copy-Item $VineflowerJar "$stage\tools\vineflower.jar"
   }
   if ($JreDir -and (Test-Path $JreDir)) {
     Copy-Item $JreDir "$stage\tools\jre" -Recurse -Force
+  }
+
+  # Ensure every .bat in the bundle has pure CRLF line endings (cmd.exe / G-H requirement)
+  Get-ChildItem "$stage" -Recurse -File -Filter "*.bat" | ForEach-Object {
+    $txt = [System.IO.File]::ReadAllText($_.FullName, [System.Text.UTF8Encoding]::new($false))
+    $txt = ($txt -replace "`r`n", "`n") -replace "`n", "`r`n"
+    [System.IO.File]::WriteAllText($_.FullName, $txt, [System.Text.UTF8Encoding]::new($false))
   }
 
   # Generate SHA256SUMS covering version-relay.exe and every file under tools\

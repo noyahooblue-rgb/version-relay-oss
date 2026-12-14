@@ -416,19 +416,12 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// P2-1: Serialize quota check + streaming write under shareWriteMu so
-	// concurrent uploads cannot race past quota, and stream via MultipartReader
-	// bounded by MaxBytesReader so oversized bodies never spill to OS temp disk.
-	s.shareWriteMu.Lock()
-	defer s.shareWriteMu.Unlock()
-
+	// Stream upload into staging temp file OUTSIDE shareWriteMu so slow uploads
+	// never block concurrent share operations; acquire shareWriteMu only for the
+	// final quota re-check + atomic rename (+ usage refresh).
 	quota := s.shareQuota()
 	used := s.shareUsedBytes()
-	maxBody := max(quota-used, 0) + (1 << 20)
-	// Allow overwriting an existing file up to full quota + 1MB overhead.
-	if used > 0 && quota+(1<<20) > maxBody {
-		maxBody = quota + (1 << 20)
-	}
+	maxBody := quota + (1 << 20)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 
 	mr, err := r.MultipartReader()
@@ -496,19 +489,40 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			tmpName = tmp.Name()
-			limit := quota + 1
-			n, copyErr := io.Copy(tmp, io.LimitReader(part, limit))
+			// Bound streaming by initial remaining quota + existing target size (if known)
+			// so oversized uploads fail fast without spooling up to the full quota; final
+			// quota check is still enforced under shareWriteMu in commitShareUpload.
+			var estExisting int64
+			if dirRelEst, okDir := cleanShareRel(dirRaw); okDir && rawFilename != "" && !strings.ContainsAny(rawFilename, "/\\") && isSafeShareSegment(rawFilename) {
+				relEst := rawFilename
+				if dirRelEst != "" {
+					relEst = dirRelEst + "/" + rawFilename
+				}
+				if absEst, okAbs := s.resolveSharePath(relEst); okAbs {
+					if fi, serr := os.Lstat(absEst); serr == nil && isRegularOrRealDir(fi) && !fi.IsDir() {
+						estExisting = fi.Size()
+					}
+				}
+			}
+			streamBudget := min(max(quota-used, 0)+estExisting, quota)
+			n, copyErr := io.Copy(tmp, io.LimitReader(part, streamBudget+1))
 			_ = tmp.Close()
-			_ = part.Close()
 			if copyErr != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(copyErr, &maxErr) {
-					writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(quota-used, 0))))
+					writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(streamBudget, 0))))
 					return
 				}
 				writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(copyErr.Error()))
 				return
 			}
+			if n > streamBudget {
+				// Return before part.Close(): multipart.Part.Close drains the entire
+				// remaining part body, which would defeat fail-fast quota rejection.
+				writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(streamBudget, 0))))
+				return
+			}
+			_ = part.Close()
 			written = n
 			gotFile = true
 		default:
@@ -535,49 +549,59 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	if dirRel != "" {
 		targetRel = dirRel + "/" + rawFilename
 	}
-	abs, ok := s.resolveSharePath(targetRel)
-	if !ok {
-		writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
-		return
-	}
-
-	var existingSize int64
-	if fi, serr := os.Lstat(abs); serr == nil {
-		if !isRegularOrRealDir(fi) || fi.IsDir() {
-			writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
-			return
-		}
-		existingSize = fi.Size()
-	}
-	avail := quota - (used - existingSize)
-	if written > avail {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(avail, 0))))
-		return
-	}
-
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
-		return
-	}
-	// Re-verify parent chain after MkdirAll.
-	if _, ok := s.resolveSharePath(targetRel); !ok {
-		writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
-		return
-	}
-	if err := os.Rename(tmpName, abs); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+	newUsed, finalQuota, status, errMsg := s.commitShareUpload(targetRel, tmpName, written)
+	if status != http.StatusOK {
+		writeJSONError(w, status, errMsg)
 		return
 	}
 	tmpName = "" // moved cleanly
-	newUsed := s.refreshShareUsed()
+
 	s.auditOp(ac.User, clientIP(r), "共享区上传", targetRel, fmt.Sprintf("大小 %s（操作人 %s）", humanSize(written), ac.Operator(clientIP(r)).Display()))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"rel":         targetRel,
 		"size":        written,
 		"used_bytes":  newUsed,
-		"quota_bytes": quota,
+		"quota_bytes": finalQuota,
 	})
+}
+
+// commitShareUpload holds shareWriteMu strictly for the final quota re-check,
+// target validation, atomic rename, and usage refresh (using defer Unlock).
+func (s *Server) commitShareUpload(targetRel, tmpName string, written int64) (int64, int64, int, string) {
+	s.shareWriteMu.Lock()
+	defer s.shareWriteMu.Unlock()
+
+	quota := s.shareQuota()
+	used := s.shareUsedBytes()
+	abs, ok := s.resolveSharePath(targetRel)
+	if !ok {
+		return 0, quota, http.StatusBadRequest, "目标路径不合法"
+	}
+
+	var existingSize int64
+	if fi, serr := os.Lstat(abs); serr == nil {
+		if !isRegularOrRealDir(fi) || fi.IsDir() {
+			return 0, quota, http.StatusBadRequest, "目标路径不合法"
+		}
+		existingSize = fi.Size()
+	}
+	avail := quota - (used - existingSize)
+	if written > avail {
+		return 0, quota, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(avail, 0)))
+	}
+
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return 0, quota, http.StatusInternalServerError, s.sanitizePublic(err.Error())
+	}
+	// Re-verify parent chain after MkdirAll.
+	if _, ok := s.resolveSharePath(targetRel); !ok {
+		return 0, quota, http.StatusBadRequest, "目标路径不合法"
+	}
+	if err := os.Rename(tmpName, abs); err != nil {
+		return 0, quota, http.StatusInternalServerError, s.sanitizePublic(err.Error())
+	}
+	return s.refreshShareUsed(), quota, http.StatusOK, ""
 }
 
 func (s *Server) handleShareMkdir(w http.ResponseWriter, r *http.Request) {

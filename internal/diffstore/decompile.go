@@ -64,6 +64,7 @@ type DecompileResult struct {
 	Src            string
 	Err            string
 	BudgetExceeded bool
+	Transient      bool
 }
 
 // Decompiler decompiles Java .class files to Java source with caching,
@@ -329,13 +330,14 @@ func (d *Decompiler) DecompileClass(sha, classPath string, raw []byte) (string, 
 	baseName := sanitizeClassBaseName(classPath)
 	var src string
 	var err error
+	cacheableErr := true
 	if d.cfg.RunFunc != nil {
 		src, err = d.cfg.RunFunc(baseName, raw, d.cfg.ClassTimeout)
 	} else {
-		src, err = d.runVineflowerSingle(context.Background(), baseName, raw)
+		src, cacheableErr, err = d.runVineflowerSingle(context.Background(), baseName, raw)
 	}
 	if err != nil {
-		if sha != "" {
+		if sha != "" && cacheableErr {
 			d.saveErrorCache(sha, err.Error())
 		}
 		return "", err
@@ -506,7 +508,7 @@ func (d *Decompiler) DecompileBatch(ctx context.Context, items []DecompileItem) 
 			mu.Lock()
 			for _, it := range w {
 				r := batchRes[it.SHA]
-				if r.BudgetExceeded {
+				if r.BudgetExceeded || r.Transient {
 					out[it.SHA] = r
 					continue
 				}
@@ -570,16 +572,16 @@ func sanitizeClassBaseName(classPath string) string {
 	return baseName
 }
 
-func (d *Decompiler) runVineflowerSingle(ctx context.Context, baseName string, raw []byte) (string, error) {
+func (d *Decompiler) runVineflowerSingle(ctx context.Context, baseName string, raw []byte) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.cfg.ClassTimeout)
 	defer cancel()
 	res := d.runVineflowerBatch(ctx, []DecompileItem{{SHA: "single", ClassPath: baseName, Raw: raw}},
 		fmt.Sprintf("反编译超时（超过 %s），已退回按摘要比对", d.cfg.ClassTimeout))
 	r := res["single"]
 	if r.Err != "" {
-		return "", errors.New(r.Err)
+		return "", !r.BudgetExceeded && !r.Transient, errors.New(r.Err)
 	}
-	return r.Src, nil
+	return r.Src, true, nil
 }
 
 func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileItem, budgetMsg string) map[string]DecompileResult {
@@ -588,7 +590,7 @@ func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileIt
 	if err != nil {
 		msg := fmt.Sprintf("反编译临时目录创建失败，已退回按摘要比对: %v", err)
 		for _, it := range items {
-			out[it.SHA] = DecompileResult{Err: msg}
+			out[it.SHA] = DecompileResult{Err: msg, Transient: true}
 		}
 		return out
 	}
@@ -598,13 +600,13 @@ func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileIt
 	outDir := filepath.Join(tmpDir, "out")
 	if err := os.MkdirAll(inDir, 0o755); err != nil {
 		for _, it := range items {
-			out[it.SHA] = DecompileResult{Err: err.Error()}
+			out[it.SHA] = DecompileResult{Err: err.Error(), Transient: true}
 		}
 		return out
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		for _, it := range items {
-			out[it.SHA] = DecompileResult{Err: err.Error()}
+			out[it.SHA] = DecompileResult{Err: err.Error(), Transient: true}
 		}
 		return out
 	}
@@ -621,11 +623,11 @@ func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileIt
 		baseName := sanitizeClassBaseName(it.ClassPath)
 		dir := filepath.Join(inDir, sub)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			out[it.SHA] = DecompileResult{Err: err.Error()}
+			out[it.SHA] = DecompileResult{Err: err.Error(), Transient: true}
 			continue
 		}
 		if err := os.WriteFile(filepath.Join(dir, baseName), it.Raw, 0o600); err != nil {
-			out[it.SHA] = DecompileResult{Err: err.Error()}
+			out[it.SHA] = DecompileResult{Err: err.Error(), Transient: true}
 			continue
 		}
 		subNames[it.SHA] = sub
@@ -656,8 +658,12 @@ func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileIt
 		if timedOut {
 			out[it.SHA] = DecompileResult{Err: budgetMsg, BudgetExceeded: true}
 		} else if runErr != nil {
-			out[it.SHA] = DecompileResult{Err: fmt.Sprintf("反编译失败，已退回按摘要比对: %v", runErr)}
+			// Whole-JVM failure (crash/OOM/AV lock): do not poison per-class error cache.
+			// Trade-off: a class that deterministically makes Vineflower exit non-zero
+			// will retry on future diffs, bounded by the 120s whole-report timeout.
+			out[it.SHA] = DecompileResult{Err: fmt.Sprintf("反编译失败，已退回按摘要比对: %v", runErr), Transient: true}
 		} else {
+			// JVM exited cleanly without producing .java for this class: cacheable per-class failure.
 			out[it.SHA] = DecompileResult{Err: "反编译未生成源码文件，已退回按摘要比对"}
 		}
 	}

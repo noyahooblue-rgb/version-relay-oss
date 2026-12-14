@@ -126,6 +126,67 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\version-relay.exe version
 
+      - name: rc6 bundle script + package-check G-H
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tmp = Join-Path $env:RUNNER_TEMP "vr-rc6-pkg-test"
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $fakeJfrog = Join-Path $tmp "jfrog.exe"
+          [IO.File]::WriteAllText($fakeJfrog, "stand-in-jfrog", [Text.UTF8Encoding]::new($false))
+          $outZip = Join-Path $tmp "version-relay-v0.9.0-rc6.zip"
+          & .\scripts\build-rc6-bundle.ps1 -Version "0.9.0-rc6" -OutZip $outZip -JfrogExe $fakeJfrog
+          if ($LASTEXITCODE -ne 0) { throw "build-rc6-bundle.ps1 failed" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zf = [IO.Compression.ZipFile]::OpenRead($outZip)
+          try {
+            $entries = $zf.Entries | ForEach-Object { $_.FullName.Replace("\", "/") }
+          } finally {
+            $zf.Dispose()
+          }
+          if ($entries -notcontains "升级.bat" -or $entries -notcontains "回退.bat") {
+            throw "root 升级.bat / 回退.bat missing in bundle"
+          }
+          if ($entries -notcontains "tools/jfrog/jfrog.exe") {
+            throw "tools/jfrog/jfrog.exe missing in bundle"
+          }
+          $sh = Join-Path $tmp "run-gh.sh"
+          $ghLines = @(
+            '#!/usr/bin/env bash',
+            'python3() { python "$@"; }',
+            'export -f python3',
+            'export PYTHONUTF8=1',
+            'exec bash quality/package-check.sh "$1" "$2"'
+          )
+          [IO.File]::WriteAllText($sh, ($ghLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          & bash ($sh.Replace("\", "/")) ($outZip.Replace("\", "/")) "v0.9.0-rc6"
+          if ($LASTEXITCODE -ne 0) { throw "package-check.sh failed with exit $LASTEXITCODE" }
+
+      - name: rc6 bundle script + package-check G-H (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tmp = Join-Path $env:RUNNER_TEMP "vr-rc6-pkg-ps51"
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $fakeJfrog = Join-Path $tmp "jfrog.exe"
+          [IO.File]::WriteAllText($fakeJfrog, "stand-in-jfrog", (New-Object System.Text.UTF8Encoding($false)))
+          $outZip = Join-Path $tmp "version-relay-v0.9.0-rc6.zip"
+          & .\scripts\build-rc6-bundle.ps1 -Version "0.9.0-rc6" -OutZip $outZip -JfrogExe $fakeJfrog
+          if ($LASTEXITCODE -ne 0) { throw "PS 5.1 build-rc6-bundle.ps1 failed" }
+          $sh = Join-Path $tmp "run-gh.sh"
+          $ghLines = @(
+            '#!/usr/bin/env bash',
+            'python3() { python "$@"; }',
+            'export -f python3',
+            'export PYTHONUTF8=1',
+            'exec bash quality/package-check.sh "$1" "$2"'
+          )
+          [IO.File]::WriteAllText($sh, ($ghLines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+          & bash ($sh.Replace("\", "/")) ($outZip.Replace("\", "/")) "v0.9.0-rc6"
+          if ($LASTEXITCODE -ne 0) { throw "PS 5.1 package-check.sh failed with exit $LASTEXITCODE" }
+
       # rc5 field report: the release zip was packed on Linux from an
       # LF checkout, and cmd.exe misparsed the LF-only 升级.bat on a
       # code page 936 console (garbage + exit 255, service untouched).
