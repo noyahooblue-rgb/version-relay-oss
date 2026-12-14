@@ -18,6 +18,15 @@ func TestBuildRC6BundleScriptLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", scriptPath, err)
 	}
+	// P1: Windows PowerShell 5.1 decodes BOM-less UTF-8 .ps1 files using the
+	// system ANSI code page (CP936 on Chinese Windows), garbling 升级.bat/回退.bat.
+	if len(raw) < 3 || raw[0] != 0xEF || raw[1] != 0xBB || raw[2] != 0xBF {
+		prefix := raw
+		if len(prefix) > 3 {
+			prefix = prefix[:3]
+		}
+		t.Errorf("P1: scripts/build-rc6-bundle.ps1 must start with UTF-8 BOM (EF BB BF), got % X", prefix)
+	}
 	content := string(raw)
 
 	// A1: main.Version (not main.version)

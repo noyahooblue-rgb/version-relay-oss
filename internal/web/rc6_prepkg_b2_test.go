@@ -226,3 +226,79 @@ func TestShareUploadRechecksQuotaBeforeRename(t *testing.T) {
 		t.Fatalf("shareUsedBytes = %d, want 1500 (%s)", got, fmt.Sprintf("quota=%d", srv.shareQuota()))
 	}
 }
+
+// countingReader tracks how many bytes were consumed from an underlying reader.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n += int64(k)
+	return k, err
+}
+
+// TestShareUploadFailsFastWhenRemainingQuotaExceeded verifies sefwjhr6 #511 P2-1:
+// when quota is nearly full, streaming a new oversized upload must abort near
+// remaining quota instead of spooling up to the full quota into a temp file.
+func TestShareUploadFailsFastWhenRemainingQuotaExceeded(t *testing.T) {
+	srv, _, cleanup := newShareTestServer(t)
+	defer cleanup()
+	if err := srv.setShareQuota(200 << 10); err != nil { // 200 KiB
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	adminClient, adminCSRF := loginTestUser(t, ts.URL, "admin", "AdminPass123!")
+
+	// Pre-fill 190 KiB so only 10 KiB remains.
+	var fillBuf bytes.Buffer
+	mwFill := multipart.NewWriter(&fillBuf)
+	pFill, _ := mwFill.CreateFormFile("file", "base.bin")
+	_, _ = pFill.Write(bytes.Repeat([]byte("X"), 190<<10))
+	_ = mwFill.Close()
+	reqFill, _ := http.NewRequest("POST", ts.URL+"/api/share/upload", &fillBuf)
+	reqFill.Header.Set("Content-Type", mwFill.FormDataContentType())
+	reqFill.Header.Set("X-CSRF-Token", adminCSRF)
+	reqFill.Header.Set("Origin", ts.URL)
+	respFill, err := adminClient.Do(reqFill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respFill.Body.Close()
+	if respFill.StatusCode != http.StatusOK {
+		t.Fatalf("prefill upload = %d, want 200", respFill.StatusCode)
+	}
+
+	// Attempt to stream a 150 KiB new file via pipe so we can see whether the
+	// server stops reading near the 10 KiB remaining budget.
+	var bigBuf bytes.Buffer
+	mwBig := multipart.NewWriter(&bigBuf)
+	pBig, _ := mwBig.CreateFormFile("file", "oversize.bin")
+	_, _ = pBig.Write(bytes.Repeat([]byte("Y"), 150<<10))
+	_ = mwBig.Close()
+
+	// Use a direct httptest.ResponseRecorder to measure exact bytes read from r.Body
+	// without HTTP transport buffering skewing the count.
+	cr := &countingReader{r: bytes.NewReader(bigBuf.Bytes())}
+	reqBig := httptest.NewRequest("POST", ts.URL+"/api/share/upload", cr)
+	reqBig.Header.Set("Content-Type", mwBig.FormDataContentType())
+	reqBig.Header.Set("X-CSRF-Token", adminCSRF)
+	reqBig.Header.Set("Origin", ts.URL)
+	reqBig.RemoteAddr = "127.0.0.1:12345"
+	for _, c := range adminClient.Jar.Cookies(reqBig.URL) {
+		reqBig.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, reqBig)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize upload = %d, want 413", rec.Code)
+	}
+	// Remaining quota is 10 KiB; fail-fast must stop well below the 150 KiB body.
+	if cr.n > (64 << 10) {
+		t.Fatalf("streaming did not fail fast: consumed %d bytes when remaining quota was 10 KiB (want <= 65536)", cr.n)
+	}
+}

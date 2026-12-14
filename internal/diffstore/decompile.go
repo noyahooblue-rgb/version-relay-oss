@@ -659,6 +659,8 @@ func (d *Decompiler) runVineflowerBatch(ctx context.Context, items []DecompileIt
 			out[it.SHA] = DecompileResult{Err: budgetMsg, BudgetExceeded: true}
 		} else if runErr != nil {
 			// Whole-JVM failure (crash/OOM/AV lock): do not poison per-class error cache.
+			// Trade-off: a class that deterministically makes Vineflower exit non-zero
+			// will retry on future diffs, bounded by the 120s whole-report timeout.
 			out[it.SHA] = DecompileResult{Err: fmt.Sprintf("反编译失败，已退回按摘要比对: %v", runErr), Transient: true}
 		} else {
 			// JVM exited cleanly without producing .java for this class: cacheable per-class failure.

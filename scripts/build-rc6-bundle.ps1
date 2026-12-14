@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Build a self-contained Windows rc6 VersionRelay release bundle (with 升级.bat /
   回退.bat at bundle root matching %~dp0, bundled tools\jfrog\jfrog.exe, minimal
