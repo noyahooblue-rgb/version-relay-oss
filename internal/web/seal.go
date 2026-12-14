@@ -37,28 +37,29 @@ import (
 
 	"version-relay/internal/seal"
 	"version-relay/internal/store"
+	"version-relay/internal/upload"
 	"version-relay/internal/users"
 )
 
 // ---------- async task registry (§3.5) ----------
 
 type sealTask struct {
-	ID         string     `json:"task_id"`
-	Kind       string     `json:"kind"` // "seal" | "verify"
-	Path       string     `json:"path"`
-	State      string     `json:"state"` // "running" | "done" | "failed"
-	Error      string     `json:"error,omitempty"`
-	Warnings   []string   `json:"warnings,omitempty"`
+	ID       string   `json:"task_id"`
+	Kind     string   `json:"kind"` // "seal" | "verify"
+	Path     string   `json:"path"`
+	State    string   `json:"state"` // "running" | "done" | "failed"
+	Error    string   `json:"error,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	// SidecarWarning (0.8.6): set to the
 	// fixed text 「首次上传前需补算，会较慢」 when the seal
 	// succeeded but the remote-comparison sidecar could not be
 	// written even after one automatic retry. A dedicated field —
 	// separate from Warnings — so the result page can render it
 	// prominently; Warnings keeps carrying it too.
-	SidecarWarning string `json:"sidecar_warning,omitempty"`
-	Diff       *seal.Diff `json:"diff,omitempty"`
-	FileCount  int        `json:"file_count,omitempty"`
-	TotalSize  int64      `json:"total_size,omitempty"`
+	SidecarWarning string     `json:"sidecar_warning,omitempty"`
+	Diff           *seal.Diff `json:"diff,omitempty"`
+	FileCount      int        `json:"file_count,omitempty"`
+	TotalSize      int64      `json:"total_size,omitempty"`
 	// P6 determinate progress (0.8.2): files hashed so far / total
 	// files, reported by the seal task while running and left at
 	// done == total after a successful seal (verify tasks keep 0).
@@ -69,9 +70,9 @@ type sealTask struct {
 	FolderCount   int `json:"folder_count,omitempty"`
 	// Cleaned lists the folders a feature_cleanup task moved to the
 	// trash (rc6 B2), in order; on failure, those done before it.
-	Cleaned []string `json:"cleaned,omitempty"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt time.Time  `json:"finished_at,omitempty"`
+	Cleaned    []string  `json:"cleaned,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
 
 	user string // audit attribution, not serialized
 	ip   string
@@ -1050,6 +1051,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	// physical removal only by the cleanup task) — never erased here.
 	dst, err := s.trashMove(abs, rel)
 	if err != nil {
+		if errors.Is(err, upload.ErrMoveRollbackFailed) && layerRel != "" {
+			_ = s.seals.MarkAbnormal(layerRel, "删除版本时跨盘移动及回滚均失败: "+rel)
+		}
 		s.auditOp(ac.User, clientIP(r), "删除", rel, "失败: "+err.Error())
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
 		return

@@ -101,18 +101,18 @@ func TestRC6B4_JarDiff_NameAndVersionAndSQLGroupedByProject(t *testing.T) {
 
 	// Project 1: demo-order (version changes 1.0.0 -> 1.1.0), third-party jars upgraded/downgraded/added/deleted/modified
 	makeNestedZip(t, filepath.Join(v1Dir, "demo-order-1.0.0.jar"), map[string][]byte{
-		"BOOT-INF/classes/mapper/OrderMapper.xml":     []byte(mapperOrderV1),
-		"BOOT-INF/lib/guava-31.1-jre.jar":             makeZipBytes(t, map[string][]byte{"a.txt": []byte("g1")}),
-		"BOOT-INF/lib/jackson-databind-2.15.2.jar":    makeZipBytes(t, map[string][]byte{"a.txt": []byte("j2")}),
-		"BOOT-INF/lib/log4j-api-2.17.1.jar":           makeZipBytes(t, map[string][]byte{"a.txt": []byte("l1")}),
-		"BOOT-INF/lib/custom-ext-1.0.0.jar":           makeZipBytes(t, map[string][]byte{"a.txt": []byte("c1")}),
+		"BOOT-INF/classes/mapper/OrderMapper.xml":  []byte(mapperOrderV1),
+		"BOOT-INF/lib/guava-31.1-jre.jar":          makeZipBytes(t, map[string][]byte{"a.txt": []byte("g1")}),
+		"BOOT-INF/lib/jackson-databind-2.15.2.jar": makeZipBytes(t, map[string][]byte{"a.txt": []byte("j2")}),
+		"BOOT-INF/lib/log4j-api-2.17.1.jar":        makeZipBytes(t, map[string][]byte{"a.txt": []byte("l1")}),
+		"BOOT-INF/lib/custom-ext-1.0.0.jar":        makeZipBytes(t, map[string][]byte{"a.txt": []byte("c1")}),
 	})
 	makeNestedZip(t, filepath.Join(v2Dir, "demo-order-1.1.0.jar"), map[string][]byte{
-		"BOOT-INF/classes/mapper/OrderMapper.xml":     []byte(mapperOrderV2),
-		"BOOT-INF/lib/guava-32.1.3-jre.jar":           makeZipBytes(t, map[string][]byte{"a.txt": []byte("g2")}),
-		"BOOT-INF/lib/jackson-databind-2.14.0.jar":    makeZipBytes(t, map[string][]byte{"a.txt": []byte("j1")}),
-		"BOOT-INF/lib/commons-lang3-3.14.0.jar":       makeZipBytes(t, map[string][]byte{"a.txt": []byte("cl")}),
-		"BOOT-INF/lib/custom-ext-1.0.0.jar":           makeZipBytes(t, map[string][]byte{"a.txt": []byte("c2")}),
+		"BOOT-INF/classes/mapper/OrderMapper.xml":  []byte(mapperOrderV2),
+		"BOOT-INF/lib/guava-32.1.3-jre.jar":        makeZipBytes(t, map[string][]byte{"a.txt": []byte("g2")}),
+		"BOOT-INF/lib/jackson-databind-2.14.0.jar": makeZipBytes(t, map[string][]byte{"a.txt": []byte("j1")}),
+		"BOOT-INF/lib/commons-lang3-3.14.0.jar":    makeZipBytes(t, map[string][]byte{"a.txt": []byte("cl")}),
+		"BOOT-INF/lib/custom-ext-1.0.0.jar":        makeZipBytes(t, map[string][]byte{"a.txt": []byte("c2")}),
 	})
 
 	// Project 2: demo-pay (SQL deleted)
@@ -177,5 +177,51 @@ func TestRC6B4_JarDiff_NameAndVersionAndSQLGroupedByProject(t *testing.T) {
 	}
 	if rep.SQLGroups[1].Project != "demo-pay" || rep.SQLGroups[1].Deleted != 1 {
 		t.Errorf("SQLGroups[1] = %+v, want demo-pay (-1)", rep.SQLGroups[1])
+	}
+}
+
+func TestRC6B4_ParseJarNameVersion_Log4j12API(t *testing.T) {
+	cases := []struct {
+		in      string
+		wantArt string
+		wantVer string
+	}{
+		{"log4j-1.2-api-2.17.1.jar", "log4j-1.2-api", "2.17.1"},
+		{"guava-31.1-jre.jar", "guava", "31.1-jre"},
+		{"commons-lang3-3.12.0.jar", "commons-lang3", "3.12.0"},
+		{"netty-transport-native-epoll-4.1.100.Final-linux-x86_64.jar", "netty-transport-native-epoll", "4.1.100.Final-linux-x86_64"},
+		{"spring-boot-starter-web-2.7.14.jar", "spring-boot-starter-web", "2.7.14"},
+		{"plain-unversioned.jar", "plain-unversioned", ""},
+	}
+	for _, tc := range cases {
+		art, ver := ParseJarNameVersion(tc.in)
+		if art != tc.wantArt || ver != tc.wantVer {
+			t.Errorf("ParseJarNameVersion(%q) = (%q, %q), want (%q, %q)", tc.in, art, ver, tc.wantArt, tc.wantVer)
+		}
+	}
+}
+
+func TestRC6B4_DiffThirdPartyJars_MultiJarSameKey(t *testing.T) {
+	// Same artifact ("netty-tcnative") appears twice in the same lib dir
+	// (e.g. two classifiers or duplicate versions); neither should be silently dropped.
+	oldFiles := []FileRecord{
+		{Path: "demo-svc-1.0.jar!/BOOT-INF/lib/netty-tcnative-2.0.60-linux.jar", IsThirdPartyJar: true, Size: 100, SHA256: "a1"},
+		{Path: "demo-svc-1.0.jar!/BOOT-INF/lib/netty-tcnative-2.0.60-osx.jar", IsThirdPartyJar: true, Size: 100, SHA256: "a2"},
+	}
+	newFiles := []FileRecord{
+		{Path: "demo-svc-1.1.jar!/BOOT-INF/lib/netty-tcnative-2.0.61-linux.jar", IsThirdPartyJar: true, Size: 110, SHA256: "b1"},
+		{Path: "demo-svc-1.1.jar!/BOOT-INF/lib/netty-tcnative-2.0.61-osx.jar", IsThirdPartyJar: true, Size: 110, SHA256: "b2"},
+		{Path: "demo-svc-1.1.jar!/BOOT-INF/lib/netty-tcnative-2.0.61-windows.jar", IsThirdPartyJar: true, Size: 120, SHA256: "b3"},
+	}
+	diffs := DiffThirdPartyJars(oldFiles, newFiles)
+	if len(diffs) != 3 {
+		t.Fatalf("expected 3 jar diffs (2 upgraded + 1 added), got %d: %+v", len(diffs), diffs)
+	}
+	counts := map[string]int{}
+	for _, d := range diffs {
+		counts[d.ChangeType]++
+	}
+	if counts["upgraded"] != 2 || counts["added"] != 1 {
+		t.Fatalf("unexpected change counts %+v from %+v", counts, diffs)
 	}
 }

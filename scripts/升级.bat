@@ -98,6 +98,13 @@ if not "!SUMS_FILE!"=="" (
         call :log "[ERROR] SHA256SUMS 校验失败（exe 或 tools\ 损坏/缺失），已中止升级。"
         goto :fail_no_rollback
     )
+) else (
+    if exist "!TOOLS_NEW!" (
+        call :log "[ERROR] 检测到新版 tools\（!TOOLS_NEW!），但未找到 SHA256SUMS，已中止升级。"
+        goto :fail_no_rollback
+    ) else (
+        call :log "[WARN] 未找到 SHA256SUMS，跳过哈希校验（仅替换 exe）；建议随发布包附带 SHA256SUMS。"
+    )
 )
 
 set "OLD_VER=unknown"

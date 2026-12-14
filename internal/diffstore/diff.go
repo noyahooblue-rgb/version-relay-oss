@@ -1,6 +1,7 @@
 package diffstore
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -64,13 +65,14 @@ type Report struct {
 	// rc6 B4: DML SQL changes grouped by deployable project.
 	SQLGroups []SQLProjectGroup `json:"sql_groups,omitempty"`
 	// rc5 §4.3(5)(7)(2)
-	SQLDDLChanges []SQLChange `json:"sql_ddl_changes,omitempty"`
-	SQLModules    []SQLModule `json:"sql_modules,omitempty"`
-	SQLUnparsable []string    `json:"sql_unparsable,omitempty"`
-	SQLUnscanned  []SQLSkip   `json:"sql_unscanned,omitempty"`
-	SQLPartial    bool        `json:"sql_partial,omitempty"`
-	SQLLegacy     bool        `json:"sql_legacy,omitempty"` // a side was captured under older SQL rules
-	SummaryText   string      `json:"summary_text"`
+	SQLDDLChanges     []SQLChange `json:"sql_ddl_changes,omitempty"`
+	SQLModules        []SQLModule `json:"sql_modules,omitempty"`
+	SQLUnparsable     []string    `json:"sql_unparsable,omitempty"`
+	SQLUnscanned      []SQLSkip   `json:"sql_unscanned,omitempty"`
+	SQLPartial        bool        `json:"sql_partial,omitempty"`
+	SQLLegacy         bool        `json:"sql_legacy,omitempty"`          // a side was captured under older SQL rules
+	DecompileTimedOut int         `json:"decompile_timed_out,omitempty"` // rc6 B5 P1-1: classes that hit report total budget
+	SummaryText       string      `json:"summary_text"`
 }
 
 // FormatCardSummary produces the canonical N9-07 version card conclusion text.
@@ -122,6 +124,13 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 	}
 
 	var added, deleted, modified []FileDiff
+	type pendingClassJob struct {
+		bucket string // "added" | "modified" | "deleted"
+		idx    int
+		oldRec *FileRecord
+		newRec *FileRecord
+	}
+	var classJobs []pendingClassJob
 
 	// Added & Modified
 	for _, nf := range newSnap.Files {
@@ -144,7 +153,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				}
 			} else if nf.IsOwnClass && s.decompiler != nil {
 				nfCopy := nf
-				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(nil, &nfCopy)
+				classJobs = append(classJobs, pendingClassJob{bucket: "added", idx: len(added), newRec: &nfCopy})
 			}
 			added = append(added, fd)
 			continue
@@ -167,7 +176,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				}
 			} else if (nf.IsOwnClass || of.IsOwnClass) && s.decompiler != nil {
 				ofCopy, nfCopy := of, nf
-				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(&ofCopy, &nfCopy)
+				classJobs = append(classJobs, pendingClassJob{bucket: "modified", idx: len(modified), oldRec: &ofCopy, newRec: &nfCopy})
 			}
 			modified = append(modified, fd)
 		}
@@ -193,9 +202,92 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				}
 			} else if of.IsOwnClass && s.decompiler != nil {
 				ofCopy := of
-				fd.LineDiff, fd.Decompiled, fd.LineDiffNote = s.decompileClassDiff(&ofCopy, nil)
+				classJobs = append(classJobs, pendingClassJob{bucket: "deleted", idx: len(deleted), oldRec: &ofCopy})
 			}
 			deleted = append(deleted, fd)
+		}
+	}
+
+	// rc6 B5 P1-1: batch-decompile all changed own .class files under a single
+	// whole-report budget (default 120s) and single JVM invocation.
+	decompileTimedOut := 0
+	if len(classJobs) > 0 && s.decompiler != nil {
+		var batchItems []DecompileItem
+		missingNote := make(map[int]string)
+		for i, job := range classJobs {
+			if job.oldRec != nil {
+				if !job.oldRec.HasBlob {
+					missingNote[i] = "旧版 class 未留存字节内容，已退回按摘要比对"
+					continue
+				}
+				raw, err := s.ReadBlob(job.oldRec.SHA256)
+				if err != nil {
+					missingNote[i] = "读取旧版 class 内容失败，已退回按摘要比对"
+					continue
+				}
+				batchItems = append(batchItems, DecompileItem{SHA: job.oldRec.SHA256, ClassPath: job.oldRec.Path, Raw: raw})
+			}
+			if job.newRec != nil {
+				if !job.newRec.HasBlob {
+					missingNote[i] = "新版 class 未留存字节内容，已退回按摘要比对"
+					continue
+				}
+				raw, err := s.ReadBlob(job.newRec.SHA256)
+				if err != nil {
+					missingNote[i] = "读取新版 class 内容失败，已退回按摘要比对"
+					continue
+				}
+				batchItems = append(batchItems, DecompileItem{SHA: job.newRec.SHA256, ClassPath: job.newRec.Path, Raw: raw})
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), s.decompiler.ReportTimeout())
+		batchRes := s.decompiler.DecompileBatch(ctx, batchItems)
+		cancel()
+
+		for i, job := range classJobs {
+			var dst *FileDiff
+			switch job.bucket {
+			case "added":
+				dst = &added[job.idx]
+			case "modified":
+				dst = &modified[job.idx]
+			case "deleted":
+				dst = &deleted[job.idx]
+			}
+			if note, ok := missingNote[i]; ok {
+				dst.LineDiffNote = note
+				continue
+			}
+			var oldSrc, newSrc string
+			var failNote string
+			var timedOut bool
+			if job.oldRec != nil {
+				r := batchRes[job.oldRec.SHA256]
+				if r.Err != "" {
+					failNote = r.Err
+					timedOut = r.BudgetExceeded
+				} else {
+					oldSrc = r.Src
+				}
+			}
+			if failNote == "" && job.newRec != nil {
+				r := batchRes[job.newRec.SHA256]
+				if r.Err != "" {
+					failNote = r.Err
+					timedOut = r.BudgetExceeded
+				} else {
+					newSrc = r.Src
+				}
+			}
+			if failNote != "" {
+				dst.LineDiffNote = failNote
+				if timedOut {
+					decompileTimedOut++
+				}
+				continue
+			}
+			dst.LineDiff, dst.LineDiffNote = computeLineDiff(oldSrc, newSrc)
+			dst.Decompiled = true
 		}
 	}
 
@@ -218,26 +310,30 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 	if sqlPartial || sqlLegacy {
 		summary += "（SQL 部分未扫描）"
 	}
+	if decompileTimedOut > 0 {
+		summary += fmt.Sprintf("（%d 个类反编译超时，已退回摘要比对）", decompileTimedOut)
+	}
 
 	rep := &Report{
-		ID:             newShortID(),
-		Kind:           kind,
-		CreatedAt:      time.Now().Unix(),
-		OldSnapshot:    oldSnap.Meta,
-		NewSnapshot:    newSnap.Meta,
-		Added:          added,
-		Deleted:        deleted,
-		Modified:       modified,
-		ThirdPartyJars: thirdParty,
-		SQLChanges:     sqlChanges,
-		SQLGroups:      sqlGroups,
-		SQLDDLChanges:  sqlDDL,
-		SQLModules:     sqlModules(newSQL),
-		SQLUnparsable:  newSnap.SQLUnparsable,
-		SQLUnscanned:   newSnap.SQLUnscanned,
-		SQLPartial:     sqlPartial,
-		SQLLegacy:      sqlLegacy,
-		SummaryText:    summary,
+		ID:                newShortID(),
+		Kind:              kind,
+		CreatedAt:         time.Now().Unix(),
+		OldSnapshot:       oldSnap.Meta,
+		NewSnapshot:       newSnap.Meta,
+		Added:             added,
+		Deleted:           deleted,
+		Modified:          modified,
+		ThirdPartyJars:    thirdParty,
+		SQLChanges:        sqlChanges,
+		SQLGroups:         sqlGroups,
+		SQLDDLChanges:     sqlDDL,
+		SQLModules:        sqlModules(newSQL),
+		SQLUnparsable:     newSnap.SQLUnparsable,
+		SQLUnscanned:      newSnap.SQLUnscanned,
+		SQLPartial:        sqlPartial,
+		SQLLegacy:         sqlLegacy,
+		DecompileTimedOut: decompileTimedOut,
+		SummaryText:       summary,
 	}
 	return rep
 }

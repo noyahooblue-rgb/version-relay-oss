@@ -42,10 +42,9 @@ import (
 
 	"version-relay/internal/access"
 	"version-relay/internal/apitoken"
-	"version-relay/internal/diffstore"
 	"version-relay/internal/audit"
-	"version-relay/internal/pkgview"
 	"version-relay/internal/config"
+	"version-relay/internal/diffstore"
 	"version-relay/internal/filemeta"
 	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
@@ -53,6 +52,7 @@ import (
 	"version-relay/internal/ioprio"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/oplock"
+	"version-relay/internal/pkgview"
 	"version-relay/internal/seal"
 	"version-relay/internal/session"
 	"version-relay/internal/space"
@@ -180,6 +180,10 @@ type Server struct {
 	shareRoot       string
 	shareQuotaMu    sync.RWMutex
 	shareQuotaBytes int64
+	shareWriteMu    sync.Mutex
+	shareUsedMu     sync.RWMutex
+	shareUsed       int64
+	shareUsedInit   bool
 }
 
 // New builds a Server (creating the log writers under data_dir/logs and
@@ -348,7 +352,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		))
 	}
 	s := &Server{
-		pathB: pathB,
+		pathB:        pathB,
 		cfg:          cfg,
 		version:      version,
 		store:        st,
@@ -357,29 +361,29 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		pkgIdx:       pkgMgr,
 		diffs:        diffSt,
 		tokens:       tokStore,
-		access:      aw,
-		auditLog:    ow,
-		auditDir:    srvAuditDir,
-		users:       us,
-		sessions:    sm,
-		uploads:     um,
-		filemeta:    fm,
-		space:       sp,
-		seals:       sealStore,
-		cache:       hashCache,
-		trashDir:    trashDir,
-		sealTasks:   newTaskRegistry(),
-		delTokens:   newDeleteTokenStore(),
-		rejAgg:      newRejectAggregator(),
-		trashIdx:    openTrashIndex(filepath.Join(cfg.Storage.DataDir, "trash-index.json")),
-		ops:         ops,
-		tmpl:        tmpl,
-		sanitizer:   newPathSanitizer(cfg),
-		stopCleanup: make(chan struct{}),
-		cleanupDone: make(chan struct{}),
-		searchDone:  make(chan struct{}),
-		pendingKick: make(chan struct{}, 1),
-		pendingDone: make(chan struct{}),
+		access:       aw,
+		auditLog:     ow,
+		auditDir:     srvAuditDir,
+		users:        us,
+		sessions:     sm,
+		uploads:      um,
+		filemeta:     fm,
+		space:        sp,
+		seals:        sealStore,
+		cache:        hashCache,
+		trashDir:     trashDir,
+		sealTasks:    newTaskRegistry(),
+		delTokens:    newDeleteTokenStore(),
+		rejAgg:       newRejectAggregator(),
+		trashIdx:     openTrashIndex(filepath.Join(cfg.Storage.DataDir, "trash-index.json")),
+		ops:          ops,
+		tmpl:         tmpl,
+		sanitizer:    newPathSanitizer(cfg),
+		stopCleanup:  make(chan struct{}),
+		cleanupDone:  make(chan struct{}),
+		searchDone:   make(chan struct{}),
+		pendingKick:  make(chan struct{}, 1),
+		pendingDone:  make(chan struct{}),
 	}
 
 	s.initShare()

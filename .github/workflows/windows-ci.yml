@@ -226,6 +226,12 @@ jobs:
               [IO.File]::WriteAllText("$Dir\tools\jfrog\jfrog.exe", "OLD-JFROG")
               [IO.File]::WriteAllText("$Dir\tools.new\marker.txt", "NEW-TOOLS")
               [IO.File]::WriteAllText("$Dir\tools.new\jfrog\jfrog.exe", "NEW-JFROG")
+              $sumLines = @(
+                ((Get-FileHash -Algorithm SHA256 -LiteralPath "$Dir\version-relay.exe.new").Hash.ToLower() + "  version-relay.exe"),
+                ((Get-FileHash -Algorithm SHA256 -LiteralPath "$Dir\tools.new\marker.txt").Hash.ToLower() + "  tools/marker.txt"),
+                ((Get-FileHash -Algorithm SHA256 -LiteralPath "$Dir\tools.new\jfrog\jfrog.exe").Hash.ToLower() + "  tools/jfrog/jfrog.exe")
+              )
+              [IO.File]::WriteAllText((Join-Path $Dir "SHA256SUMS"), ($sumLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
             }
           }
           function Invoke-ToolsBat($Dir, $Name, $ArgLine) {

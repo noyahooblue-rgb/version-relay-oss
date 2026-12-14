@@ -2,7 +2,6 @@ package diffstore
 
 import (
 	"path"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,20 +10,36 @@ import (
 // rc6 batch 4: third-party jar diff by (artifact name + version) and
 // DML-only SQL changes grouped by project.
 
-// jarVersionRe splits "artifact-1.2.3-qualifier" at the first "-<digit>" boundary.
-var jarVersionRe = regexp.MustCompile(`^(.+?)-(\d[0-9A-Za-z._-]*)$`)
-
 // ParseJarNameVersion splits a jar filename (or path) into its artifact
 // name and version string. Unversioned jars return (baseWithoutExt, "").
+// Handles artifacts containing digits such as "log4j-1.2-api-2.17.1.jar"
+// by locating the rightmost version-starting "-<digit>" boundary (stepping
+// left over chained numeric tokens like Maven timestamped snapshots).
 func ParseJarNameVersion(name string) (artifact, version string) {
 	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
 	if strings.EqualFold(path.Ext(base), ".jar") {
 		base = base[:len(base)-4]
 	}
-	if m := jarVersionRe.FindStringSubmatch(base); len(m) == 3 {
-		return m[1], m[2]
+	parts := strings.Split(base, "-")
+	if len(parts) < 2 {
+		return base, ""
 	}
-	return base, ""
+	verIdx := -1
+	for i := len(parts) - 1; i >= 1; i-- {
+		if len(parts[i]) > 0 && parts[i][0] >= '0' && parts[i][0] <= '9' {
+			verIdx = i
+			// Step left over immediately preceding numeric segments
+			// (e.g. "foo-1.0.0-20231201.123456-1" -> version starts at "1.0.0").
+			for verIdx > 1 && len(parts[verIdx-1]) > 0 && parts[verIdx-1][0] >= '0' && parts[verIdx-1][0] <= '9' {
+				verIdx--
+			}
+			break
+		}
+	}
+	if verIdx <= 0 {
+		return base, ""
+	}
+	return strings.Join(parts[:verIdx], "-"), strings.Join(parts[verIdx:], "-")
 }
 
 // CompareJarVersion compares two version strings semantically.
@@ -173,47 +188,135 @@ func DiffThirdPartyJars(oldFiles, newFiles []FileRecord) []JarDiff {
 			}
 			continue
 		}
-		// Match 1-to-1 (typical case: one version per artifact per lib dir).
-		o := oldList[0]
-		n := newList[0]
-		if o.version == n.version {
-			if o.rec.SHA256 != n.rec.SHA256 {
-				out = append(out, JarDiff{
-					Path:       n.rec.Path,
-					OldPath:    o.rec.Path,
-					Name:       path.Base(n.rec.Path),
-					Artifact:   n.artifact,
-					OldVersion: o.version,
-					NewVersion: n.version,
-					Project:    n.project,
-					ChangeType: "modified",
-					OldSize:    o.rec.Size,
-					NewSize:    n.rec.Size,
-					OldSHA256:  o.rec.SHA256,
-					NewSHA256:  n.rec.SHA256,
-				})
+		// Pair all jars sharing the same (scope, artifact) key so multiple jars
+		// (classifiers, duplicates) are never silently dropped:
+		// 1) Exact (path, version) match
+		// 2) Exact version match
+		// 3) Remaining sorted pairs -> upgraded / downgraded / modified
+		// 4) Unmatched leftovers -> added / deleted
+		oldUsed := make([]bool, len(oldList))
+		newUsed := make([]bool, len(newList))
+
+		emitPair := func(o, n jarRec) {
+			if o.version == n.version {
+				if o.rec.SHA256 != n.rec.SHA256 {
+					out = append(out, JarDiff{
+						Path:       n.rec.Path,
+						OldPath:    o.rec.Path,
+						Name:       path.Base(n.rec.Path),
+						Artifact:   n.artifact,
+						OldVersion: o.version,
+						NewVersion: n.version,
+						Project:    n.project,
+						ChangeType: "modified",
+						OldSize:    o.rec.Size,
+						NewSize:    n.rec.Size,
+						OldSHA256:  o.rec.SHA256,
+						NewSHA256:  n.rec.SHA256,
+					})
+				}
+				return
 			}
-			continue
+			cmp := CompareJarVersion(o.version, n.version)
+			ct := "upgraded"
+			if cmp > 0 {
+				ct = "downgraded"
+			}
+			out = append(out, JarDiff{
+				Path:       n.rec.Path,
+				OldPath:    o.rec.Path,
+				Name:       path.Base(n.rec.Path),
+				Artifact:   n.artifact,
+				OldVersion: o.version,
+				NewVersion: n.version,
+				Project:    n.project,
+				ChangeType: ct,
+				OldSize:    o.rec.Size,
+				NewSize:    n.rec.Size,
+				OldSHA256:  o.rec.SHA256,
+				NewSHA256:  n.rec.SHA256,
+			})
 		}
-		cmp := CompareJarVersion(o.version, n.version)
-		ct := "upgraded"
-		if cmp > 0 {
-			ct = "downgraded"
+
+		// Pass 1: exact (path, version).
+		for ni, n := range newList {
+			for oi, o := range oldList {
+				if !oldUsed[oi] && o.rec.Path == n.rec.Path && o.version == n.version {
+					oldUsed[oi], newUsed[ni] = true, true
+					emitPair(o, n)
+					break
+				}
+			}
 		}
-		out = append(out, JarDiff{
-			Path:       n.rec.Path,
-			OldPath:    o.rec.Path,
-			Name:       path.Base(n.rec.Path),
-			Artifact:   n.artifact,
-			OldVersion: o.version,
-			NewVersion: n.version,
-			Project:    n.project,
-			ChangeType: ct,
-			OldSize:    o.rec.Size,
-			NewSize:    n.rec.Size,
-			OldSHA256:  o.rec.SHA256,
-			NewSHA256:  n.rec.SHA256,
+		// Pass 2: exact version.
+		for ni, n := range newList {
+			if newUsed[ni] {
+				continue
+			}
+			for oi, o := range oldList {
+				if !oldUsed[oi] && o.version == n.version {
+					oldUsed[oi], newUsed[ni] = true, true
+					emitPair(o, n)
+					break
+				}
+			}
+		}
+		// Pass 3: pair remaining sorted by (path, version).
+		var remOld, remNew []jarRec
+		for oi, o := range oldList {
+			if !oldUsed[oi] {
+				remOld = append(remOld, o)
+			}
+		}
+		for ni, n := range newList {
+			if !newUsed[ni] {
+				remNew = append(remNew, n)
+			}
+		}
+		sort.Slice(remOld, func(i, j int) bool {
+			if remOld[i].rec.Path != remOld[j].rec.Path {
+				return remOld[i].rec.Path < remOld[j].rec.Path
+			}
+			return CompareJarVersion(remOld[i].version, remOld[j].version) < 0
 		})
+		sort.Slice(remNew, func(i, j int) bool {
+			if remNew[i].rec.Path != remNew[j].rec.Path {
+				return remNew[i].rec.Path < remNew[j].rec.Path
+			}
+			return CompareJarVersion(remNew[i].version, remNew[j].version) < 0
+		})
+		pairN := len(remOld)
+		if len(remNew) < pairN {
+			pairN = len(remNew)
+		}
+		for i := 0; i < pairN; i++ {
+			emitPair(remOld[i], remNew[i])
+		}
+		for _, o := range remOld[pairN:] {
+			out = append(out, JarDiff{
+				Path:       o.rec.Path,
+				OldPath:    o.rec.Path,
+				Name:       path.Base(o.rec.Path),
+				Artifact:   o.artifact,
+				OldVersion: o.version,
+				Project:    o.project,
+				ChangeType: "deleted",
+				OldSize:    o.rec.Size,
+				OldSHA256:  o.rec.SHA256,
+			})
+		}
+		for _, n := range remNew[pairN:] {
+			out = append(out, JarDiff{
+				Path:       n.rec.Path,
+				Name:       path.Base(n.rec.Path),
+				Artifact:   n.artifact,
+				NewVersion: n.version,
+				Project:    n.project,
+				ChangeType: "added",
+				NewSize:    n.rec.Size,
+				NewSHA256:  n.rec.SHA256,
+			})
+		}
 	}
 
 	for key, oldList := range oldIdx {

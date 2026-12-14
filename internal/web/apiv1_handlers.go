@@ -46,20 +46,20 @@ type apiV1FileSpec struct {
 }
 
 type apiV1IngestSession struct {
-	ID             string                   `json:"id"`
-	TokenID        string                   `json:"token_id"`
-	TokenName      string                   `json:"token_name"`
-	TargetPath     string                   `json:"target_path"`
-	IdempotencyKey string                   `json:"idempotency_key,omitempty"`
-	ClientRef      string                   `json:"client_ref,omitempty"`
-	AttemptNo      int                      `json:"attempt_no,omitempty"`
-	Status         string                   `json:"status"` // receiving / ingested / failed / superseded
+	ID             string                    `json:"id"`
+	TokenID        string                    `json:"token_id"`
+	TokenName      string                    `json:"token_name"`
+	TargetPath     string                    `json:"target_path"`
+	IdempotencyKey string                    `json:"idempotency_key,omitempty"`
+	ClientRef      string                    `json:"client_ref,omitempty"`
+	AttemptNo      int                       `json:"attempt_no,omitempty"`
+	Status         string                    `json:"status"` // receiving / ingested / failed / superseded
 	Files          map[string]*apiV1FileSpec `json:"files"`
-	TotalBytes     int64                    `json:"total_bytes"`
-	StagingDir     string                   `json:"-"`
-	ReserveID      string                   `json:"-"`
-	CreatedAt      time.Time                `json:"created_at"`
-	CompletedAt    time.Time                `json:"completed_at,omitempty"`
+	TotalBytes     int64                     `json:"total_bytes"`
+	StagingDir     string                    `json:"-"`
+	ReserveID      string                    `json:"-"`
+	CreatedAt      time.Time                 `json:"created_at"`
+	CompletedAt    time.Time                 `json:"completed_at,omitempty"`
 }
 
 type apiV1Job struct {
