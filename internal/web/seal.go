@@ -1052,7 +1052,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	dst, err := s.trashMove(abs, rel)
 	if err != nil {
 		if errors.Is(err, upload.ErrMoveRollbackFailed) && layerRel != "" {
-			_ = s.seals.MarkAbnormal(layerRel, "删除版本时跨盘移动及回滚均失败: "+rel)
+			if merr := s.seals.MarkAbnormal(layerRel, "删除版本时跨盘移动及回滚均失败: "+rel); merr != nil {
+				s.auditOp(ac.User, clientIP(r), "标记异常", layerRel, "失败: "+merr.Error())
+			}
 		}
 		s.auditOp(ac.User, clientIP(r), "删除", rel, "失败: "+err.Error())
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())

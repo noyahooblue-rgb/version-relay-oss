@@ -416,19 +416,12 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// P2-1: Serialize quota check + streaming write under shareWriteMu so
-	// concurrent uploads cannot race past quota, and stream via MultipartReader
-	// bounded by MaxBytesReader so oversized bodies never spill to OS temp disk.
-	s.shareWriteMu.Lock()
-	defer s.shareWriteMu.Unlock()
-
+	// Stream upload into staging temp file OUTSIDE shareWriteMu so slow uploads
+	// never block concurrent share operations; acquire shareWriteMu only for the
+	// final quota re-check + atomic rename (+ usage refresh).
 	quota := s.shareQuota()
 	used := s.shareUsedBytes()
-	maxBody := max(quota-used, 0) + (1 << 20)
-	// Allow overwriting an existing file up to full quota + 1MB overhead.
-	if used > 0 && quota+(1<<20) > maxBody {
-		maxBody = quota + (1 << 20)
-	}
+	maxBody := quota + (1 << 20)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 
 	mr, err := r.MultipartReader()
@@ -535,8 +528,13 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	if dirRel != "" {
 		targetRel = dirRel + "/" + rawFilename
 	}
+	// Acquire shareWriteMu strictly for quota re-check + rename + usage refresh.
+	s.shareWriteMu.Lock()
+	quota = s.shareQuota()
+	used = s.shareUsedBytes()
 	abs, ok := s.resolveSharePath(targetRel)
 	if !ok {
+		s.shareWriteMu.Unlock()
 		writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
 		return
 	}
@@ -544,6 +542,7 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	var existingSize int64
 	if fi, serr := os.Lstat(abs); serr == nil {
 		if !isRegularOrRealDir(fi) || fi.IsDir() {
+			s.shareWriteMu.Unlock()
 			writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
 			return
 		}
@@ -551,25 +550,31 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	avail := quota - (used - existingSize)
 	if written > avail {
+		s.shareWriteMu.Unlock()
 		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("超出共享区配额（剩余 %s）", humanSize(max(avail, 0))))
 		return
 	}
 
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		s.shareWriteMu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
 		return
 	}
 	// Re-verify parent chain after MkdirAll.
 	if _, ok := s.resolveSharePath(targetRel); !ok {
+		s.shareWriteMu.Unlock()
 		writeJSONError(w, http.StatusBadRequest, "目标路径不合法")
 		return
 	}
 	if err := os.Rename(tmpName, abs); err != nil {
+		s.shareWriteMu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
 		return
 	}
 	tmpName = "" // moved cleanly
 	newUsed := s.refreshShareUsed()
+	s.shareWriteMu.Unlock()
+
 	s.auditOp(ac.User, clientIP(r), "共享区上传", targetRel, fmt.Sprintf("大小 %s（操作人 %s）", humanSize(written), ac.Operator(clientIP(r)).Display()))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,

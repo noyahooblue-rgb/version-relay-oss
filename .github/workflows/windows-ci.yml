@@ -126,6 +126,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\version-relay.exe version
 
+      - name: rc6 bundle script + package-check G-H
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tmp = Join-Path $env:RUNNER_TEMP "vr-rc6-pkg-test"
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $fakeJfrog = Join-Path $tmp "jfrog.exe"
+          [IO.File]::WriteAllText($fakeJfrog, "stand-in-jfrog", [Text.UTF8Encoding]::new($false))
+          $outZip = Join-Path $tmp "version-relay-v0.9.0-rc6.zip"
+          & .\scripts\build-rc6-bundle.ps1 -Version "0.9.0-rc6" -OutZip $outZip -JfrogExe $fakeJfrog
+          if ($LASTEXITCODE -ne 0) { throw "build-rc6-bundle.ps1 failed" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zf = [IO.Compression.ZipFile]::OpenRead($outZip)
+          try {
+            $entries = $zf.Entries | ForEach-Object { $_.FullName.Replace("\", "/") }
+          } finally {
+            $zf.Dispose()
+          }
+          if ($entries -notcontains "升级.bat" -or $entries -notcontains "回退.bat") {
+            throw "root 升级.bat / 回退.bat missing in bundle"
+          }
+          if ($entries -notcontains "tools/jfrog/jfrog.exe") {
+            throw "tools/jfrog/jfrog.exe missing in bundle"
+          }
+          $zipPosix = $outZip.Replace("\", "/")
+          & bash -c "python3() { python \"\$@\"; }; export -f python3; bash quality/package-check.sh '$zipPosix' v0.9.0-rc6"
+          if ($LASTEXITCODE -ne 0) { throw "package-check.sh failed with exit $LASTEXITCODE" }
+
       # rc5 field report: the release zip was packed on Linux from an
       # LF checkout, and cmd.exe misparsed the LF-only 升级.bat on a
       # code page 936 console (garbage + exit 255, service untouched).
