@@ -1,4 +1,8 @@
 
+// DEPRECATED (Redesign v2): /settings/jfrog now loads /static/dist/settings-jfrog.js
+// (built from web/src/settings-jfrog/main.tsx). This legacy file stays on disk only
+// for pre-redesign static source references.
+//
 // settings-jfrog.js — JFrog 仓库路径 settings page (contract §6;
 // M5 UI over the targets APIs, aligned to prototype v2 at 0.8.2
 // UI group 2).

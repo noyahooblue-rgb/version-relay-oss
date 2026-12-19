@@ -1,29 +1,683 @@
-
 /* ==========================================================================
-   admin.css —— 管理页（契约 §7，/admin/users）专属样式。0.8.2 界面批次第二组。
-   只在 admin.html 链入。依赖 tokens.css + app.css；账号表 .arow
-   等组件规则在公共 app.css（R13，不在这里覆盖）。全部选择器带 .adm- 前缀，
-   或限定在页面根 .adm-page / 本页 sheet .adm-sheet 之下。
-   来源：原型 v2 admin 页内样式（.users-tile / .me-tag / .trans-tag / .net-warn / .acc-sheet）。
+   admin.css — 版本管理员 (/admin/users) Redesign v2
+   Token-only CSS aligned with docs/design-system.md (no hardcoded hex).
    ========================================================================== */
 
-/* 页头图标块：靛蓝（原型 .users-tile） */
 .adm-page .adm-tile { --_c: var(--c-uploaded); }
 
-/* 姓名列：姓名 + 「你」+ 窄屏登录名 */
-.adm-nm { display: flex; flex-direction: column; min-width: 0; }
-.adm-me { font-size: 11.5px; font-weight: 700; color: var(--ink-primary); padding: 1px 6px; border-radius: 6px;
-  background: color-mix(in srgb, var(--c-primary) 12%, transparent); }
+/* Primary workspace card */
+.adm-main {
+  overflow: visible;
+}
 
-/* 操作列：主动作 + 「更多」（编辑 / 解锁 + 更多） */
-.adm-page .arow .ops { align-items: center; gap: 4px; }
-.adm-page .arow .ops .menu { min-width: 236px; }
+.adm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
 
-/* 账号 sheet：原型 .acc-sheet 宽度与间距 */
-.adm-sheet { width: min(760px, calc(100vw - 48px)); }
-.adm-sheet .sheet-body { gap: 16px; padding-top: var(--sp-4); }
-.adm-sheet .lf .note { display: block; }
+.adm-head-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
 
+.adm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.adm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--bg-card-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-head-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.adm-search {
+  width: 240px;
+  padding: 0 10px;
+  min-height: 36px;
+  gap: 6px;
+}
+
+.adm-search-ic {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+  flex: none;
+}
+
+.adm-search input {
+  font-size: 13.5px;
+  padding: 6px 0;
+}
+
+.adm-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.adm-search-clear:hover {
+  color: var(--text-1);
+  background: var(--bg-card-sub);
+}
+
+.adm-search-clear .i {
+  width: 13px;
+  height: 13px;
+}
+
+/* Accounts & Tokens table */
+.adm-table-wrap {
+  width: 100%;
+  overflow: visible;
+}
+
+.adm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.adm-table thead th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 10px var(--sp-4);
+  background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.adm-table thead th:first-child,
+.adm-table tbody td:first-child {
+  padding-left: var(--sp-5);
+}
+
+.adm-table thead th:last-child,
+.adm-table tbody td:last-child {
+  padding-right: var(--sp-5);
+}
+
+.adm-table tbody td {
+  padding: 12px var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.adm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.adm-table tbody tr {
+  transition: background var(--dur-s) var(--ease-enter);
+}
+
+.adm-table tbody tr:hover {
+  background: color-mix(in srgb, var(--c-primary) 3%, transparent);
+}
+
+.adm-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.adm-nm {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.adm-nm-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.adm-nm-text {
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.adm-me {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--c-primary) 12%, transparent);
+  flex: none;
+}
+
+.adm-sub-login {
+  display: none;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.adm-login-txt {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.adm-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.adm-role .i {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-primary);
+}
+
+.adm-role.is-sys {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.adm-last {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.adm-col-ops {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.adm-ops {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.adm-menu-wrap .menu {
+  min-width: 232px;
+  text-align: left;
+}
+
+/* Loading skeleton & empty / error / auth states */
+.adm-skeleton {
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.adm-skel-row {
+  display: grid;
+  grid-template-columns: 2fr 1.2fr 1fr 1.4fr;
+  gap: var(--sp-4);
+  align-items: center;
+  padding: 6px 0;
+}
+
+.adm-skel-bar {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(
+    90deg,
+    var(--bg-card-sub) 25%,
+    color-mix(in srgb, var(--text-3) 12%, var(--bg-card-sub)) 50%,
+    var(--bg-card-sub) 75%
+  );
+  background-size: 200% 100%;
+  animation: adm-shimmer 1.4s ease-in-out infinite;
+}
+
+.adm-skel-w1 { width: 72%; }
+.adm-skel-w2 { width: 64%; }
+.adm-skel-w3 { width: 48%; }
+.adm-skel-w4 { width: 82%; }
+
+@keyframes adm-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.adm-state {
+  padding: 44px var(--sp-5);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.adm-state-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-card-sub);
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+
+.adm-state-ic .i {
+  width: 22px;
+  height: 22px;
+}
+
+.adm-state h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.adm-state p {
+  margin: 0;
+  max-width: 440px;
+}
+
+.adm-state-acts {
+  margin-top: var(--sp-2);
+}
+
+/* Manager blank-state permission card */
+.adm-blank {
+  padding: 44px var(--sp-5);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.adm-blank h2 {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.adm-blank p {
+  margin: 0;
+  max-width: 460px;
+}
+
+.adm-blank .adm-state-acts {
+  margin-top: var(--sp-3);
+}
+
+/* Secondary section: API tokens */
+.adm-tokens {
+  overflow: hidden;
+}
+
+.adm-tok-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.adm-tok-head-info {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.adm-tok-sub {
+  margin: 4px 0 0;
+}
+
+.adm-tok-plain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 12px var(--sp-5);
+  background: color-mix(in srgb, var(--c-sealed) 10%, var(--bg-card));
+  border-bottom: 1px solid color-mix(in srgb, var(--c-sealed) 28%, transparent);
+}
+
+.adm-tok-plain-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.adm-tok-plain-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.adm-tok-code {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  word-break: break-all;
+  user-select: all;
+}
+
+.adm-tok-plain-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.adm-tok-form {
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.adm-tok-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(140px, 0.7fr) minmax(0, 1.5fr);
+  gap: var(--sp-3);
+  align-items: start;
+}
+
+.adm-scopes-wrap {
+  gap: var(--sp-2);
+}
+
+.adm-scopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px var(--sp-4);
+  margin-top: 2px;
+}
+
+.adm-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-ctl);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.adm-scope-item:hover {
+  border-color: color-mix(in srgb, var(--c-primary) 35%, var(--line));
+}
+
+.adm-scope-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.adm-tok-form-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.adm-tok-loading,
+.adm-tok-empty {
+  padding: 20px var(--sp-5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.adm-tok-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.adm-scope-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.adm-scope-tag {
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-card-sub);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+/* Sheet & Modals */
+.adm-sheet {
+  width: min(720px, calc(100vw - 48px));
+}
+
+.adm-sheet .sheet-body {
+  gap: 16px;
+  padding-top: var(--sp-4);
+}
+
+.adm-sheet .lf .note {
+  display: block;
+}
+
+.adm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: color-mix(in srgb, var(--text-1) 36%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.adm-modal {
+  width: min(480px, 100%);
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-shadow);
+  overflow: hidden;
+}
+
+.adm-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.adm-modal-head h2 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 600;
+}
+
+.adm-modal-body {
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.adm-cons {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.adm-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--bg-card-sub);
+  border: 1px solid var(--line);
+}
+
+.adm-confirm-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.adm-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5);
+  border-top: 1px solid var(--line);
+  background: var(--bg-card-sub);
+}
+
+.adm-foot {
+  margin-top: 28px;
+  padding-bottom: 16px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+/* Responsive */
 @media (max-width: 900px) {
-  .adm-sheet { width: calc(100vw - 24px); }
+  .adm-sheet {
+    width: calc(100vw - 24px);
+  }
+  .adm-tok-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .adm-tok-ip-field {
+    grid-column: 1 / -1;
+  }
+  .adm-col-last,
+  .adm-col-tok-exp {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .adm-table-wrap {
+    overflow-x: auto;
+  }
+  .adm-col-login {
+    display: none;
+  }
+  .adm-sub-login {
+    display: block;
+  }
+  .adm-scopes {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .adm-head {
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .adm-head-right {
+    width: 100%;
+  }
+  .adm-search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+  .adm-tok-head,
+  .adm-tok-form,
+  .adm-tok-plain {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+  .adm-tok-grid {
+    grid-template-columns: 1fr;
+  }
+  .adm-col-role {
+    display: none;
+  }
+  .adm-table thead th,
+  .adm-table tbody td {
+    padding: 10px 8px;
+  }
+  .adm-table thead th:first-child,
+  .adm-table tbody td:first-child {
+    padding-left: var(--sp-3);
+  }
+  .adm-table thead th:last-child,
+  .adm-table tbody td:last-child {
+    padding-right: var(--sp-3);
+  }
+  .adm-person {
+    gap: 8px;
+  }
+  .adm-ops {
+    gap: 2px;
+  }
+  .adm-ops .btn-sm {
+    padding: 4px 8px;
+  }
 }

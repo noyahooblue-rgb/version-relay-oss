@@ -1,3 +1,6 @@
+// DEPRECATED (redesign v2): no longer loaded by any page; browse now runs
+// web/static/dist/browse.js built from web/src/browse. Kept only because
+// Atlas-owned static tests still read this file.
 
 // browse.js — browse page interactions (M5): in-page name filter,
 // create-folder dialog, and per-row delete with an undo toast.

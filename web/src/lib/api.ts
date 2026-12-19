@@ -9,10 +9,12 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(message: string, status: number, code: string) {
+  readonly body: unknown;
+  constructor(message: string, status: number, code: string, body: unknown = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -29,7 +31,7 @@ async function decode<T>(r: Response, fallback: string): Promise<T> {
   }
   if (!r.ok) {
     const e = (body ?? {}) as ErrorBody;
-    throw new ApiError(e.error || fallback + "（HTTP " + r.status + "）", r.status, e.code || "");
+    throw new ApiError(e.error || fallback + "（HTTP " + r.status + "）", r.status, e.code || "", body);
   }
   if (!parsed && r.status !== 204) {
     // A 200 that is not JSON (a login page, a proxy notice) is an
