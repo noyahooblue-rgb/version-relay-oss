@@ -1084,9 +1084,11 @@ function AdminApp({ csrf }: { csrf: string }) {
                       </td>
                       <td class="adm-col-tok-exp">
                         <div class="adm-last">
-                          {tk.expires_at && <span>到期 {fmtTime(tk.expires_at)}</span>}
+                          {fmtTime(tk.expires_at) && <span>到期 {fmtTime(tk.expires_at)}</span>}
                           <span class="muted">
-                            {tk.last_used_at ? "最近使用 " + fmtTime(tk.last_used_at) : "尚未使用"}
+                            {fmtTime(tk.last_used_at)
+                              ? "最近使用 " + fmtTime(tk.last_used_at)
+                              : "尚未使用"}
                           </span>
                         </div>
                       </td>

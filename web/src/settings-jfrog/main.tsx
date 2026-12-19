@@ -811,5 +811,6 @@ if (mount) {
     effectSentence: d.effect || "",
     cliLabel: d.cliLabel || "",
   };
+  mount.textContent = "";
   render(<JFrogSettingsApp cfg={cfg} />, mount);
 }

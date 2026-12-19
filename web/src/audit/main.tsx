@@ -373,8 +373,14 @@ function AuditApp({ csrf }: { csrf: string }) {
                     </tr>
                   );
                 }
-                const whoName = e.name || e.login || "";
-                const whoTip = [e.login, e.ip].filter(Boolean).join(" · ");
+                const blank = (s?: string) => {
+                  const v = (s || "").trim();
+                  return !v || v === "-" ? "" : v;
+                };
+                const whoName = blank(e.name) || blank(e.login);
+                const ipVal = blank(e.ip);
+                const objVal = blank(e.object);
+                const whoTip = [blank(e.login), ipVal].filter(Boolean).join(" · ");
                 const rTone = resultTone(e.result);
                 return (
                   <tr class="aud-trow" key={i}>
@@ -384,10 +390,10 @@ function AuditApp({ csrf }: { csrf: string }) {
                         <span class="who" title={whoTip || undefined}>{whoName}</span>
                       ) : ""}
                     </td>
-                    <td class="aud-col-ip mono" data-l="来源 IP">{e.ip || ""}</td>
-                    <td class="aud-col-act" data-l="动作">{e.action || ""}</td>
-                    <td class="aud-col-obj mono" data-l="对象" title={e.object || undefined}>{e.object || ""}</td>
-                    <td class="aud-col-res" data-l="结果" data-tone={rTone}>{e.result || ""}</td>
+                    <td class="aud-col-ip mono" data-l="来源 IP">{ipVal}</td>
+                    <td class="aud-col-act" data-l="动作">{blank(e.action)}</td>
+                    <td class="aud-col-obj mono" data-l="对象" title={objVal || undefined}>{objVal}</td>
+                    <td class="aud-col-res" data-l="结果" data-tone={rTone}>{blank(e.result)}</td>
                   </tr>
                 );
               })}
