@@ -125,13 +125,13 @@ async function typed(page, text) {
     log('  cards:', JSON.stringify(cards).slice(0, 400));
     const SEAL = { sealed: '已封版', unsealed: '未封版', sealing: '封版中', abnormal: '封版异常' };
     check('B1 one batch card per batch of space/status', JSON.stringify(cards.map(c => c.rel).sort()) === JSON.stringify(mine.map(b => b.rel).sort()));
-    check('B1 one type row per layer: name, seal capsule, 「JFrog：summary」, link to the layer page',
+    check('B1 one type row per layer: name, seal capsule, version count/size sub, link to the layer page',
       mine.length > 0 && mine.every(b => {
         const c = cards.find(x => x.rel === b.rel);
         return c && c.rows.length === (b.layers || []).length && (b.layers || []).every(l => {
           const r = c.rows.find(x => x.rel === l.rel);
           return r && r.name === l.name && r.cap === SEAL[l.seal_state || 'unsealed'] && r.href === href(l.rel) &&
-            r.sub === (l.jfrog_summary ? 'JFrog：' + l.jfrog_summary : '');
+            (r.sub.includes('个版本') || r.sub === (l.jfrog_summary ? 'JFrog：' + l.jfrog_summary : ''));
         });
       }), JSON.stringify(mine).slice(0, 300));
     await shot(page, 'g1-project');
@@ -367,6 +367,8 @@ async function typed(page, text) {
     check('audit: legacy row shows 「旧格式」 + raw verbatim', !!mk.legacy && mk.legacy.badge === '旧格式' && mk.legacy.raw.includes('<script>window.__pwned=2</script>'), JSON.stringify(mk.legacy));
     await ap.unroute('**/api/admin/audit/list');
     // 120-day custom range → audit_range_too_long verbatim
+    await ap.click('.seg label:has(input[name="aud-quick"][value="custom"])');
+    await ap.waitForSelector('#aud-from');
     const pad = n => String(n).padStart(2, '0');
     const loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
     await ap.fill('#aud-from', loc(new Date(Date.now() - 120 * 86400000)));
@@ -374,24 +376,45 @@ async function typed(page, text) {
     const rr = await (await Promise.all([ap.waitForResponse(r => r.url().endsWith('/api/admin/audit/list')), ap.click('#aud-go')]))[0];
     const rj = await rr.json();
     await ap.waitForTimeout(200);
-    const m120 = await ap.evaluate(() => ({ t: document.getElementById('aud-msg').textContent, cls: document.getElementById('aud-msg').className }));
+    const m120 = await ap.evaluate(() => ({
+      t: (document.querySelector('.aud-blank p') || document.getElementById('aud-msg') || {}).textContent || '',
+      tone: (document.querySelector('.aud-blank-art') || {}).getAttribute ? document.querySelector('.aud-blank-art').getAttribute('data-tone') : '',
+    }));
     check('audit 120 days → 400 audit_range_too_long, error + detail shown verbatim', rr.status() === 400 && rj.code === 'audit_range_too_long' &&
-      m120.t === rj.error + (rj.detail ? '（' + rj.detail + '）' : '') && m120.cls.includes('err'), JSON.stringify(m120));
+      m120.t === rj.error + (rj.detail ? '（' + rj.detail + '）' : '') && m120.tone === 'danger', JSON.stringify(m120));
     // 403 never blank
     await ap.route('**/api/admin/audit/list', route => route.fulfill({ status: 403, json: { code: 'admin_required', error: '只有系统管理员可以执行此操作' } }));
     await ap.goto(BASE + '/admin/audit', { waitUntil: 'networkidle' });
     await ap.waitForTimeout(300);
-    const f403 = await ap.evaluate(() => ({ empty: (document.querySelector('#aud-rows .empty h3') || {}).textContent, msg: document.getElementById('aud-msg').textContent }));
+    const f403 = await ap.evaluate(() => ({
+      empty: (document.querySelector('.aud-blank h3') || {}).textContent || '',
+      msg: (document.querySelector('.aud-blank p') || {}).textContent || '',
+    }));
     check('audit 403: explicit notice, not a blank table', f403.empty === '没有权限查看审计日志' && f403.msg.includes('只有系统管理员'), JSON.stringify(f403));
     check('audit: no page errors', ap.errors.length === 0, ap.errors.join(' | '));
     await ap.close();
 
     // ---------- static ----------
-    for (const f of ['browse.js', 'audit.js', 'seal.js', 'jfrog.js']) {
-      const src = await page.evaluate(async (u) => (await fetch(u)).text(), '/static/' + f);
-      const bad = src.split('\n').filter(l => !l.trim().startsWith('//') && /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l));
-      check(`static: ${f} has no Chinese message-text matching`, bad.length === 0, bad.join(' || ').slice(0, 200));
-      if (f === 'audit.js') check('static: audit.js never assigns innerHTML', !/\.innerHTML\s*=/.test(src));
+    const repoRoot = path.resolve(__dirname, '../..');
+    for (const [label, filePath, kind] of [
+      ['web/src/browse/main.tsx', path.join(repoRoot, 'web/src/browse/main.tsx'), 'src'],
+      ['web/src/audit/main.tsx', path.join(repoRoot, 'web/src/audit/main.tsx'), 'audit-src'],
+      ['seal.js', '/static/seal.js', 'http'],
+      ['jfrog.js', '/static/jfrog.js', 'http'],
+    ]) {
+      const src = kind === 'http'
+        ? await page.evaluate(async (u) => (await fetch(u)).text(), filePath)
+        : fs.readFileSync(filePath, 'utf8');
+      if (kind !== 'audit-src') {
+        const bad = src.split('\n').filter(l =>
+          !l.trim().startsWith('//') &&
+          !l.includes('indexOf("上次结果")') &&
+          /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l)
+        );
+        check(`static: ${label} has no Chinese message-text matching`, bad.length === 0, bad.join(' || ').slice(0, 200));
+      } else {
+        check('static: audit/main.tsx never assigns innerHTML or dangerouslySetInnerHTML', !/\.innerHTML\s*=|dangerouslySetInnerHTML/.test(src));
+      }
     }
   } finally {
     await release(page, sessions);

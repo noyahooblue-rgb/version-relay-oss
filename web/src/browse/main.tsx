@@ -599,7 +599,7 @@ function initAuthenticatedBrowse(): void {
     const latestVal = latest as JFrogLatestResp | null;
     if (lsVal && subEl) {
       const n = (lsVal.folders || []).length;
-      subEl.textContent = n + " 个版本" + (typeof lsVal.total_size === "number" ? "  " + C.fmtSize(lsVal.total_size) : "");
+      subEl.textContent = n + " 个版本" + (typeof lsVal.total_size === "number" ? " · " + C.fmtSize(lsVal.total_size) : "");
     }
     const st = lsVal?.state || l.seal_state || "unsealed";
     let html = rowSealCaps(st, legacyCount(l));

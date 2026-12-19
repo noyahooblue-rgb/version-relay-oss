@@ -200,8 +200,7 @@ function AuditApp({ csrf }: { csrf: string }) {
           <span class="aud-count" id="aud-count">{!data && loading ? "…" : total ? total : "空"}</span>
           <span class="aud-range-tag" id="aud-sum" aria-live="polite">
             {rangeLabel(applied, appliedQuick)}
-            {data ? " · 共 " + total + " 条" : ""}
-            {data && total > 0 ? "（第 " + page + " / " + pages + " 页）" : ""}
+            {data ? (total === 0 ? " · 没有匹配" : " · 共 " + total + " 条（第 " + page + " / " + pages + " 页）") : ""}
           </span>
         </div>
         <div class="seg aud-seg" role="radiogroup" aria-label="时间范围">

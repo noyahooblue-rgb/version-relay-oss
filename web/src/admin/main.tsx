@@ -121,6 +121,8 @@ function AdminApp({ csrf }: { csrf: string }) {
   const [reqErr, setReqErr] = useState<{ kind: "auth" | "forbidden" | "err"; title: string; detail: string } | null>(null);
   const [filter, setFilter] = useState("");
   const [openMenuLogin, setOpenMenuLogin] = useState<string | null>(null);
+  const openMenuLoginRef = useRef<string | null>(null);
+  openMenuLoginRef.current = openMenuLogin;
   const [unlockingLogin, setUnlockingLogin] = useState<string>("");
 
   // User create/edit sheet state
@@ -251,19 +253,30 @@ function AdminApp({ csrf }: { csrf: string }) {
     void loadTokens();
   }, [loadUsers, loadTokens]);
 
-  // Close row menus on outside click or Escape
+  // Close row menus on outside click or Escape — attached once on mount so
+  // rapid Enter -> Escape never races Preact's rAF-scheduled useEffect.
   useEffect(() => {
-    if (!openMenuLogin) return;
     const onDocClick = (ev: MouseEvent) => {
+      if (!openMenuLoginRef.current) return;
       const target = ev.target as HTMLElement | null;
       if (target && target.closest(".adm-menu-wrap")) return;
       setOpenMenuLogin(null);
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
-      const login = openMenuLogin;
+      const login = openMenuLoginRef.current;
+      if (!login) return;
+      openMenuLoginRef.current = null;
       setOpenMenuLogin(null);
       returnFocusRef.current = { login, sel: "[data-menu-btn]" };
+      const escLogin =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(login)
+          : login.replace(/["\\]/g, "\\$&");
+      const btn = document.querySelector<HTMLElement>(
+        `#admin-rows [data-login="${escLogin}"] [data-menu-btn]`,
+      );
+      if (btn) btn.focus();
       settleFocus();
       ev.stopPropagation();
     };
@@ -273,7 +286,7 @@ function AdminApp({ csrf }: { csrf: string }) {
       document.removeEventListener("click", onDocClick);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [openMenuLogin, settleFocus]);
+  }, [settleFocus]);
 
   // Escape for user create/edit sheet (when no shared .modal is open)
   useEffect(() => {

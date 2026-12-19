@@ -267,27 +267,29 @@ const vis = (el) => {
   await page.goto(BASE + '/settings/space', { waitUntil: 'networkidle' });
   await page.waitForTimeout(400);
   const space = await page.evaluate(() => ({
-    bar: !!document.querySelector('#space-bar[role="progressbar"]'),
     numbers: (document.getElementById('space-numbers') || {}).textContent || '',
-    alerts: !!document.getElementById('space-alerts'),
-    cleanup: !!document.getElementById('cleanup-sum'),
+    metrics: document.querySelectorAll('.sp-metrics .sp-metric').length,
+    batches: !!document.getElementById('batch-list'),
+    trash: !!document.getElementById('trash-table'),
+    barRole: (document.getElementById('space-bar') || {}).getAttribute ? document.getElementById('space-bar').getAttribute('role') : null,
   }));
-  check('FB-10 空间页： 用量进度条（progressbar）+ 数字区 + 告警区 + 清理汇总齐全',
-    space.bar && space.numbers.trim().length > 0 && space.alerts && space.cleanup, JSON.stringify(space).slice(0, 160));
+  check('FB-10 空间页： 用量数字区 + 四项指标 + 批次区 + 回收区齐全（设上限时带 meter）',
+    space.numbers.trim().length > 0 && space.metrics === 4 && space.batches && space.trash && (space.barRole === null || space.barRole === 'meter' || space.barRole === 'progressbar'),
+    JSON.stringify(space).slice(0, 180));
 
   // ---------- 审计页 /admin/audit ----------
   await page.goto(BASE + '/admin/audit', { waitUntil: 'networkidle' });
   await page.waitForTimeout(400);
   const audit = await page.evaluate(() => ({
     form: !!document.getElementById('aud-form'),
-    rows: !!document.getElementById('aud-rows'),
+    table: !!document.getElementById('aud-table') && (!!document.getElementById('aud-rows') || !!document.querySelector('#aud-table .aud-blank')),
     pager: !!document.getElementById('aud-pager'),
     msg: !!document.getElementById('aud-msg'),
     user: !!document.getElementById('aud-user'),
     action: !!document.getElementById('aud-action'),
   }));
-  check('FB-10 审计页： 筛选表单（用户/动作）+ 结果表 + 分页 + 消息区齐全',
-    audit.form && audit.rows && audit.pager && audit.msg && audit.user && audit.action, JSON.stringify(audit));
+  check('FB-10 审计页： 筛选表单（用户/动作）+ 结果表/空态 + 分页 + 消息区齐全',
+    audit.form && audit.table && audit.pager && audit.msg && audit.user && audit.action, JSON.stringify(audit));
 
   // ---------- 管理页 /admin/users ----------
   await page.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
