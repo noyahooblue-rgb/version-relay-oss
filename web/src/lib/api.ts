@@ -87,3 +87,32 @@ export function errorMessage(e: unknown): string {
 export function errorCode(e: unknown): string {
   return e instanceof ApiError ? e.code : "";
 }
+
+/**
+ * Multipart upload with progress (fetch has no upload progress).
+ * Same error contract as postForm: ApiError with the server's code.
+ * onProgress gets 0..1; abort() via the returned signal cancels.
+ */
+export function uploadWithProgress<T>(
+  url: string,
+  csrf: string,
+  form: FormData,
+  onProgress: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", url);
+    x.withCredentials = true;
+    x.setRequestHeader("X-CSRF-Token", liveCSRF(csrf));
+    x.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total); };
+    x.onerror = () => reject(new ApiError("网络中断，上传失败", 0, "network"));
+    x.onabort = () => reject(new ApiError("已取消上传", 0, "aborted"));
+    x.onload = () => {
+      const r = new Response(x.status === 204 ? null : x.responseText, { status: x.status });
+      decode<T>(r, "上传失败").then(resolve, reject);
+    };
+    signal?.addEventListener("abort", () => x.abort());
+    x.send(form);
+  });
+}
