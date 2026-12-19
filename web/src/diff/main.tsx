@@ -1169,7 +1169,7 @@ function DiffApp(props: AppProps) {
       )}
 
       {tab === "snapshots" && props.isAdmin && (
-        <details open class="card section df-fold" id="diff-admin-box">
+        <details class="card section df-fold" id="diff-admin-box">
           <summary>
             <span class="df-fold-title">
               <Icon name="shield" />

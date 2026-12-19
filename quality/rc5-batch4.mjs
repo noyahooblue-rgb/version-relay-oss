@@ -57,6 +57,7 @@ if (card) {
 
 // §4.3(1): the excluded-packages rule is a setting on the page.
 await page.goto(base + "/diff", { waitUntil: "networkidle" });
+await page.evaluate(() => { const d = document.querySelector("#diff-admin-box"); if (d) d.open = true; });
 const exclSel = "#inp-cfg-sqlexcl";
 const hasExcl = (await page.$(exclSel)) !== null;
 check(hasExcl, "SQL 清单排除包 setting on the page");
