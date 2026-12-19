@@ -236,10 +236,54 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	_ = s.tmpl.ExecuteTemplate(w, "login.html", loginData{Next: sanitizeNext(r.URL.Query().Get("next"))})
 }
 
-// sanitizeNext keeps post-login redirects on this site.
+// sanitizeNext keeps post-login redirects strictly on this site.
+// Only a single-leading-slash relative path is accepted; //, /\, backslashes,
+// control characters, percent-encoded bypasses (%2F%2F, %5C, multi-encoded
+// forms, malformed escapes), and scheme/host URLs fall back to /browse/.
 func sanitizeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		return "/browse/"
+	const fallback = "/browse/"
+	if next == "" || !strings.HasPrefix(next, "/") {
+		return fallback
+	}
+	check := func(s string) bool {
+		if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b < 0x20 || b == 0x7f || b == '\\' {
+				return false
+			}
+		}
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+			return false
+		}
+		if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+			return false
+		}
+		return true
+	}
+	if !check(next) {
+		return fallback
+	}
+	lower := strings.ToLower(next)
+	if strings.Contains(lower, "%2f%2f") || strings.Contains(lower, "%5c") {
+		return fallback
+	}
+	cur := next
+	for round := 0; round < 4; round++ {
+		dec, err := url.PathUnescape(cur)
+		if err != nil {
+			return fallback
+		}
+		if dec == cur {
+			break
+		}
+		if !check(dec) {
+			return fallback
+		}
+		cur = dec
 	}
 	return next
 }
