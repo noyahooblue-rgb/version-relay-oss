@@ -808,7 +808,7 @@ function initAuthenticatedBrowse(): void {
         if (isAuthError(e)) { notifyAuthExpired(); return; }
         const c = errorCode(e) || C.code(e);
         if (c === "batch_blocked") {
-          const blocked = (e instanceof ApiError ? [] : ((e as { body?: { blocked?: BatchBlockedItem[] } }).body?.blocked || []));
+          const blocked = (e instanceof ApiError ? (e.body as { blocked?: BatchBlockedItem[] } | null)?.blocked : undefined) ?? [];
           setOutcome(batchBlockedCard(blocked));
           return;
         }

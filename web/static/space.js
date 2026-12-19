@@ -1,3 +1,7 @@
+// DEPRECATED (redesign v2): no longer loaded by any page; /settings/space now
+// runs web/static/dist/space.js built from web/src/space. Kept only because
+// Atlas-owned static tests still read this file.
+
 // space.js — 空间管理 page (contract §5; 0.8.2 UI batch, page 3).
 //
 // Usage + limit, low-space / probe-failure hints driven by the

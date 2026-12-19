@@ -11,6 +11,7 @@ const pages = {
   share: "web/src/share/main.tsx",
   "settings-access": "web/src/settings-access/main.tsx",
   browse: "web/src/browse/main.tsx",
+  space: "web/src/space/main.tsx",
 };
 const check = process.argv.includes("--check");
 let stale = [];
