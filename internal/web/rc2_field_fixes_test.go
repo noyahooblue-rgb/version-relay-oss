@@ -80,7 +80,7 @@ func TestRC2Field_BookmarkTrailingSlashBrowseAndLatest(t *testing.T) {
 }
 
 // /settings/access must wire window.__VR_ACCESS__.csrf into VR.csrf
-// so /api/admin/access/get succeeds with 200 (not 403), and C.toast must receive
+// so /api/admin/access/get succeeds with 200 (not 403), and toast must receive
 // options objects rather than bare "ok"/"err" strings.
 func TestRC2Field_SettingsAccessCSRFAndToastOptions(t *testing.T) {
 	appJS, err := os.ReadFile("../../web/static/app.js")
@@ -90,14 +90,14 @@ func TestRC2Field_SettingsAccessCSRFAndToastOptions(t *testing.T) {
 	if !strings.Contains(string(appJS), "__VR_ACCESS__") {
 		t.Errorf("app.js VR.csrf does not read window.__VR_ACCESS__.csrf (causes /settings/access 403)")
 	}
-	badToast := regexp.MustCompile(`C\.toast\([^)]*,\s*["'](ok|err)["']\s*\)`)
-	for _, f := range []string{"../../web/static/settings-access.js", "../../web/static/pkgview.js"} {
+	badToast := regexp.MustCompile(`(?:C\.)?toast\([^)]*,\s*["'](ok|err)["']\s*\)`)
+	for _, f := range []string{"../../web/src/settings-access/main.tsx", "../../web/static/pkgview.js"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
 		}
 		if badToast.Match(b) {
-			t.Errorf("%s passes bare string ok/err to C.toast instead of options object", f)
+			t.Errorf("%s passes bare string ok/err to toast instead of options object", f)
 		}
 	}
 
