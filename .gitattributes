@@ -16,3 +16,11 @@ scripts/tests/*.py text eol=lf
 # release zip is packed on Linux, so the checkout itself must be CRLF.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# Go sources and the protected acceptance files stay LF on every
+# checkout (review r8ekyxs2 P2-2): with core.autocrlf=true on Windows,
+# gofmt -l flags every CRLF .go file and the acceptance SHA256SUMS
+# check reads "README.md\r". Content in the repository is already LF.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+acceptance/** text eol=lf

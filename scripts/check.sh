@@ -19,11 +19,18 @@ step() {
   fi
 }
 
-step "门禁自测" python3 -m unittest discover -s tools/tests -q
-step "公开内容门禁（IP/凭据/邮箱/工作流）" python3 tools/gate.py .
+# Windows Git Bash: "python3" may be the Microsoft Store stub that
+# only opens the store; fall back to "python" when python3 cannot run.
+PY=python3
+if ! python3 -c "" >/dev/null 2>&1; then
+  PY=python
+fi
+
+step "门禁自测" "$PY" -m unittest discover -s tools/tests -q
+step "公开内容门禁（IP/凭据/邮箱/工作流）" "$PY" tools/gate.py .
 # CI 里由 gate.yml 按 PR 合并提交的规则查身份，这里跳过（CHECK_SKIP_IDENTITY=1）。
 if [ "${CHECK_SKIP_IDENTITY:-0}" != "1" ]; then
-  step "提交身份为 noreply" python3 tools/check_identity.py .
+  step "提交身份为 noreply" "$PY" tools/check_identity.py .
 fi
 step "受保护验收测试未被改动" bash -c 'cd acceptance && sha256sum -c --quiet SHA256SUMS'
 step "go vet（linux）" go vet ./...
