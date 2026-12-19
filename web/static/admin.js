@@ -1,4 +1,8 @@
 
+// DEPRECATED (Redesign v2): /admin/users now loads /static/dist/admin.js
+// (built from web/src/admin/main.tsx). This legacy file stays on disk only
+// for pre-redesign static source tests (e.g. rc2_fixes_test.go).
+//
 // admin.js — 版本管理员 page (contract §7; M5 UI over the M2.5
 // admin APIs, aligned to prototype v2 at 0.8.2 UI group 2).
 //

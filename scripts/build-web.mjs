@@ -13,6 +13,7 @@ const pages = {
   browse: "web/src/browse/main.tsx",
   space: "web/src/space/main.tsx",
   audit: "web/src/audit/main.tsx",
+  admin: "web/src/admin/main.tsx",
 };
 const check = process.argv.includes("--check");
 let stale = [];
