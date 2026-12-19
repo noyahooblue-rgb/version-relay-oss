@@ -58,8 +58,12 @@ func TestRedesignV2DiffUI(t *testing.T) {
 	if m := hexRe.FindString(css); m != "" {
 		t.Fatalf("diff.css must use tokens.css vars only, found hardcoded color %q", m)
 	}
+	pxFontRe := regexp.MustCompile(`font-size:\s*\d`)
+	if m := pxFontRe.FindString(css); m != "" {
+		t.Fatalf("diff.css must use --fs-* tokens only, found %q", m)
+	}
 
-	// 3. Compiled bundle under 50KB with key structures and endpoints.
+	// 3. Compiled bundle under 50KB with key structures, postForm (no bad_response swallow), and endpoints.
 	jsRec := doAuthGET(t, srv, "/static/dist/diff.js", ck, "")
 	if jsRec.Code != http.StatusOK {
 		t.Fatalf("GET /static/dist/diff.js = %d", jsRec.Code)
@@ -70,6 +74,11 @@ func TestRedesignV2DiffUI(t *testing.T) {
 	}
 	for _, want := range []string{
 		`df-main`,
+		`diff-line`,
+		`bad_response`,
+		`撤销已上生产`,
+		`标为已上生产`,
+		`default_baseline_id`,
 		`/api/diff/report`,
 		`/api/diff/snapshots`,
 		`/api/diff/compare`,

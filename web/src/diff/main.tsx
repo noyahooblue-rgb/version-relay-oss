@@ -10,9 +10,10 @@
 //   cells, preserved rc5/rc6 SQL/hunk/sub-version filtering & migration retry.
 
 import { render } from "preact";
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
-import { errorMessage, getJSON, isAuthError, postJSON } from "../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { errorMessage, getJSON, isAuthError, postForm, postJSON } from "../lib/api";
 import { Icon } from "../lib/icons";
+import { toast } from "../lib/vr";
 import type {
   DiffCompareResp,
   DiffConfigResp,
@@ -28,14 +29,6 @@ import type {
 } from "./types";
 
 type TabName = "files" | "jars" | "sql" | "snapshots";
-
-type VRCBridge = {
-  toast?: (msg: string, opts?: { error?: boolean }) => void;
-};
-
-const toast = (msg: string, opts?: { error?: boolean }) => {
-  (window as unknown as { VRC?: VRCBridge }).VRC?.toast?.(msg, opts);
-};
 
 const SQL_TYPE_NAMES: Record<string, string> = {
   query: "查询",
@@ -225,6 +218,7 @@ function DiffApp(props: AppProps) {
 
   const [snapshots, setSnapshots] = useState<DiffSnapshot[]>([]);
   const [snapsLoading, setSnapsLoading] = useState(true);
+  const [snapsErr, setSnapsErr] = useState("");
   const [oldSnapId, setOldSnapId] = useState("");
   const [newSnapId, setNewSnapId] = useState("");
   const [manualMsg, setManualMsg] = useState("");
@@ -236,40 +230,57 @@ function DiffApp(props: AppProps) {
   const [baseFile, setBaseFile] = useState<File | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<{ err?: boolean; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Admin diff config fold
+  const [cfgLoaded, setCfgLoaded] = useState(false);
+  const [cfgLoadErr, setCfgLoadErr] = useState("");
   const [cfgPattern, setCfgPattern] = useState("");
   const [cfgPrefixes, setCfgPrefixes] = useState("");
-  const [cfgMaxGB, setCfgMaxGB] = useState("5");
-  const [cfgGrace, setCfgGrace] = useState("7");
+  const [cfgMaxGB, setCfgMaxGB] = useState("");
+  const [cfgGrace, setCfgGrace] = useState("");
   const [cfgSqlExcl, setCfgSqlExcl] = useState("");
   const [cfgBusy, setCfgBusy] = useState(false);
   const [cfgMsg, setCfgMsg] = useState<{ err?: boolean; text: string } | null>(null);
 
+  // Sequence & ref-backed re-entry locks
+  const reportSeqRef = useRef(0);
+  const comparingRef = useRef(false);
+  const prodBusyRef = useRef(false);
+  const uploadBusyRef = useRef(false);
+  const cfgBusyRef = useRef(false);
+
   const loadReport = useCallback(async (id: string) => {
     if (!id) return;
+    const mine = ++reportSeqRef.current;
     setReportLoading(true);
     setReportErr("");
     try {
       const d = await getJSON<DiffReportResp>("/api/diff/report?id=" + encodeURIComponent(id));
+      if (mine !== reportSeqRef.current) return;
       if (d.space) setSpace(d.space);
       setReport(d.report);
       setReportSqlAllowed(Boolean(d.can_sql));
       setRecycled(Boolean(d.snapshot_recycled));
       setLines(d.lines || []);
+      setReportErr("");
     } catch (e) {
+      if (mine !== reportSeqRef.current) return;
       if (isAuthError(e)) {
         setAuthExpired(true);
       } else {
         setReportErr(errorMessage(e) || "加载比对报告失败");
       }
     } finally {
-      setReportLoading(false);
+      if (mine === reportSeqRef.current) {
+        setReportLoading(false);
+      }
     }
   }, []);
 
   const loadSnapshots = useCallback(async () => {
     setSnapsLoading(true);
+    setSnapsErr("");
     try {
       const d = await getJSON<DiffSnapshotsResp>("/api/diff/snapshots");
       if (d.space) setSpace(d.space);
@@ -308,13 +319,44 @@ function DiffApp(props: AppProps) {
     } catch (e) {
       if (isAuthError(e)) {
         setAuthExpired(true);
+        setSnapsErr("登录会话已失效，请重新登录后查看快照。");
       } else {
-        toast(errorMessage(e) || "快照列表加载失败", { error: true });
+        const msg = errorMessage(e) || "快照列表加载失败";
+        setSnapsErr(msg);
+        toast(msg, { error: true });
       }
     } finally {
       setSnapsLoading(false);
     }
   }, [props.targetParam]);
+
+  const loadAdminConfig = useCallback(async () => {
+    if (!props.isAdmin) return;
+    setCfgLoadErr("");
+    try {
+      const d = await postJSON<DiffConfigResp>("/api/admin/diff/config/get", props.csrf, {});
+      if (d.config) {
+        setCfgPattern(d.config.version_pattern || "");
+        setCfgPrefixes((d.config.own_jar_prefixes || []).join(", "));
+        setCfgGrace(String(d.config.grace_days == null ? 7 : d.config.grace_days));
+        setCfgSqlExcl((d.config.sql_exclude_packages || []).join(", "));
+        const gb = Math.max(
+          1,
+          Math.round((d.config.max_space_bytes || 5368709120) / (1024 * 1024 * 1024)),
+        );
+        setCfgMaxGB(String(gb));
+      }
+      if (d.space) setSpace(d.space);
+      setCfgLoaded(true);
+    } catch (e) {
+      if (isAuthError(e)) {
+        setAuthExpired(true);
+        setCfgLoadErr("登录会话已失效，请重新登录后加载比对规则。");
+      } else {
+        setCfgLoadErr(errorMessage(e) || "比对规则加载失败，加载完成前暂不能保存。");
+      }
+    }
+  }, [props.isAdmin, props.csrf]);
 
   useEffect(() => {
     void loadSnapshots();
@@ -326,26 +368,8 @@ function DiffApp(props: AppProps) {
   }, [loadSnapshots, loadReport, props.initialReportId, props.targetParam]);
 
   useEffect(() => {
-    if (!props.isAdmin) return;
-    void postJSON<DiffConfigResp>("/api/admin/diff/config/get", props.csrf, {})
-      .then((d) => {
-        if (d.config) {
-          setCfgPattern(d.config.version_pattern || "");
-          setCfgPrefixes((d.config.own_jar_prefixes || []).join(", "));
-          setCfgGrace(String(d.config.grace_days == null ? 7 : d.config.grace_days));
-          setCfgSqlExcl((d.config.sql_exclude_packages || []).join(", "));
-          const gb = Math.max(
-            1,
-            Math.round((d.config.max_space_bytes || 5368709120) / (1024 * 1024 * 1024)),
-          );
-          setCfgMaxGB(String(gb));
-        }
-        if (d.space) setSpace(d.space);
-      })
-      .catch(() => {
-        // silent on background config load
-      });
-  }, [props.isAdmin, props.csrf]);
+    void loadAdminConfig();
+  }, [loadAdminConfig]);
 
   // Wire server-rendered migration retry button if present
   useEffect(() => {
@@ -409,7 +433,8 @@ function DiffApp(props: AppProps) {
   };
 
   const runCompare = async () => {
-    if (!oldSnapId || !newSnapId || comparing) return;
+    if (!oldSnapId || !newSnapId || comparingRef.current) return;
+    comparingRef.current = true;
     setComparing(true);
     setManualMsg("正在比对…");
     try {
@@ -417,6 +442,9 @@ function DiffApp(props: AppProps) {
         old_id: oldSnapId,
         new_id: newSnapId,
       });
+      ++reportSeqRef.current;
+      setReportErr("");
+      setReportLoading(false);
       setManualMsg("比对完成");
       setReportId(d.report_id);
       window.history.replaceState(null, "", "/diff/" + encodeURIComponent(d.report_id));
@@ -426,15 +454,21 @@ function DiffApp(props: AppProps) {
       setRecycled(false);
       setTab("files");
     } catch (e) {
-      if (isAuthError(e)) setAuthExpired(true);
-      else setManualMsg(errorMessage(e) || "比对失败");
+      if (isAuthError(e)) {
+        setAuthExpired(true);
+        setManualMsg("");
+      } else {
+        setManualMsg(errorMessage(e) || "比对失败");
+      }
     } finally {
+      comparingRef.current = false;
       setComparing(false);
     }
   };
 
   const toggleProduction = async (s: DiffSnapshot, nextProd: boolean) => {
-    if (prodBusyId) return;
+    if (prodBusyRef.current) return;
+    prodBusyRef.current = true;
     setProdBusyId(s.id);
     try {
       await postJSON("/api/diff/production", props.csrf, {
@@ -447,50 +481,50 @@ function DiffApp(props: AppProps) {
       if (isAuthError(e)) setAuthExpired(true);
       else toast(errorMessage(e) || "操作失败", { error: true });
     } finally {
+      prodBusyRef.current = false;
       setProdBusyId("");
     }
   };
 
   const handleUploadBaseline = async (ev: Event) => {
     ev.preventDefault();
+    if (uploadBusyRef.current) return;
     const rel = baseRel.trim();
     if (!rel || !baseFile) {
       setUploadMsg({ err: true, text: "请填写版本路径并选择 ZIP 文件。" });
       return;
     }
+    uploadBusyRef.current = true;
     setUploadBusy(true);
     setUploadMsg({ text: "正在上传并建快照…" });
     try {
       const fd = new FormData();
       fd.append("version_rel", rel);
       fd.append("file", baseFile);
-      const r = await fetch("/api/diff/baseline-upload", {
-        method: "POST",
-        headers: { "X-CSRF-Token": props.csrf },
-        body: fd,
-      });
-      const d = (await r.json().catch(() => ({}))) as { error?: string };
-      if (!r.ok) {
-        if (r.status === 401) {
-          setAuthExpired(true);
-          return;
-        }
-        throw new Error(d.error || `上传失败 (${r.status})`);
-      }
+      await postForm<unknown>("/api/diff/baseline-upload", props.csrf, fd);
       setUploadMsg({ text: "基线快照已创建" });
       setBaseRel("");
       setBaseFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       toast("基线快照已创建");
       await loadSnapshots();
     } catch (e) {
-      setUploadMsg({ err: true, text: errorMessage(e) || "上传失败" });
+      if (isAuthError(e)) {
+        setAuthExpired(true);
+        setUploadMsg(null);
+      } else {
+        setUploadMsg({ err: true, text: errorMessage(e) || "上传失败" });
+      }
     } finally {
+      uploadBusyRef.current = false;
       setUploadBusy(false);
     }
   };
 
   const handleSaveConfig = async (ev: Event) => {
     ev.preventDefault();
+    if (!cfgLoaded || cfgBusyRef.current) return;
+    cfgBusyRef.current = true;
     setCfgBusy(true);
     setCfgMsg(null);
     const prefixes = cfgPrefixes
@@ -519,6 +553,7 @@ function DiffApp(props: AppProps) {
       if (isAuthError(e)) setAuthExpired(true);
       else setCfgMsg({ err: true, text: errorMessage(e) || "保存失败" });
     } finally {
+      cfgBusyRef.current = false;
       setCfgBusy(false);
     }
   };
@@ -932,7 +967,7 @@ function DiffApp(props: AppProps) {
 
                 <button
                   type="button"
-                  class="btn btn-primary df-compare-btn"
+                  class={"btn df-compare-btn " + (authExpired ? "" : "btn-primary")}
                   id="btn-run-compare"
                   disabled={comparing || !oldSnapId || !newSnapId}
                   onClick={() => void runCompare()}
@@ -960,6 +995,23 @@ function DiffApp(props: AppProps) {
             <div id="diff-snapshots-list">
               {snapsLoading ? (
                 <div class="df-empty muted t13">正在加载快照列表…</div>
+              ) : snapsErr ? (
+                <div class="df-empty" role="alert">
+                  <div class="df-empty-ic">
+                    <Icon name="alert" />
+                  </div>
+                  <h3>加载快照失败</h3>
+                  <p class="muted t13">{snapsErr}</p>
+                  {!authExpired && (
+                    <button
+                      type="button"
+                      class="btn btn-tinted btn-sm"
+                      onClick={() => void loadSnapshots()}
+                    >
+                      重试
+                    </button>
+                  )}
+                </div>
               ) : !snapshots.length ? (
                 <div class="df-empty">
                   <div class="df-empty-ic">
@@ -1083,6 +1135,7 @@ function DiffApp(props: AppProps) {
                 旧包 ZIP
                 <span class="field df-file-field">
                   <input
+                    ref={fileInputRef}
                     type="file"
                     id="inp-base-file"
                     accept=".zip"
@@ -1126,6 +1179,20 @@ function DiffApp(props: AppProps) {
             <Icon name="chevron" class="df-fold-chev" />
           </summary>
           <form class="df-fold-body" onSubmit={handleSaveConfig}>
+            {cfgLoadErr && (
+              <div class="df-cfg-err" role="alert">
+                <span class="msg err">{cfgLoadErr}</span>
+                {!authExpired && (
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    onClick={() => void loadAdminConfig()}
+                  >
+                    重新加载
+                  </button>
+                )}
+              </div>
+            )}
             <label class="lf">
               版本名解析正则（只解析不校验，未匹配标「未识别版本」）
               <span class="field">
@@ -1203,9 +1270,9 @@ function DiffApp(props: AppProps) {
                 type="submit"
                 class="btn btn-tinted"
                 id="btn-save-diff-cfg"
-                disabled={cfgBusy}
+                disabled={!cfgLoaded || cfgBusy}
               >
-                {cfgBusy ? "保存中…" : "保存规则"}
+                {cfgBusy ? "保存中…" : cfgLoaded ? "保存规则" : "加载中…"}
               </button>
               {cfgMsg && (
                 <span
