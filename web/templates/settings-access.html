@@ -2,34 +2,46 @@
 <html lang="zh-CN">
 <head>
 {{template "head" "开放范围与功能开关"}}
-<link rel="stylesheet" href="/static/settings.css">
+<link rel="stylesheet" href="/static/settings-access.css">
 </head>
 <body>
 {{template "topbar" .}}
-<main class="page">
-  <div class="container">
-    <div class="page-head">
-      <div class="grow">
-        <h1>开放范围与功能开关</h1>
-        <p class="muted t13">配置 0.9 新功能的免登录 / 需登录两档访问范围、开发网段免登只读名单，以及各功能独立开关。</p>
-      </div>
-    </div>
+<main class="container">
+  <nav class="crumbs" aria-label="路径">
+    <a href="/browse/">存储根</a><span class="sep"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></span><span aria-current="page">开放范围与功能开关</span>
+  </nav>
 
-    {{if not .IsAdmin}}
-    <section class="card group section">
-      <div class="grow-row">
-        <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
-        <span class="grow"><span class="semibold">仅系统管理员可管理</span><br><span class="muted t13">当前账号为版本管理员，无权查看或修改开放范围与开发网段配置。</span></span>
-      </div>
-    </section>
-    {{else}}
-    <div id="access-app" data-csrf="{{.CSRFToken}}">
-      <noscript><p class="msg err">本页需要启用 JavaScript。</p></noscript>
+  <div class="page-head section">
+    <div class="tile tile-lg tile-solid" data-tone="primary" aria-hidden="true">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 3.5l7 3.5v5c0 4.5-3 7.5-7 8.5-4-1-7-4-7-8.5V7l7-3.5z"/></svg>
     </div>
-    {{end}}
-
-    <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 开放范围与功能开关 · 仅系统管理员可修改，修改会记入审计日志</footer>
+    <div class="grow">
+      <h1>开放范围与功能开关</h1>
+      <p class="meta">配置包内只读功能的免登录与需登录两档访问范围、开发网段免登名单及功能开关</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/browse/">返回版本库</a>
+    </div>
   </div>
+
+  {{if not .IsAdmin}}
+  <section class="card ac-main">
+    <div class="ac-blank">
+      <span class="ac-blank-art" data-tone="idle" aria-hidden="true">
+        <svg class="i" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 18 20.5H6A1.5 1.5 0 0 1 4.5 19v-6.5A1.5 1.5 0 0 1 6 11z"/></svg>
+      </span>
+      <h3>仅系统管理员可管理</h3>
+      <p>当前账号为版本管理员，无权查看或修改开放范围与开发网段配置。</p>
+      <div class="ac-blank-acts">
+        <a class="btn btn-sm" href="/browse/">返回版本库</a>
+      </div>
+    </div>
+  </section>
+  {{else}}
+  <div id="access-app" data-csrf="{{.CSRFToken}}">
+    <noscript><p class="msg err">本页需要启用 JavaScript。</p></noscript>
+  </div>
+  {{end}}
 </main>
 <script>window.__VR_ACCESS__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}} };</script>
 <script src="/static/app.js"></script>

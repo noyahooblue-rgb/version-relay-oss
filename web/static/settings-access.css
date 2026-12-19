@@ -1,0 +1,215 @@
+/* Access scope & feature switches (redesign v2 visual pass).
+   Follows docs/design-system.md and mirrors share.css:
+   - One primary working surface (.ac-main): header with summary + dirty
+     indicator + Reset / single primary Save, followed by feature switches
+     and the developer subnet allowlist.
+   - Collapsible security note (.ac-sec) below.
+   - Token-only colors from tokens.css (zero hardcoded hex values). */
+
+.ac-main { overflow: hidden; margin-top: var(--sp-6); }
+
+/* ---------- workspace header ---------- */
+.ac-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+}
+.ac-head-info { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.ac-summary { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); font-variant-numeric: tabular-nums; }
+.ac-dirty {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
+  border-radius: var(--r-pill); font-size: var(--fs-12); font-weight: var(--fw-semibold);
+  color: var(--ink-pending); background: color-mix(in srgb, var(--c-pending) 14%, transparent);
+}
+.ac-dirty::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c-pending); }
+.ac-head-acts { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- 401 auth-expired inline banner ---------- */
+.ac-auth-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 20px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--c-danger) 8%, var(--bg-card));
+  color: var(--ink-danger); font-size: var(--fs-13);
+}
+.ac-auth-bar-msg { display: flex; align-items: center; gap: 8px; font-weight: var(--fw-medium); }
+
+/* ---------- section headings inside the workspace ---------- */
+.ac-sec-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 14px 20px 10px; background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+}
+.ac-sec-head-top { border-top: 1px solid var(--line); }
+.ac-sec-title-wrap { display: flex; align-items: center; gap: 8px; }
+.ac-sec-title { font-size: var(--fs-13); font-weight: var(--fw-semibold); color: var(--text-1); }
+.ac-sec-desc { font-size: var(--fs-12); color: var(--text-2); }
+.ac-count {
+  min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); display: inline-grid; place-items: center;
+  font-size: var(--fs-12); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
+  color: var(--ink-idle); background: color-mix(in srgb, var(--c-idle) 16%, transparent);
+}
+
+/* ---------- feature switch rows ---------- */
+.ac-feat-row {
+  display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+  border-bottom: 1px solid var(--line); min-height: 64px;
+  transition: background var(--dur-micro) var(--ease-enter);
+}
+.ac-feat-row:last-child { border-bottom: 0; }
+.ac-feat-row:hover { background: var(--bg-hover); }
+.ac-feat-row[data-enabled="0"] .ac-ficon { --_c: var(--c-idle); opacity: .7; }
+.ac-feat-row[data-enabled="0"] .ac-fname { color: var(--text-2); }
+
+.ac-ficon {
+  --_c: var(--c-primary); flex: none; width: 32px; height: 32px; border-radius: 9px;
+  display: grid; place-items: center;
+  color: var(--_c); background: color-mix(in srgb, var(--_c) 12%, transparent);
+  transition: color var(--dur-s) var(--ease-enter), background var(--dur-s) var(--ease-enter), opacity var(--dur-s) var(--ease-enter);
+}
+.ac-ficon .i { width: 18px; height: 18px; }
+.ac-ficon[data-tone="sealed"] { --_c: var(--c-sealed); }
+.ac-ficon[data-tone="uploaded"] { --_c: var(--c-uploaded); }
+.ac-ficon[data-tone="feature"] { --_c: var(--c-kind-feature); }
+.ac-ficon[data-tone="pending"] { --_c: var(--c-pending); }
+
+.ac-ftext { flex: 1 1 auto; min-width: 0; }
+.ac-fname { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); line-height: 1.35; }
+.ac-fdesc { font-size: var(--fs-13); color: var(--text-2); margin-top: 2px; line-height: 1.45; }
+
+.ac-fcontrols { display: flex; align-items: center; gap: 14px; flex: none; }
+
+/* Apple-style pill toggle switch (role="switch") */
+.ac-switch {
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  cursor: pointer; user-select: none; flex: none;
+}
+.ac-switch input {
+  position: absolute; opacity: 0; width: 40px; height: 24px; margin: 0; cursor: pointer;
+}
+.ac-switch-track {
+  position: relative; width: 40px; height: 24px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--c-idle) 32%, transparent);
+  transition: background var(--dur-s) var(--ease-enter);
+  flex: none;
+}
+.ac-switch-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--on-accent);
+  box-shadow: var(--shadow-card);
+  transition: transform var(--dur-s) var(--ease-move);
+}
+.ac-switch input:checked + .ac-switch-track { background: var(--c-sealed); }
+.ac-switch input:checked + .ac-switch-track::after { transform: translateX(16px); }
+.ac-switch input:focus-visible + .ac-switch-track { box-shadow: var(--focus-ring); }
+.ac-switch-lbl { font-size: var(--fs-13); color: var(--text-2); white-space: nowrap; min-width: 28px; }
+.ac-switch input:checked ~ .ac-switch-lbl { color: var(--text-1); font-weight: var(--fw-medium); }
+
+/* Segmented scope control (reuses .seg from app.css) */
+.ac-seg { flex: none; transition: opacity var(--dur-s) var(--ease-enter); }
+.ac-seg label { height: 32px; padding: 0 12px; white-space: nowrap; }
+.ac-seg[data-disabled="1"] { opacity: .48; pointer-events: none; }
+
+/* ---------- CIDR allowlist section ---------- */
+.ac-cidr-panel { padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
+.ac-cidr-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ac-cidr-field { flex: 1 1 280px; height: 40px; gap: 8px; }
+.ac-cidr-field .i { flex: none; color: var(--text-2); }
+.ac-cidr-field .suffix { font-size: var(--fs-12); padding-left: 8px; border-left: 1px solid var(--line); }
+.ac-cidr-preview { margin-top: 8px; font-size: var(--fs-13); color: var(--text-2); min-height: 20px; font-variant-numeric: tabular-nums; }
+.ac-cidr-preview[data-tone="ok"] { color: var(--ink-sealed); }
+.ac-cidr-preview[data-tone="err"] { color: var(--ink-danger); }
+
+/* CIDR table (matches share.css .sh-table) */
+.ac-table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
+.ac-table th {
+  text-align: left; font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
+  padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.ac-table th:first-child, .ac-table td:first-child { padding-left: 20px; }
+.ac-table th:last-child, .ac-table td:last-child { padding-right: 16px; }
+.ac-table td { padding: 0 12px; height: 52px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.ac-table tbody tr:last-child td { border-bottom: 0; }
+.ac-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--fs-13); }
+.ac-row { transition: background var(--dur-micro) var(--ease-enter); }
+.ac-row:hover { background: var(--bg-hover); }
+.ac-cidr-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ac-cidr-code { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text-1); font-size: var(--fs-15); }
+.ac-cidr-sub { display: none; font-size: var(--fs-12); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ac-cidr-range { font-family: var(--font-mono); font-size: var(--fs-13); color: var(--text-2); }
+.ac-col-act { width: 1%; white-space: nowrap; text-align: right; }
+@media (hover: hover) {
+  .ac-row .ac-del { opacity: .55; transition: opacity var(--dur-micro) var(--ease-enter); }
+  .ac-row:hover .ac-del, .ac-row:focus-within .ac-del { opacity: 1; }
+}
+
+/* ---------- empty / error / loading states ---------- */
+.ac-blank {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+  padding: 48px 24px; width: 100%; color: var(--text-2); font-size: var(--fs-13);
+}
+.ac-blank-compact { padding: 32px 24px; }
+.ac-blank h3 { font-size: var(--fs-17); font-weight: var(--fw-semibold); color: var(--text-1); margin-top: 6px; }
+.ac-blank p { max-width: 420px; }
+.ac-blank-art {
+  --_c: var(--c-primary); width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center;
+  color: var(--_c); background: color-mix(in srgb, var(--_c) 11%, transparent);
+}
+.ac-blank-art[data-tone="danger"] { --_c: var(--c-danger); }
+.ac-blank-art[data-tone="idle"] { --_c: var(--c-idle); }
+.ac-blank-art .i { width: 26px; height: 26px; }
+.ac-blank-acts { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
+
+.ac-skeleton { padding: 18px 20px; display: grid; gap: 14px; }
+.ac-skeleton i { display: block; height: 22px; border-radius: 6px; background: var(--bg-card-sub); }
+.ac-skeleton i:nth-child(2) { width: 85%; }
+.ac-skeleton i:nth-child(3) { width: 70%; }
+.ac-skeleton i:nth-child(4) { width: 60%; }
+
+/* ---------- collapsible security explanation (mirrors share.css .sh-trash) ---------- */
+.ac-sec { overflow: hidden; }
+.ac-sec-toggle {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 20px;
+  border: 0; background: transparent; font: inherit; color: var(--text-1);
+  text-align: left; cursor: pointer; transition: background var(--dur-micro) var(--ease-enter);
+}
+.ac-sec-toggle:hover { background: var(--bg-hover); }
+.ac-sec-toggle:focus-visible { box-shadow: inset var(--focus-ring); }
+.ac-chev { color: var(--text-2); flex: none; transition: transform var(--dur-s) var(--ease-move); }
+.ac-sec[data-open="1"] .ac-chev { transform: rotate(90deg); }
+.ac-sec-toggle-title { font-weight: var(--fw-semibold); flex: none; }
+.ac-sec-toggle-hint { color: var(--text-2); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-sec-body {
+  padding: 14px 20px 16px; border-top: 1px solid var(--line);
+  font-size: var(--fs-13); color: var(--text-2); line-height: 1.65;
+  display: grid; gap: 6px;
+}
+.ac-sec-body b { color: var(--text-1); font-weight: var(--fw-semibold); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 720px) {
+  .ac-feat-row { flex-wrap: wrap; row-gap: 10px; }
+  .ac-fcontrols { width: 100%; justify-content: space-between; padding-left: 46px; }
+  .ac-col-range { display: none; }
+  .ac-cidr-sub { display: block; }
+  .ac-sec-toggle-hint { display: none; }
+}
+
+@media (max-width: 520px) {
+  .page-head .tile { display: none; }
+  .page-head { flex-wrap: wrap; row-gap: 8px; }
+  .page-head .actions .btn { height: var(--ctl-h-sm); font-size: var(--fs-13); padding: 0 10px; }
+  .ac-head { padding: 12px 14px; }
+  .ac-head-acts { width: 100%; }
+  .ac-head-acts .btn { flex: 1; }
+  .ac-sec-head { padding: 12px 14px 10px; }
+  .ac-feat-row { padding: 12px 14px; }
+  .ac-fcontrols { padding-left: 0; flex-wrap: wrap; gap: 10px; }
+  .ac-seg { width: 100%; }
+  .ac-seg label { flex: 1; justify-content: center; padding: 0 8px; font-size: var(--fs-12); }
+  .ac-cidr-panel { padding: 12px 14px; }
+  .ac-cidr-form .btn { width: 100%; }
+  .ac-table th:first-child, .ac-table td:first-child { padding-left: 14px; }
+  .ac-table td { height: 56px; }
+  .ac-col-count { display: none; }
+  .ac-sec-toggle { padding: 12px 14px; }
+  .ac-sec-body { padding: 12px 14px; }
+}
