@@ -182,6 +182,9 @@ func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePrev
 	resealNote := ""
 	if layer, ok := seal.GoverningLayer(rel); ok && isDir && typ == "版本文件夹" && s.sealedOneStep(layer) {
 		resealNote = resealNoteText
+		if lr := s.seals.LayerRecordOf(layer); lr != nil && len(lr.Folders) == 1 && lr.Folders[0].Name == baseName(rel) {
+			resealNote = resealLastNoteText
+		}
 	}
 	return deletePreview{
 		ResealNote:         resealNote,
@@ -268,4 +271,8 @@ func (s *Server) sealedOneStep(layer string) bool {
 }
 
 // resealNoteText is the dialog line for a one-step sealed delete.
+// resealLastNoteText replaces it when the folder is the layer's last
+// version: there is nothing left to reseal.
+const resealLastNoteText = "所在类型层已封版，这是本层最后一个版本：删除会自动完成「解封 → 移入回收区」，之后本层没有版本，回到未封版状态（不再重新封版）；任何一步失败都会把版本放回原位。"
+
 const resealNoteText = "所在类型层已封版：删除会自动完成「解封 → 移入回收区 → 重新封版」，重新封版时会再校验其余版本没有变化；任何一步失败都会把版本放回原位。"

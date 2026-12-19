@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"version-relay/internal/hashcache"
+	"version-relay/internal/users"
 )
 
 func b5Store(t *testing.T, withCache bool) (*Store, string, int) {
@@ -140,5 +141,44 @@ func TestRedesignB5ParallelRecheckReadsAndCatches(t *testing.T) {
 	err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.0.0", "V1.3.0"})
 	if !errors.Is(err, ErrSealAbnormal) {
 		t.Fatalf("recheck after change: %v, want ErrSealAbnormal", err)
+	}
+}
+
+// Batch 4 review P1-1: closing the delete window of the last version.
+func TestRedesignB4RevReleaseEmptyAfterDelete(t *testing.T) {
+	for _, tamper := range []bool{false, true} {
+		ss, root := newLayerStore(t)
+		writeFile(t, root, testLayer+"/V1.0.0/a.jar", "only")
+		writeFile(t, root, testLayer+"/note.txt", "root")
+		if _, _, err := ss.SealLayer(testLayer, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		op := users.Operator{Login: "alice"}
+		if err := ss.ReleaseEmptyAfterDelete(testLayer, op); err == nil {
+			t.Fatal("a sealed layer has no delete window to close")
+		}
+		if err := ss.UnsealLayerMode(testLayer, op, UnsealDelete, "V1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ss.ReleaseEmptyAfterDelete(testLayer, op); err == nil {
+			t.Fatal("the version is still there")
+		}
+		if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(testLayer+"/V1.0.0"))); err != nil {
+			t.Fatal(err)
+		}
+		if tamper {
+			writeFile(t, root, testLayer+"/note.txt", "changed")
+		}
+		err := ss.ReleaseEmptyAfterDelete(testLayer, op)
+		lr := ss.LayerRecordOf(testLayer)
+		if tamper {
+			if err == nil || lr.Guard == nil {
+				t.Fatalf("a changed layer root must keep the window: %v %+v", err, lr)
+			}
+			continue
+		}
+		if err != nil || lr.State != StateUnsealed || lr.Guard != nil {
+			t.Fatalf("release: %v %+v", err, lr)
+		}
 	}
 }

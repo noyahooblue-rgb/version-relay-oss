@@ -1281,6 +1281,11 @@
     });
   }
   function deleteVersionFolder(btn, name) {
+    var busyToast = null;
+    function endBusyToast() {
+      if (busyToast) busyToast();
+      busyToast = null;
+    }
     var path = layer + "/" + name;
     api("/api/delete/prepare", { path: path }).then(function (prep) {
       var blockers = C.blockerItems(prep && ((prep.preview && prep.preview.blockers) || prep.blockers));
@@ -1332,14 +1337,17 @@
     }).then(function (resp) {
       if (!resp || !resp.task_id) return resp;
       // Redesign v2 D7: sealed layer — wait for 解封 → 回收区 → 重新封版.
-      C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle" });
+      // Stays until the task ends (batch 4 review P2-3).
+      busyToast = C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle", ms: 600000 });
       return C.waitSealTask(resp.task_id);
     }).then(function (resp) {
+      endBusyToast();
       if (!resp) return;
       C.toast("已移入回收区：" + name + (J.me ? " · 由 " + J.me + " 删除" : ""), { icon: "trash", tone: "idle" });
       // Hero counts, the manifest view and the cards all change.
       setTimeout(function () { window.location.reload(); }, 600);
     }).catch(function (e) {
+      endBusyToast();
       if (sessionExpired(e)) return;
       if (C.isDeleteRefusal(e) || code(e) === "sealed") {
         showBlocked(name, [{ code: code(e) === "sealed" ? "sealed" : "delete_blocked", text: e.message }], btn);

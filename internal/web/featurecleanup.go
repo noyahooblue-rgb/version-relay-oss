@@ -461,6 +461,11 @@ func (s *Server) resealAfterCleanup(layer string, op users.Operator, wasSealed b
 	if err == nil {
 		s.warmSealedLayerPkgIndexes(layer)
 	}
+	if errors.Is(err, seal.ErrNoVersionFolders) {
+		// The last version left (redesign v2 batch 4 review P1-1):
+		// nothing to reseal, the layer goes back to plain unsealed.
+		return s.seals.ReleaseEmptyAfterDelete(layer, op)
+	}
 	return err
 }
 
@@ -571,10 +576,12 @@ func (s *Server) recoverFeatureCleanups() {
 		if j.WasSealed && lr != nil && lr.Guard != nil && lr.Guard.Mode == seal.UnsealDelete && lr.Guard.Target == j.Folder {
 			if lr.State == seal.StateAbnormal {
 				detail += "；类型层处于“需要处理”，须系统管理员核对后清除"
-			} else if _, _, serr := s.seals.SealLayerBy(j.Layer, users.Operator{Login: "system"}, nil); serr != nil {
+			} else if serr := s.resealAfterCleanup(j.Layer, users.Operator{Login: "system"}, true); serr != nil {
 				detail += "；重封失败：" + s.sanitizePublic(serr.Error()) + "，须系统管理员处理"
-			} else {
+			} else if now := s.seals.LayerRecordOf(j.Layer); now != nil && now.State == seal.StateSealed {
 				detail += "；类型层已重封"
+			} else {
+				detail += "；本层已无版本，回到未封版"
 			}
 		} else {
 			detail += "；类型层状态 " + layerStateText(lr) + "，无需重封"

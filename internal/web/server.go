@@ -1654,7 +1654,7 @@ func (r *zipSrcReader) Read(p []byte) (int, error) {
 // zipEntryOpen opens one file entry while streaming a zip. It is a
 // package-level seam so tests can inject an os.Open failure mid-stream
 // (T15); production code always gets os.Open.
-var zipEntryOpen = os.Open
+var zipEntryOpen = fsopen.Open
 
 // handleManifest serves the sha256sum-compatible manifest for a directory
 // (§3.3). For a sealed version directory it serves the stored manifest

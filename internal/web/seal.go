@@ -999,6 +999,21 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseOp()
+	// Redesign v2 batch 4 review P1-2: the delete holds an op over the
+	// version in the shared op registry for the whole request, so it
+	// excludes (and is excluded by) seal / unseal / one-step delete /
+	// cleanup ops over its layer. Without it a second delete could run
+	// inside the delete window a one-step delete had opened.
+	releaseVerOp, ok := s.beginLayerOp(w, rel, "删除版本")
+	if !ok {
+		return
+	}
+	verOpHeld := true
+	defer func() {
+		if verOpHeld {
+			releaseVerOp()
+		}
+	}()
 	if !s.delTokens.consume(req.Token, ac.User, rel, time.Now()) {
 		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, "确认令牌无效或已过期")
 		writeCodedError(w, http.StatusForbidden, "confirm_token_invalid", "确认令牌无效或已过期，请重新发起删除", "")
@@ -1032,7 +1047,11 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if layerRel != "" && s.sealedOneStep(layerRel) {
-		// Redesign v2 D7: one step in a sealed layer.
+		// Redesign v2 D7: one step in a sealed layer. Its layer op
+		// covers this version, so the version op is handed over: the
+		// background task re-checks the layer under the layer op.
+		verOpHeld = false
+		releaseVerOp()
 		s.startSealedVersionDelete(w, r, ac, layerRel, folder, reason, remoteNote)
 		return
 	}

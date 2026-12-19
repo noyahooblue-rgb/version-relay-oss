@@ -76,7 +76,9 @@ func (s *Server) trashMoveJournaled(abs, rel string, beforeMove func(session str
 	}
 	dst, err = moveIntoTrashSession(s.trashDir, session, abs, rel)
 	if err != nil {
-		s.diffs.DonePending(session)
+		if s.diffs != nil {
+			s.diffs.DonePending(session)
+		}
 		// Only an empty session goes: a failed cross-volume rollback
 		// may have left files there, and those must never be deleted.
 		if !subtreeHasRegularFile(sessDir) {
@@ -84,11 +86,18 @@ func (s *Server) trashMoveJournaled(abs, rel string, beforeMove func(session str
 		}
 		return session, "", err
 	}
+	// No pendingKick here: the caller kicks the pre-delete capture only
+	// once the delete is final (batch 4 review P2-1), so a rollback
+	// never races the capture worker for files inside dst.
+	return session, dst, nil
+}
+
+// kickPendingCapture wakes the pre-delete capture worker.
+func (s *Server) kickPendingCapture() {
 	select {
 	case s.pendingKick <- struct{}{}:
 	default:
 	}
-	return session, dst, nil
 }
 
 // startSealedVersionDelete takes the layer op lock and runs the one-step
@@ -184,6 +193,10 @@ func (s *Server) deleteVersionInSealedLayer(layer, folder, reason, remoteNote st
 	s.afterVersionTrashed(session, verRel, size, op)
 	if rerr := s.resealAfterCleanup(layer, op, true); rerr != nil {
 		// Put the folder back and seal again: the layer ends as it began.
+		// The capture registration goes first: the folder is not deleted.
+		if s.diffs != nil {
+			s.diffs.DonePending(session)
+		}
 		back := s.restoreFeatureFromTrash(session, dst, abs, verRel, size)
 		var r2 error
 		if back == nil {
@@ -203,10 +216,16 @@ func (s *Server) deleteVersionInSealedLayer(layer, folder, reason, remoteNote st
 		return errors.New(s.sanitizePublic("重新封版未通过：" + rerr.Error()))
 	}
 	s.dropCleanupJournal(layer)
+	s.kickPendingCapture()
 	superseded := s.supersedeV1SessionsFor(verRel)
-	after := layerStateText(s.seals.LayerRecordOf(layer))
+	lr := s.seals.LayerRecordOf(layer)
+	after := layerStateText(lr)
+	steps, rest := "重新封版", "其余版本摘要不变（重封校验通过）"
+	if lr == nil || lr.State != seal.StateSealed {
+		steps, rest = "本层已无版本，回到未封版", "层根文件不变（校验通过）"
+	}
 	s.auditOp(op.Login, op.IP, "删除版本", verRel, fmt.Sprintf(
-		"成功（已封版层一步完成：删除解封 → 移入回收区 %s → 重新封版，保留 %d 天）；原因：%s；删除前层状态：%s；删除后层状态：%s；装箱单摘要：%s；其余版本摘要不变（重封校验通过）；%s；作废入库会话 %d 个",
-		session, s.cfg.Storage.TrashRetentionDays, reason, before, after, digest, remoteNote, superseded))
+		"成功（已封版层一步完成：删除解封 → 移入回收区 %s → %s，保留 %d 天）；原因：%s；删除前层状态：%s；删除后层状态：%s；装箱单摘要：%s；%s；%s；作废入库会话 %d 个",
+		session, steps, s.cfg.Storage.TrashRetentionDays, reason, before, after, digest, rest, remoteNote, superseded))
 	return nil
 }

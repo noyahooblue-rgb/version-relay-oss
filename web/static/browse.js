@@ -254,6 +254,11 @@
   // 「删除本版本」 button per had left this
   // flow with no UI driver.)
   function deleteVersionFolder(btn, path, name) {
+    var busyToast = null;
+    function endBusyToast() {
+      if (busyToast) busyToast();
+      busyToast = null;
+    }
     C.api("/api/delete/prepare", { path: path }).then(function (prep) {
       var blockers = blockerItems(prep && ((prep.preview && prep.preview.blockers) || prep.blockers));
       if (blockers.length || !prep.token) {
@@ -303,9 +308,11 @@
     }).then(function (resp) {
       if (!resp || !resp.task_id) return resp;
       // Redesign v2 D7: sealed layer — wait for 解封 → 回收区 → 重新封版.
-      C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle" });
+      // Stays until the task ends (batch 4 review P2-3).
+      busyToast = C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle", ms: 600000 });
       return C.waitSealTask(resp.task_id);
     }).then(function (resp) {
+      endBusyToast();
       if (!resp) return;
       var row = btn.closest(".frow");
       if (row) row.remove();
@@ -314,6 +321,7 @@
       // so both listings agree.
       setTimeout(function () { window.location.reload(); }, 600);
     }).catch(function (e) {
+      endBusyToast();
       if (isDeleteBlocked(e) || C.code(e) === "sealed") {
         showBlocked(name, [{ code: C.code(e) === "sealed" ? "sealed" : "delete_blocked", text: e.message }]);
         return;
