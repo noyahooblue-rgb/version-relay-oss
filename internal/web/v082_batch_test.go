@@ -373,12 +373,17 @@ func TestYF1V082DeletePreviewUnifiedFields(t *testing.T) {
 		t.Fatalf("preview row identity = %v", row)
 	}
 
-	// Version prepare on a sealed layer's folder: blockers are
-	// returned (not an error), and no token is issued.
+	// Version prepare on a sealing / abnormal layer's folder: blockers
+	// are returned (not an error), and no token is issued. (Redesign
+	// v2 D7: a plainly SEALED layer is no longer a blocker — the
+	// delete reseals itself — so the frozen case is an abnormal layer.)
 	sealLayerViaHTTP(t, srv, cookie, csrf, layerRelOf)
+	if err := srv.Seals().MarkAbnormal(layerRelOf, "DEMO 测试"); err != nil {
+		t.Fatal(err)
+	}
 	rec = post(t, srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, versionRel), cookie, csrf)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("sealed version prepare = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("frozen version prepare = %d: %s", rec.Code, rec.Body.String())
 	}
 	body = decodeJSON(t, rec)
 	if _, hasTok := body["token"]; hasTok {
@@ -386,7 +391,7 @@ func TestYF1V082DeletePreviewUnifiedFields(t *testing.T) {
 	}
 	pv := body["preview"].(map[string]any)
 	if pv["type"] != "版本文件夹" || len(pv["blockers"].([]any)) == 0 {
-		t.Fatalf("sealed version preview = %v", pv)
+		t.Fatalf("frozen version preview = %v", pv)
 	}
 
 	// FS prepare for a plain file in an unsealed layer: the

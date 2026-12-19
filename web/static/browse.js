@@ -264,7 +264,7 @@
       var pv = prep.preview || prep;
       var count = pv.file_count || prep.file_count || 0;
       var keep = pv.trash_retention_days ? "回收区保留 " + pv.trash_retention_days + " 天，期间可以恢复。" : "删除后保留一段时间，期间可以恢复。";
-      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.remote_note ? [pv.remote_note] : []);
+      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.reseal_note ? [pv.reseal_note] : []).concat(pv.remote_note ? [pv.remote_note] : []);
       var confirmTarget = prep.name || name;
       return C.confirm({
         title: "删除版本文件夹「" + name + "」？",
@@ -300,6 +300,11 @@
         if (!res || !res.reason) return null;
         return C.api("/api/delete", { path: path, token: prep.token, confirm_name: confirmTarget, reason: res.reason });
       });
+    }).then(function (resp) {
+      if (!resp || !resp.task_id) return resp;
+      // Redesign v2 D7: sealed layer — wait for 解封 → 回收区 → 重新封版.
+      C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle" });
+      return C.waitSealTask(resp.task_id);
     }).then(function (resp) {
       if (!resp) return;
       var row = btn.closest(".frow");

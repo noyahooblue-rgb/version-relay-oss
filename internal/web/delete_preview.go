@@ -67,6 +67,10 @@ type deletePreview struct {
 	TrashRetentionDays int             `json:"trash_retention_days"`
 	RestoreNote        string          `json:"restore_note"`
 	RemoteNote         string          `json:"remote_note"`
+	// ResealNote (redesign v2 D7): set for a version folder in a
+	// sealed layer — the delete runs 删除解封 → 移入回收区 → 重新封版
+	// itself, and the dialog says so.
+	ResealNote string `json:"reseal_note,omitempty"`
 }
 
 // deleteTypeOf classifies a delete target for the dialog.
@@ -175,7 +179,12 @@ func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePrev
 	}
 	typ := deleteTypeOf(rel, isDir)
 	sealed := s.sealedLayersIn(rel)
+	resealNote := ""
+	if layer, ok := seal.GoverningLayer(rel); ok && isDir && typ == "版本文件夹" && s.sealedOneStep(layer) {
+		resealNote = resealNoteText
+	}
 	return deletePreview{
+		ResealNote:         resealNote,
 		Name:               baseName(rel),
 		Type:               typ,
 		FileCount:          count,
@@ -235,7 +244,10 @@ func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
 		// "frozen", but the versions that existed at unseal time stay
 		// locked — the same rule refuseIfLayerFrozen applies.
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
-	} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
+	} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) && !s.sealedOneStep(layer) {
+		// Redesign v2 D7: a plainly SEALED layer is no blocker — the
+		// delete runs 删除解封 → 移入回收区 → 重新封版 itself. Sealing,
+		// abnormal ("需要处理") layers still refuse.
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenV})
 	}
 	if task, ok := s.jfrog.HasActiveFor(rel); ok {
@@ -246,3 +258,14 @@ func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
 	}
 	return out
 }
+
+// sealedOneStep reports whether a version folder of layer is deleted
+// through the one-step 删除解封 → 移入回收区 → 重新封版 path (redesign v2
+// D7): the layer is sealed, with no open unseal window.
+func (s *Server) sealedOneStep(layer string) bool {
+	lr := s.seals.LayerRecordOf(layer)
+	return lr != nil && lr.State == seal.StateSealed && lr.Guard == nil
+}
+
+// resealNoteText is the dialog line for a one-step sealed delete.
+const resealNoteText = "所在类型层已封版：删除会自动完成「解封 → 移入回收区 → 重新封版」，重新封版时会再校验其余版本没有变化；任何一步失败都会把版本放回原位。"

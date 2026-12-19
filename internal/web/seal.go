@@ -30,7 +30,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -1032,6 +1031,11 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, blockerStatus(b.Code), b.Code, b.Text, "")
 		return
 	}
+	if layerRel != "" && s.sealedOneStep(layerRel) {
+		// Redesign v2 D7: one step in a sealed layer.
+		s.startSealedVersionDelete(w, r, ac, layerRel, folder, reason, remoteNote)
+		return
+	}
 	abs, _, _, err := s.resolveRel(rel)
 	if err != nil {
 		writeStoreErrJSON(w, err)
@@ -1054,16 +1058,12 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
 		return
 	}
-	_ = s.seals.Forget(rel)
-	// §13.9 item 7 follow rule: the uploader metadata moves into
-	// the trash with the file. S5 (§11 M3): the trash key carries
-	// this deletion's unique trash session ID.
-	if trel, rerr := filepath.Rel(s.trashDir, dst); rerr == nil {
-		sess := strings.Split(filepath.ToSlash(trel), "/")[0]
-		_ = s.filemeta.ToTrash(sess, rel)
-		s.trashIdx.record(sess, rel, ac.Operator(clientIP(r)))
+	if sess := trashSessionOf(s.trashDir, dst); sess != "" {
+		s.afterVersionTrashed(sess, rel, deletedSize, ac.Operator(clientIP(r)))
+	} else {
+		_ = s.seals.Forget(rel)
+		s.space.AddUsage(rel, -deletedSize)
 	}
-	s.space.AddUsage(rel, -deletedSize)
 	superseded := s.supersedeV1SessionsFor(rel)
 	s.auditOp(ac.User, clientIP(r), "删除版本", rel, fmt.Sprintf(
 		"成功（已移入回收区，保留 %d 天）；原因：%s；删除前层状态：%s；装箱单摘要：%s；%s；作废入库会话 %d 个",

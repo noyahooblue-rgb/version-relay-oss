@@ -46,6 +46,7 @@ import (
 	"version-relay/internal/config"
 	"version-relay/internal/diffstore"
 	"version-relay/internal/filemeta"
+	"version-relay/internal/fsopen"
 	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
 	"version-relay/internal/instancelock"
@@ -1442,7 +1443,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, rel string) {
 		return
 	}
 	defer s.releaseSlot()
-	f, err := os.Open(abs)
+	f, err := fsopen.Open(abs)
 	if err != nil {
 		writeStoreErr(w, err)
 		return

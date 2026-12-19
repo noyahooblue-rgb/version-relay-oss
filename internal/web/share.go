@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"version-relay/internal/fsopen"
 	"version-relay/internal/users"
 )
 
@@ -403,7 +404,7 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request) {
 		writePlainError(w, http.StatusBadRequest, "目标不是文件")
 		return
 	}
-	f, err := os.Open(abs)
+	f, err := fsopen.Open(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			writePlainError(w, http.StatusNotFound, "文件不存在")

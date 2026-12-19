@@ -66,6 +66,10 @@ type featureCleanupReq struct {
 // featureCleanupJournal is the crash-recovery record of one folder's
 // cleanup in progress.
 type featureCleanupJournal struct {
+	// Kind: "" for 清理旧功能版, journalKindDelete for a one-step
+	// version delete in a sealed layer (redesign v2 D7). Both share
+	// this journal and its start-up recovery.
+	Kind      string         `json:"kind,omitempty"`
 	Layer     string         `json:"layer"`
 	Folder    string         `json:"folder"`
 	WasSealed bool           `json:"was_sealed"`
@@ -550,7 +554,11 @@ func (s *Server) recoverFeatureCleanups() {
 				where = "回收区 " + j.Session
 				if _, ok := s.trashIdx.lookup(j.Session); !ok {
 					// Killed between the move and the booking: book it now.
-					s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+					if j.Kind == journalKindDelete {
+						s.afterVersionTrashed(j.Session, verRel, j.Size, j.Op)
+					} else {
+						s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+					}
 					where += "（已补记回收区、空间占用）"
 				}
 			} else if !subtreeHasRegularFile(sessDir) {
@@ -572,7 +580,7 @@ func (s *Server) recoverFeatureCleanups() {
 			detail += "；类型层状态 " + layerStateText(lr) + "，无需重封"
 		}
 		_ = os.Remove(p)
-		s.auditOp("system", "-", "清理旧功能版", verRel, detail)
+		s.auditOp("system", "-", j.auditAction(), verRel, detail)
 	}
 }
 
