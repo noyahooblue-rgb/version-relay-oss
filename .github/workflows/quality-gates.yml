@@ -14,9 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with: { node-version: "20" }
-      - run: npm install --no-save "eslint@${ESLINT_VERSION}"
-      - run: npx eslint "web/static/**/*.js"
+        with: { node-version: "22" }
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsc -p web/src --noEmit
+      - run: node scripts/build-web.mjs --check
+      - run: npx --no-install eslint "web/static/**/*.js"
   acceptance-hash:
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +52,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with: { node-version: "20" }
+        with: { node-version: "22" }
       - name: build target ref
         run: |
           git worktree add /tmp/target "${{ github.sha }}"

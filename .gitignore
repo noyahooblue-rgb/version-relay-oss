@@ -9,3 +9,6 @@ version-relay.yaml
 # Python bytecode from the gate tools.
 __pycache__/
 *.pyc
+
+# Frontend toolchain (npm ci).
+node_modules/

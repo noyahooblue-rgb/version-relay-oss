@@ -295,14 +295,27 @@ func (s *Server) handleSharePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch := s.chrome(r)
+	// Redesign v2 batch 6: the trail is rendered here (app.js moves the
+	// page's crumbs into the top bar before the page script runs), one
+	// link per folder level.
+	type shareCrumb struct{ Name, Href string }
+	var crumbs []shareCrumb
+	if rel != "" {
+		segs := strings.Split(rel, "/")
+		for i := range segs {
+			crumbs = append(crumbs, shareCrumb{Name: segs[i], Href: "/share/" + strings.Join(segs[:i+1], "/")})
+		}
+	}
 	data := struct {
 		pageChrome
-		SharePath string
-		CanManage bool
+		SharePath   string
+		ShareCrumbs []shareCrumb
+		CanManage   bool
 	}{
-		pageChrome: ch,
-		SharePath:  rel,
-		CanManage:  ch.LoggedIn,
+		pageChrome:  ch,
+		SharePath:   rel,
+		ShareCrumbs: crumbs,
+		CanManage:   ch.LoggedIn,
 	}
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, "share.html", data); err != nil {

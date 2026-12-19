@@ -77,6 +77,10 @@ type apiCallSite struct {
 
 var apiLiteralRe = regexp.MustCompile(`"(/api/[^"\s]*)"`)
 
+// getJSONCallRe marks a GET call line: getJSON( in the page scripts,
+// getJSON<T>( in the TypeScript sources (redesign v2 batch 6).
+var getJSONCallRe = regexp.MustCompile(`getJSON(<[^>()]*>)?\(`)
+
 // extractAPICalls pulls every API path literal out of one JS
 // source body, in source order.
 func extractAPICalls(name string, body []byte) []apiCallSite {
@@ -86,7 +90,7 @@ func extractAPICalls(name string, body []byte) []apiCallSite {
 			continue
 		}
 		method := "POST"
-		if strings.Contains(ln, "getJSON(") {
+		if getJSONCallRe.MatchString(ln) {
 			method = "GET"
 		}
 		for _, m := range apiLiteralRe.FindAllStringSubmatch(ln, -1) {
@@ -121,6 +125,29 @@ func scanAPICallDir(dir string) ([]apiCallSite, error) {
 	return out, nil
 }
 
+// scanAPICallTree extracts the call sites of every .ts/.tsx file under
+// dir (redesign v2 batch 6: the TypeScript sources in web/src; their
+// bundle in web/static/dist is generated and not scanned).
+func scanAPICallTree(dir string) ([]apiCallSite, error) {
+	var out []apiCallSite
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !(strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".tsx")) {
+			return nil
+		}
+		body, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		out = append(out, extractAPICalls(filepath.ToSlash(rel), body)...)
+		return nil
+	})
+	return out, err
+}
+
 // apiContractViolations asserts every call site is a
 // registered route with the site's method, or a whitelisted
 // path. registered holds "METHOD pattern" keys, exactly as
@@ -149,6 +176,14 @@ func TestStaticAPIContractGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tsSites, err := scanAPICallTree(filepath.Join(filepath.Dir(staticDir), "src"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tsSites) == 0 {
+		t.Fatal("no API calls found in web/src — the TypeScript sources moved or the extractor broke")
+	}
+	sites = append(sites, tsSites...)
 	// Coverage assertion (reshaped per the M5 incremental
 	// confirmation): the UNIQUE PATH count is the contract
 	// number — pinned at exactly 41, the rewalk's cross-check.
@@ -230,6 +265,8 @@ func TestStaticAPIContractGate(t *testing.T) {
 	// both registered permUser routes in routes.go).
 	// -> 85 (redesign batch 2: the IP restriction is gone, so admin.js
 	// lost /api/admin/users/rejected-logins — route removed too).
+	// (redesign batch 6: the share calls moved from share.js to
+	// web/src/share/main.tsx, scanned too; the surface is unchanged.)
 	if len(unique) != 85 {
 		t.Fatalf("API surface moved: %d unique paths extracted, pin is 85 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
 	}
@@ -287,6 +324,9 @@ func TestStaticAPIContractGateNegativeControl(t *testing.T) {
 	// path is a violation naming the GET method.
 	plant("getgood.js", "(function () {\n  VR.getJSON(\"/api/list?path=\" + encodeURIComponent(p));\n})();\n")
 	plant("getbad.js", "(function () {\n  VR.getJSON(\"/api/seal\", {});\n})();\n")
+	// TypeScript form (batch 6): a type argument between the name
+	// and the parenthesis is still a GET call.
+	plant("getgood_ts.js", "  const d = await getJSON<ShareList>(\"/api/list?path=\" + p);\n")
 	registered := map[string]bool{
 		"POST /api/seal":         true,
 		"POST /api/upload/chunk": true,
@@ -305,7 +345,7 @@ func TestStaticAPIContractGateNegativeControl(t *testing.T) {
 	if strings.Contains(got, "good.js") {
 		t.Fatalf("gate flagged a compliant file:\n%s", got)
 	}
-	if strings.Contains(got, "getgood.js") {
+	if strings.Contains(got, "getgood.js") || strings.Contains(got, "getgood_ts.js") {
 		t.Fatalf("gate flagged a compliant GET call:\n%s", got)
 	}
 

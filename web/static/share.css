@@ -76,3 +76,23 @@
 .share-row {
   border-top: 1px solid var(--line);
 }
+
+/* Redesign v2 batch 6: table cells moved out of inline styles. */
+.share-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.share-table th,
+.share-table td {
+  text-align: left;
+  padding: 10px 8px;
+}
+
+.share-table .num {
+  text-align: right;
+}
+
+.share-dir {
+  font-weight: 600;
+}
