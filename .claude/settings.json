@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/.env)",
+      "Read(/.env.*)",
+      "Read(/version-relay.yaml)",
+      "Bash(git * --hard*)",
+      "Bash(git clean *)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git stash drop *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(jfrog rt del*)",
+      "Bash(jfrog rt delete*)",
+      "Bash(jf rt del*)",
+      "Bash(jf rt delete*)",
+      "Bash(curl * -X DELETE*)",
+      "Bash(curl -X DELETE*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh"],
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}

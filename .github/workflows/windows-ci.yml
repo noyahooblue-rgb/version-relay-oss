@@ -16,11 +16,15 @@ name: windows-ci
 # The Windows runner itself is kept on purpose: the suite
 # verifies Windows-only behavior (junctions, locked files,
 # seal read-only attribute) that a Linux runner cannot cover.
+#
+# Trigger scope REVISED again (2026-12-19): this repository is public, where standard
+# GitHub-hosted runners are free, and windows-ci is meant to be a required check on main.
+# A required check skipped by paths-ignore never reports and blocks doc-only PRs, so
+# paths-ignore is gone; main pushes run too, so main's own state is always known.
 on:
+  push:
+    branches: [main]
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
   workflow_dispatch:
 
 permissions:
