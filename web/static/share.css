@@ -91,6 +91,7 @@
 
 .share-table .num {
   text-align: right;
+  white-space: nowrap;
 }
 
 .share-dir {

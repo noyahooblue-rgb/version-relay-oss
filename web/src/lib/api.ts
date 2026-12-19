@@ -20,8 +20,10 @@ type ErrorBody = { error?: string; code?: string };
 
 async function decode<T>(r: Response, fallback: string): Promise<T> {
   let body: unknown = null;
+  let parsed = false;
   try {
     body = await r.json();
+    parsed = true;
   } catch {
     // A non-JSON answer (proxy page, empty body) still has a status.
   }
@@ -29,7 +31,17 @@ async function decode<T>(r: Response, fallback: string): Promise<T> {
     const e = (body ?? {}) as ErrorBody;
     throw new ApiError(e.error || fallback + "（HTTP " + r.status + "）", r.status, e.code || "");
   }
+  if (!parsed && r.status !== 204) {
+    // A 200 that is not JSON (a login page, a proxy notice) is an
+    // error, never an empty result (review ax78jgvb P2-3).
+    throw new ApiError(fallback + "：服务器返回的不是预期的数据（HTTP " + r.status + "），请刷新页面后重试", r.status, "bad_response");
+  }
   return body as T;
+}
+
+/** The session ended (401): the page should send the user to log in. */
+export function isAuthError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401;
 }
 
 export async function getJSON<T>(url: string): Promise<T> {

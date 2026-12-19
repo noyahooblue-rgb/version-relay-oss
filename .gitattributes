@@ -24,3 +24,8 @@ scripts/tests/*.py text eol=lf
 go.mod text eol=lf
 go.sum text eol=lf
 acceptance/** text eol=lf
+# Front-end sources and the committed bundle stay LF (review ax78jgvb
+# P1): build-web.mjs --check compares the bundle byte for byte with
+# esbuild's LF output, and go:embed must ship the same bytes on Windows.
+web/src/** text eol=lf
+web/static/dist/** text eol=lf

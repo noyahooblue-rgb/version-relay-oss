@@ -303,7 +303,11 @@ func (s *Server) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	if rel != "" {
 		segs := strings.Split(rel, "/")
 		for i := range segs {
-			crumbs = append(crumbs, shareCrumb{Name: segs[i], Href: "/share/" + strings.Join(segs[:i+1], "/")})
+			esc := make([]string, i+1)
+			for j := range esc {
+				esc[j] = url.PathEscape(segs[j]) // "#", "%", "?" in names (review ax78jgvb P2-1)
+			}
+			crumbs = append(crumbs, shareCrumb{Name: segs[i], Href: "/share/" + strings.Join(esc, "/")})
 		}
 	}
 	data := struct {

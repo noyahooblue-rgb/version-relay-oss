@@ -41,3 +41,20 @@ func TestRedesignB6SharePageShellAndTrail(t *testing.T) {
 		t.Fatalf("bundle: %d (%d bytes)", rec.Code, rec.Body.Len())
 	}
 }
+
+// Review ax78jgvb P2-1: a folder name with "#" or "%" keeps working in
+// the trail (each level is path-escaped).
+func TestRedesignB6ShareTrailEscapesNames(t *testing.T) {
+	srv, _ := newTestServer(t)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/share/v1%23draft/a%25b", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("share page: %d", rec.Code)
+	}
+	page := rec.Body.String()
+	for _, want := range []string{`href="/share/v1%23draft"`, `href="/share/v1%23draft/a%25b"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("trail lacks %s", want)
+		}
+	}
+}

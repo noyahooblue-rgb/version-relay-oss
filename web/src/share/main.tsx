@@ -26,7 +26,7 @@ function Quota(props: { used: number; quota: number; loaded: boolean; isAdmin: b
         </div>
         {props.isAdmin && (
           <div id="share-admin-quota" class="share-admin-quota">
-            <input type="number" id="inp-share-quota" class="input share-quota-input" min="0.1" step="0.5" placeholder="GB"
+            <input type="number" id="inp-share-quota" class="input share-quota-input" min="0.1" step="any" placeholder="GB"
               value={gb} onInput={(e) => setGb(e.currentTarget.value)} />
             <button type="button" class="btn btn-sm" id="btn-save-quota" onClick={() => props.onSave(parseFloat(gb))}>调整配额 (GB)</button>
           </div>

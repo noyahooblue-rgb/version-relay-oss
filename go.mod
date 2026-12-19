@@ -4,6 +4,10 @@ go 1.27.0
 
 toolchain go1.27.5
 
+// npm packages may carry .go files (eslint's flatted does); they are
+// not part of this module (review ax78jgvb P2-2).
+ignore node_modules
+
 require (
 	github.com/klauspost/compress v1.20.2
 	golang.org/x/crypto v0.62.0
