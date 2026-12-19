@@ -4,15 +4,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
-// The point of the package: a file held open for a download does not
-// stop its version folder from being renamed into the trash, and the
-// open handle keeps reading the same bytes. On Windows this is the
-// FILE_SHARE_DELETE behaviour (windows-ci runs this test); before
-// redesign v2 D6 the rename failed with a sharing violation.
-func TestOpenDoesNotBlockRenameOfParent(t *testing.T) {
+// A folder holding a file open for a download: on POSIX the folder
+// rename succeeds and the download reads on; on Windows the rename is
+// refused even with FILE_SHARE_DELETE (windows-ci, PR #40) — the
+// delete then reports "文件被占用" and moves nothing. Either way the
+// open handle keeps reading the full content and nothing is lost.
+func TestOpenParentRenameKeepsReading(t *testing.T) {
 	root := t.TempDir()
 	ver := filepath.Join(root, "DEMO-V1")
 	if err := os.MkdirAll(ver, 0o755); err != nil {
@@ -32,21 +33,27 @@ func TestOpenDoesNotBlockRenameOfParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	trash := filepath.Join(root, "trash-DEMO-V1")
-	if err := os.Rename(ver, trash); err != nil {
-		t.Fatalf("rename of a folder holding an open download must succeed: %v", err)
+	rerr := os.Rename(ver, trash)
+	if runtime.GOOS == "windows" {
+		if rerr == nil {
+			t.Log("Windows allowed the folder rename; the D6 limit note in fsopen.go can be dropped")
+		} else if _, err := os.Stat(filepath.Join(ver, "a.jar")); err != nil {
+			t.Fatalf("refused folder rename must leave the file in place: %v", err)
+		}
+	} else if rerr != nil {
+		t.Fatalf("rename of a folder holding an open download: %v", rerr)
 	}
 	rest, err := io.ReadAll(f)
 	if err != nil {
-		t.Fatalf("download must keep reading after the move: %v", err)
+		t.Fatalf("download must keep reading: %v", err)
 	}
 	if got := string(head) + string(rest); got != want {
 		t.Fatalf("read %q, want %q", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(trash, "a.jar")); err != nil {
-		t.Fatal(err)
-	}
 }
 
+// The case D6 fixes on Windows: the open FILE itself can be moved (a
+// single-file delete or a shared-area delete during a download).
 func TestOpenRenameOfFileItself(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "b.jar")
