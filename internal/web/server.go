@@ -994,7 +994,6 @@ type browseData struct {
 	SpaceHintWarn bool
 	// F8 top-bar capsule count (0.8.2 UI g2 CR-D): copied from
 	// pageChrome like the other top-bar fields above.
-	TransitionCount  int
 	PkgBrowseEnabled bool
 	DiffEnabled      bool
 	DiffCompare      bool // rc6 B1: DiffEnabled and not a 功能版本 layer
@@ -1157,7 +1156,6 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		data.MyIP = ch.MyIP
 		data.SpaceHint = ch.SpaceHint
 		data.SpaceHintWarn = ch.SpaceHintWarn
-		data.TransitionCount = ch.TransitionCount
 	}
 	data.PkgBrowseEnabled = s.accessPolicy.FeatureEnabled(access.FeaturePkgBrowse)
 	data.DiffEnabled = s.canReadFeature(r, access.FeatureDiff)

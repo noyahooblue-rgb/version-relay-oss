@@ -54,13 +54,6 @@ func newShareTestServer(t *testing.T) (*Server, *config.Config, func()) {
 	if err := srv.users.SetRole("admin", users.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = srv.users.AddIP("admin", users.IPBinding{Value: "127.0.0.1"})
-	uPath := filepath.Join(cfg.Storage.DataDir, "users.json")
-	if ub, err := os.ReadFile(uPath); err == nil {
-		ub = bytes.ReplaceAll(ub, []byte(`"role":`), []byte(`"transition":true,"role":`))
-		_ = os.WriteFile(uPath, ub, 0o600)
-	}
-	srv.users, _ = users.Open(uPath)
 	return srv, cfg, func() { srv.Close() }
 }
 

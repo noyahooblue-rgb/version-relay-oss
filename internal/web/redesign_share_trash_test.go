@@ -31,7 +31,11 @@ type shareEnv struct {
 	csrf string
 }
 
-func newShareEnv(t *testing.T) *shareEnv {
+func newShareEnv(t *testing.T) *shareEnv { return newShareEnvWith(t, nil) }
+
+// newShareEnvWith builds the env; prep (optional) may edit the config
+// and the freshly written users.json before the store is reopened.
+func newShareEnvWith(t *testing.T, prep func(cfg *config.Config, usersJSON string)) *shareEnv {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{}
@@ -61,13 +65,14 @@ func newShareEnv(t *testing.T) *shareEnv {
 	if err := srv.users.Add("demo-user", "Pass1234!", 6); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = srv.users.AddIP("demo-user", users.IPBinding{Value: "127.0.0.1"})
-	uPath := filepath.Join(cfg.Storage.DataDir, "users.json")
-	if ub, err := os.ReadFile(uPath); err == nil {
-		ub = bytes.ReplaceAll(ub, []byte(`"role":`), []byte(`"transition":true,"role":`))
-		_ = os.WriteFile(uPath, ub, 0o600)
+	if prep != nil {
+		uPath := filepath.Join(cfg.Storage.DataDir, "users.json")
+		prep(cfg, uPath)
+		var err error
+		if srv.users, err = users.Open(uPath); err != nil {
+			t.Fatal(err)
+		}
 	}
-	srv.users, _ = users.Open(uPath)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	e := &shareEnv{t: t, srv: srv, ts: ts, cfg: cfg}

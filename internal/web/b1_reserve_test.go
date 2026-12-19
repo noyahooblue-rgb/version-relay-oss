@@ -18,8 +18,6 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-
-	"version-relay/internal/users"
 )
 
 const b1User2 = "uploader2"
@@ -33,9 +31,6 @@ const b1Pass2 = "correct-horse-43"
 func addSecondUploader(t *testing.T, srv *Server) (*http.Cookie, string) {
 	t.Helper()
 	if err := srv.Users().Add(b1User2, b1Pass2, srv.cfg.Login.PasswordMinLength); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.Users().SetAllowedIPs(b1User2, []users.IPBinding{{Value: "192.0.2.0/24"}}); err != nil {
 		t.Fatal(err)
 	}
 	cookie := loginAs(t, srv, b1User2, b1Pass2)

@@ -80,7 +80,6 @@ jobs:
           echo "SMOKE_PASS=$SMOKE_PASS" >> "$GITHUB_ENV"
           printf '%s\n' "$SMOKE_PASS" | /tmp/version-relay useradd -config /tmp/version-relay.yaml --password-stdin smokeadmin || true
           /tmp/version-relay user role -config /tmp/version-relay.yaml smokeadmin admin || true
-          /tmp/version-relay user ip add -config /tmp/version-relay.yaml smokeadmin "$IP" || true
           /tmp/version-relay serve -config /tmp/version-relay.yaml > /tmp/vr.log 2>&1 &
           for i in $(seq 1 30); do curl -sf "http://${IP}:18099/api/health" && break; sleep 1; done
           echo "BASE=http://${IP}:18099" >> "$GITHUB_ENV"
@@ -128,7 +127,6 @@ jobs:
           printf 'server:\n  listen: "%s:18100"\nstorage:\n  root: "/tmp/vr2-root"\n  data_dir: "/tmp/vr2-data"\n' "$IP" > /tmp/vr2.yaml
           printf '%s\n' "$SMOKE_PASS" | /tmp/version-relay useradd -config /tmp/vr2.yaml --password-stdin smokeadmin
           /tmp/version-relay user role -config /tmp/vr2.yaml smokeadmin admin
-          /tmp/version-relay user ip add -config /tmp/vr2.yaml smokeadmin "$IP"
           /tmp/version-relay serve -config /tmp/vr2.yaml > /tmp/vr2.log 2>&1 &
           for i in $(seq 1 30); do curl -sf "http://${IP}:18100/api/health" && break; sleep 1; done
           BASE_URL="http://${IP}:18100" node quality/rc5-batch2.mjs

@@ -25,7 +25,7 @@ login:
   password_min_length: 10  # 密码最低位数
 upload:
   chunk_size_mb: 8         # 分块大小（范围 1–64）
-  ip_whitelist: []         # 全局外层 IP 白名单（CIDR），空 = 不限制；强烈建议开启。各账号另有个人绑定的允许 IP（管理页「版本管理员」维护），登录/写操作先过全局、再过个人，两层都放行才通过（见配置说明）
+  # ip_whitelist 已废弃（账号 IP 限制已取消），旧配置里留着也会被忽略
   session_expire_hours: 24 # 上传会话无活动过期时间
 seal:
   manifest_file_name: "SHA256SUMS.txt"  # 封版清单文件名（Q6 定版：可配置）

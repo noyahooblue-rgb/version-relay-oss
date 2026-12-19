@@ -19,13 +19,12 @@ func TestM25AdminRoutesGuarded(t *testing.T) {
 	srv, _ := newM25Server(t)
 	endpoints := []struct{ path, body string }{
 		{"/api/admin/users/list", `{}`},
-		{"/api/admin/users/create", `{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager","ips":[{"value":"198.18.9.0/24"}]}`},
+		{"/api/admin/users/create", `{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager"}`},
 		{"/api/admin/users/update", `{"login":"worker1","display_name":"DEMO-USER-B四"}`},
 		{"/api/admin/users/reset-password", `{"login":"worker1","password":"worker-new-123"}`},
 		{"/api/admin/users/set-disabled", `{"login":"worker1","disabled":true}`},
 		{"/api/admin/users/unlock", `{"login":"worker1"}`},
 		{"/api/admin/users/delete", `{"login":"worker1","confirm_login":"worker1"}`},
-		{"/api/admin/users/rejected-logins", `{"login":"worker1"}`},
 	}
 	wc, wcsrf := loginAsM25(t, srv, m25WorkerLogin, m25WorkerPass)
 	ac, _ := loginAsM25(t, srv, m25AdminLogin, m25AdminPass)
@@ -68,7 +67,7 @@ func TestM25AdminBodyRejectsUnknownFields(t *testing.T) {
 	}
 	// create carrying an unknown field → 400, no account created.
 	rec = adminCall(t, srv, "/api/admin/users/create",
-		`{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager","ips":[{"value":"198.18.9.0/24"}],"bogus":1}`, ac, acsrf)
+		`{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager","bogus":1}`, ac, acsrf)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("create with unknown field = %d, want 400: %s", rec.Code, rec.Body.String())
 	}

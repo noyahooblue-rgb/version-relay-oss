@@ -296,11 +296,10 @@ const vis = (el) => {
     const visFn = eval('(' + visSrc + ')');
     return {
       rows: document.querySelectorAll('#admin-rows .arow').length,
-      banner: !!document.getElementById('admin-banner'),
       primaries: [...document.querySelectorAll('main .btn-primary')].filter(b => visFn(b) && !b.closest('.menu') && !b.closest('.sheet')).map(b => b.id),
     };
   }, vis.toString());
-  check('FB-10 管理页： 账号行 ≥1 + 过渡横幅位存在', admin.rows >= 1 && admin.banner, 'rows=' + admin.rows);
+  check('FB-10 管理页： 账号行 ≥1', admin.rows >= 1, 'rows=' + admin.rows);
   check('FB-10 管理页： 只有一个主按钮（#btn-new-user）',
     JSON.stringify(admin.primaries) === '["btn-new-user"]', JSON.stringify(admin.primaries));
 

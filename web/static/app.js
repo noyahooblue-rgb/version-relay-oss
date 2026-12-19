@@ -595,8 +595,7 @@
     // Top-bar capsules (0.8.3 第三批尾批): below 1440px wide they
     // show icon + number only (app.css .has-short), the full text
     // stays in the tooltip and the link's accessible name. The
-    // transition capsule is complete in the template (its number
-    // is TransitionCount); the space capsule's number is the used
+    // space capsule's number is the used
     // amount read from the server's hint text — when that text has
     // no 「已用 <size>」, the capsule keeps its full text at every
     // width. Runs before the crumbs fit, which depends on the

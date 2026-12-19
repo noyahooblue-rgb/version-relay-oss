@@ -228,8 +228,10 @@ func TestStaticAPIContractGate(t *testing.T) {
 	// -> 86 (redesign D2: share.js gained /api/share/trash/list and
 	// /api/share/trash/restore — the share trash card and undo toast;
 	// both registered permUser routes in routes.go).
-	if len(unique) != 86 {
-		t.Fatalf("API surface moved: %d unique paths extracted, pin is 86 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
+	// -> 85 (redesign batch 2: the IP restriction is gone, so admin.js
+	// lost /api/admin/users/rejected-logins — route removed too).
+	if len(unique) != 85 {
+		t.Fatalf("API surface moved: %d unique paths extracted, pin is 85 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
 	}
 	if len(sites) < 30 {
 		t.Fatalf("API call extraction collapsed: only %d sites — the extractor is broken, not the surface", len(sites))

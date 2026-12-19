@@ -591,8 +591,6 @@ jobs:
           $smokePw = "Smoke-Admin-091!"
           $smokePw | .\version-relay.exe useradd -config $cfg --password-stdin smokeadmin
           if ($LASTEXITCODE -ne 0) { throw "useradd failed ($LASTEXITCODE)" }
-          .\version-relay.exe user ip add -config $cfg smokeadmin $runnerIP
-          if ($LASTEXITCODE -ne 0) { throw "user ip add failed ($LASTEXITCODE)" }
           .\version-relay.exe user role -config $cfg smokeadmin admin
           if ($LASTEXITCODE -ne 0) { throw "user role failed ($LASTEXITCODE)" }
           $outLog = Join-Path $smoke "serve-stdout.log"

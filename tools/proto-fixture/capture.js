@@ -131,14 +131,7 @@ async function versionWithDrawer(page, names) {
       await shot(page, 'impl-admin-sheet-edit-light');
       await page.keyboard.press('Escape');
       await page.waitForTimeout(400);
-      // 编辑自己面板：把第一个 IP 改成 192.0.2.77 触发自锁警告
-      await page.locator('.arow', { hasText: 'demo-user-a' }).locator('button[data-act="edit"]').first().click();
-      await page.waitForTimeout(800);
-      const ipInput = page.locator('.ip-val').first();
-      await ipInput.fill('192.0.2.77');
-      await page.waitForTimeout(600);
-      await shot(page, 'impl-admin-sheet-self-light');
-      await page.keyboard.press('Escape');
+      // （v2 起账号不再绑定 IP，"编辑自己时改 IP 自锁警告"这一张已取消）
       await ctx.close();
       // ---- DEMO-USER-A 深色 ----
       ctx = await newCtx(browser, { user: 'demo-user-a', dark: true });
@@ -188,12 +181,6 @@ async function versionWithDrawer(page, names) {
       await shot(page, 'impl-admin-sheet-edit-light');
       await page.keyboard.press('Escape');
       await page.waitForTimeout(400);
-      await page.locator('.arow', { hasText: 'demo-user-a' }).locator('button[data-act="edit"]').first().click();
-      await page.waitForTimeout(800);
-      await page.locator('.ip-val').first().fill('192.0.2.77');
-      await page.waitForTimeout(600);
-      await shot(page, 'impl-admin-sheet-self-light');
-      await page.keyboard.press('Escape');
       await ctx.close();
       ctx = await newCtx(browser, { user: 'demo-user-a', dark: true });
       page = await ctx.newPage();

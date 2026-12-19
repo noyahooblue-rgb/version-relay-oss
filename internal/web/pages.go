@@ -33,12 +33,6 @@ type pageChrome struct {
 	// flag and the disk-probe failure flag.
 	SpaceHint     string
 	SpaceHintWarn bool
-	// F8 top-bar capsule (§7.1, 0.8.2 UI g2 CR-D route (a)): the
-	// number of 0.7.0 transition accounts still uncleaned, counted
-	// from the same users store and Transition flag the admin
-	// list's transition_count uses. Only computed for sysadmins;
-	// 0 hides the capsule.
-	TransitionCount int
 }
 
 func (s *Server) chrome(r *http.Request) pageChrome {
@@ -77,13 +71,6 @@ func (s *Server) chrome(r *http.Request) pageChrome {
 	for _, r := range strings.TrimSpace(c.DisplayName) {
 		c.Initial = string(unicode.ToUpper(r))
 		break
-	}
-	if c.IsAdmin {
-		for _, u := range s.users.List() {
-			if u.Transition {
-				c.TransitionCount++
-			}
-		}
 	}
 	nums := s.space.Numbers()
 	if nums.LimitSet && nums.Limit > 0 {

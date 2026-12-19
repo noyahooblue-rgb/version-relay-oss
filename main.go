@@ -101,7 +101,6 @@ func usage() {
   userunlock <用户名>      解除登录失败锁定
   userlist                 列出账号（不含任何密码信息）
   user list                列出账号（姓名/角色/状态/允许 IP/最近登录，§13.7）
-  user ip add|remove|list  管理某账号的允许 IP（§13.7 命令行应急）
   user role <用户名> <admin|manager>   改角色（admin=系统管理员）
   user name <用户名> <姓名>            改姓名
   user unlock|enable|disable <用户名>  解锁 / 启用 / 禁用账号

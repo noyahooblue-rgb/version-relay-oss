@@ -251,7 +251,6 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/admin/users/set-disabled", permAdmin, s.handleAdminUsersSetDisabled)
 	reg.handle("POST", "/api/admin/users/unlock", permAdmin, s.handleAdminUsersUnlock)
 	reg.handle("POST", "/api/admin/users/delete", permAdmin, s.handleAdminUsersDelete)
-	reg.handle("POST", "/api/admin/users/rejected-logins", permAdmin, s.handleAdminUsersRejectedLogins)
 	// 0.8.2 F5: read-only audit-log viewer (sysadmin only).
 	reg.handle("POST", "/api/admin/audit/list", permAdmin, s.handleAdminAuditList)
 
