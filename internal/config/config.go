@@ -3,7 +3,6 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,12 +54,12 @@ type Config struct {
 		PasswordMinLength int `yaml:"password_min_length"`
 	} `yaml:"login"`
 	Upload struct {
-		ChunkSizeMB        int      `yaml:"chunk_size_mb"`
+		ChunkSizeMB int `yaml:"chunk_size_mb"`
+		// IPWhitelist is RETIRED (redesign v2, 12-19): the key is
+		// still accepted so existing config files keep loading, but
+		// it is ignored; a non-empty value only logs one notice.
 		IPWhitelist        []string `yaml:"ip_whitelist"`
 		SessionExpireHours int      `yaml:"session_expire_hours"`
-
-		// WhitelistNets is IPWhitelist parsed (empty = no restriction).
-		WhitelistNets []*net.IPNet `yaml:"-"`
 	} `yaml:"upload"`
 	Seal struct {
 		ManifestFileName string `yaml:"manifest_file_name"`
@@ -316,33 +315,8 @@ func (c *Config) validate() error {
 	if c.Upload.SessionExpireHours < 1 {
 		return fmt.Errorf("upload.session_expire_hours 必须 >= 1，当前 %d", c.Upload.SessionExpireHours)
 	}
-	for _, entry := range c.Upload.IPWhitelist {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		if ip := net.ParseIP(entry); ip != nil {
-			if ip.To4() == nil {
-				// S6 (§13.3): this phase binds IPv4 only, so a
-				// leftover IPv6 whitelist entry can never match
-				// a write source — warn at startup and ignore
-				// the entry instead of silently keeping it.
-				fmt.Printf("警告: upload.ip_whitelist 条目 %q 是 IPv6 地址，本期仅支持 IPv4（S6），已忽略该条目。\n", entry)
-				continue
-			}
-			c.Upload.WhitelistNets = append(c.Upload.WhitelistNets,
-				&net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
-			continue
-		}
-		_, n, err := net.ParseCIDR(entry)
-		if err != nil {
-			return fmt.Errorf("upload.ip_whitelist 条目 %q 不是合法 IP 或 CIDR", entry)
-		}
-		if n.IP.To4() == nil {
-			fmt.Printf("警告: upload.ip_whitelist 条目 %q 是 IPv6 网段，本期仅支持 IPv4（S6），已忽略该条目。\n", entry)
-			continue
-		}
-		c.Upload.WhitelistNets = append(c.Upload.WhitelistNets, n)
+	if hasNonEmpty(c.Upload.IPWhitelist) {
+		fmt.Println("提示: upload.ip_whitelist 已废弃并被忽略（账号 IP 限制已取消），可以从配置文件里删掉这一行。")
 	}
 	return nil
 }
@@ -356,40 +330,14 @@ func (c *Config) validate() error {
 // standard at run time.
 func SameVolume(a, b string) bool { return sameVolume(a, b) }
 
-// IPAllowed reports whether ip passes the write/login IP whitelist
-// (§5.3: empty whitelist = no restriction; read paths never call this).
-func (c *Config) IPAllowed(ipStr string) bool {
-	if len(c.Upload.WhitelistNets) == 0 {
-		return true
-	}
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return false
-	}
-	for _, n := range c.Upload.WhitelistNets {
-		if n.Contains(ip) {
+// hasNonEmpty reports whether any entry is non-blank.
+func hasNonEmpty(list []string) bool {
+	for _, e := range list {
+		if strings.TrimSpace(e) != "" {
 			return true
 		}
 	}
 	return false
-}
-
-// WhitelistEntries returns the config-file whitelist as it is actually
-// enforced (IPv6 entries already dropped by validate), in canonical
-// form: a single IP as "a.b.c.d", a range in CIDR notation. The admin
-// page lists these read-only and marked 「来自配置文件」 (0.8.5): they
-// are always part of the effective whitelist and can only be changed
-// in version-relay.yaml.
-func (c *Config) WhitelistEntries() []string {
-	out := make([]string, 0, len(c.Upload.WhitelistNets))
-	for _, n := range c.Upload.WhitelistNets {
-		if ones, bits := n.Mask.Size(); ones == bits {
-			out = append(out, n.IP.String())
-			continue
-		}
-		out = append(out, n.String())
-	}
-	return out
 }
 
 // withinDir reports whether p equals dir or lives underneath it.

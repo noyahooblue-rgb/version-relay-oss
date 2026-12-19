@@ -26,6 +26,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/fsopen"
 )
 
 const (
@@ -230,7 +231,7 @@ func IsArchiveCandidate(name string) bool {
 // IsZipFile checks whether the file on disk can be opened as a ZIP archive
 // (including self-extracting .exe archives with a leading MZ stub).
 func IsZipFile(diskPath string) bool {
-	f, err := os.Open(diskPath)
+	f, err := fsopen.Open(diskPath)
 	if err != nil {
 		return false
 	}
@@ -622,7 +623,7 @@ func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth 
 }
 
 func (m *Manager) buildIndex(relPath, diskPath string, fi os.FileInfo, sealed bool) (*Index, error) {
-	f, err := os.Open(diskPath)
+	f, err := fsopen.Open(diskPath)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +767,7 @@ func (m *Manager) openEntry(diskPath, innerPath string, yieldCounter *atomic.Int
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	f, err := os.Open(diskPath)
+	f, err := fsopen.Open(diskPath)
 	if err != nil {
 		return nil, Entry{}, err
 	}

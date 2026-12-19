@@ -48,54 +48,35 @@ func TestM25UserCLIFamily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := us.CreateAccount(users.AccountSpec{
+	if err := us.CreateAccount(users.AccountSpec{
 		DisplayName: "DEMO-USER-A", Login: "demo-user-a", Password: "demo-user-a-pass-1", Role: users.RoleAdmin,
-		IPs: []users.IPBinding{{Value: "198.18.0.1"}},
 	}, 10); err != nil {
 		t.Fatal(err)
 	}
 	cfg := []string{"-config", cfgPath}
 
-	// user ip list / add / remove.
-	if code := cmdUser(append([]string{"ip", "list"}, append(cfg, "demo-user-a")...)); code != 0 {
-		t.Fatalf("user ip list = %d", code)
-	}
-	if code := cmdUser(append([]string{"ip", "add"}, append(cfg, "demo-user-a", "198.18.0.2")...)); code != 0 {
-		t.Fatalf("user ip add = %d", code)
-	}
-	u, _ := us.Get("demo-user-a")
-	if len(u.AllowedIPs) != 2 {
-		t.Fatalf("after ip add: %+v", u.AllowedIPs)
-	}
-	if code := cmdUser(append([]string{"ip", "remove"}, append(cfg, "demo-user-a", "198.18.0.2")...)); code != 0 {
-		t.Fatalf("user ip remove = %d", code)
-	}
-	// Removing the sole sysadmin's LAST IP is refused (§13.7:
-	// 删光 IP would zero the loginable-admin count).
-	if code := cmdUser(append([]string{"ip", "remove"}, append(cfg, "demo-user-a", "198.18.0.1")...)); code != 1 {
-		t.Fatalf("user ip remove last-admin-last-IP = %d, want 1 (refused)", code)
-	}
-	// On an ordinary account, removing the LAST IP succeeds with a
-	// warning and leaves 未配置 IP (never back to transition) —
-	// §13.8/§13.10.
-	if _, err := us.CreateAccount(users.AccountSpec{
+	// Redesign v2: `user ip …` is retired — it still exits 0 (old
+	// operator scripts keep working) and changes nothing.
+	if err := us.CreateAccount(users.AccountSpec{
 		DisplayName: "DEMO-USER-B", Login: "demo-user-b", Password: "demo-user-b-pass-123", Role: users.RoleManager,
-		IPs: []users.IPBinding{{Value: "198.18.0.8"}},
 	}, 10); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdUser(append([]string{"ip", "remove"}, append(cfg, "demo-user-b", "198.18.0.8")...)); code != 0 {
-		t.Fatalf("user ip remove last = %d", code)
+	before, _ := us.Get("demo-user-a")
+	for _, sub := range [][]string{{"ip", "list"}, {"ip", "add"}, {"ip", "remove"}} {
+		args := append(append(sub, cfg...), "demo-user-a", "198.18.0.2")
+		if code := cmdUser(args); code != 0 {
+			t.Fatalf("user %v = %d, want 0 (retired no-op)", sub, code)
+		}
 	}
-	u, _ = us.Get("demo-user-b")
-	if len(u.AllowedIPs) != 0 || u.Transition {
-		t.Fatalf("after removing all IPs: ips=%v transition=%v", u.AllowedIPs, u.Transition)
+	if after, _ := us.Get("demo-user-a"); after.UserVersion != before.UserVersion || len(after.AllowedIPs) != len(before.AllowedIPs) {
+		t.Fatalf("retired user ip changed the account: %+v → %+v", before, after)
 	}
 	// user name / role.
 	if code := cmdUser(append([]string{"name"}, append(cfg, "demo-user-a", "DEMO-USER-A丰")...)); code != 0 {
 		t.Fatalf("user name = %d", code)
 	}
-	if u, _ = us.Get("demo-user-a"); u.DisplayName != "DEMO-USER-A丰" {
+	if u, _ := us.Get("demo-user-a"); u.DisplayName != "DEMO-USER-A丰" {
 		t.Fatalf("display name = %q", u.DisplayName)
 	}
 	if code := cmdUser(append([]string{"role"}, append(cfg, "demo-user-a", "manager")...)); code != 1 {

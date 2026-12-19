@@ -185,10 +185,10 @@ type SpeedDiag struct {
 	// ViaProxy: the JFrog address goes through a proxy. The address
 	// itself is never kept here (task records are shown to every
 	// version admin; the address is for system admins, self_check).
-	ViaProxy    bool      `json:"via_proxy,omitempty"`
-	Ratio       float64   `json:"ratio,omitempty"` // upload ÷ single download
-	Verdict     string    `json:"verdict,omitempty"`
-	Conclusion  string    `json:"conclusion"`
+	ViaProxy   bool    `json:"via_proxy,omitempty"`
+	Ratio      float64 `json:"ratio,omitempty"` // upload ÷ single download
+	Verdict    string  `json:"verdict,omitempty"`
+	Conclusion string  `json:"conclusion"`
 }
 
 // proxyFunc is the proxy choice the uploads use (a seam for tests:

@@ -237,27 +237,7 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
       return !!u && u.status === '正常';
     });
 
-  // 10) change own IP bindings (self-change warning confirm)
-  log(' -- case: 改自己IP');
-  await page.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
-  await adminMenuAct('walk-legacy', 'edit');
-  await page.waitForSelector('#user-sheet.is-open', { timeout: 6000 });
-  await page.fill('#user-sheet .ip-val >> nth=0', '198.19.0.9');
-  await page.click('#sheet-save');
-  await page.waitForSelector('.modal', { timeout: 6000 }).catch(() => {});
-  const stSelf = await modalState(page);
-  if (check('C2 改自己IP: warning dialog opens', !!stSelf, stSelf && stSelf.title)) {
-    check('C2 改自己IP: initial focus is not the danger button', !stSelf.focusIsDanger && stSelf.focusText !== stSelf.okText, 'focus=' + stSelf.focusText + ' ok=' + stSelf.okText);
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
-    const l = await api(page, '/api/admin/users/list', {});
-    const me = (l.body.users || []).find(x => x.login === 'walk-legacy');
-    const unchanged = !(me.ips || []).some(b => b.value === '198.19.0.9');
-    check('C2 改自己IP: Enter does not execute', unchanged);
-    await shot(page, 'c2-self-ip');
-  }
-  await page.click('#sheet-cancel').catch(() => {});
-  await page.waitForTimeout(300);
+  // 10) (retired in redesign v2: there are no IP bindings to change)
 
   // 11) R4 batch replace: go button disabled until the checkbox
   // is ticked; Enter never starts a replace upload.

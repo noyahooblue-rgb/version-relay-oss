@@ -43,15 +43,13 @@ const (
 func newM25Server(t *testing.T) (*Server, string) {
 	t.Helper()
 	srv, _, dataDir := newM2Server(t, "")
-	if _, err := srv.Users().CreateAccount(users.AccountSpec{
+	if err := srv.Users().CreateAccount(users.AccountSpec{
 		DisplayName: "DEMO-USER-A", Login: m25AdminLogin, Password: m25AdminPass, Role: users.RoleAdmin,
-		IPs: []users.IPBinding{{Value: "192.0.2.0/24", Note: "测试网段"}},
 	}, 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.Users().CreateAccount(users.AccountSpec{
+	if err := srv.Users().CreateAccount(users.AccountSpec{
 		DisplayName: "DEMO-USER-B", Login: m25WorkerLogin, Password: m25WorkerPass, Role: users.RoleManager,
-		IPs: []users.IPBinding{{Value: "192.0.2.0/24"}},
 	}, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +111,11 @@ func TestM25AdminAPIRoleMatrix(t *testing.T) {
 		t.Fatalf("admin list = %d: %s", rec.Code, rec.Body.String())
 	}
 	body := decodeJSON(t, rec)
-	if body["current_ip"] != testClientIP {
-		t.Fatalf("current_ip = %v", body["current_ip"])
-	}
-	if _, ok := body["transition_count"]; !ok {
-		t.Fatal("list lacks transition_count")
+	// Redesign v2: no IP payload any more.
+	for _, k := range []string{"current_ip", "transition_count", "config_ips"} {
+		if _, ok := body[k]; ok {
+			t.Fatalf("list still carries retired field %q", k)
+		}
 	}
 	rows := body["users"].([]any)
 	var worker map[string]any
@@ -136,30 +134,22 @@ func TestM25AdminCRUDAndTombstone(t *testing.T) {
 	srv, _ := newM25Server(t)
 	ac, acsrf := loginAsM25(t, srv, m25AdminLogin, m25AdminPass)
 
-	// Create with a range binding → succeeds with warnings.
+	// Create (no IP list since redesign v2) → succeeds.
 	rec := adminCall(t, srv, "/api/admin/users/create",
-		`{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager","ips":[{"value":"198.18.9.0/24","note":"网段"}]}`, ac, acsrf)
+		`{"display_name":"DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager"}`, ac, acsrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 	}
-	if ws := decodeJSON(t, rec)["warnings"].([]any); len(ws) == 0 {
-		t.Fatal("range create returned no warnings")
-	}
-	// Duplicate single IP → 400 naming the owner (§13.10).
-	rec = adminCall(t, srv, "/api/admin/users/create",
-		`{"display_name":"DEMO-USER-D","login":"demo-user-d","password":"demo-user-d-pass-1","role":"manager","ips":[{"value":"192.0.2.1"}]}`, ac, acsrf)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "已经是") {
-		t.Fatalf("duplicate-IP create = %d: %s", rec.Code, rec.Body.String())
-	}
-	// Create with no IPs → 400 (§13.10).
+	// A client still sending the retired "ips" field is refused
+	// (strict decoding), never silently half-applied.
 	rec = adminCall(t, srv, "/api/admin/users/create",
 		`{"display_name":"DEMO-USER-D","login":"demo-user-d","password":"demo-user-d-pass-1","role":"manager","ips":[]}`, ac, acsrf)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("no-IP create = %d", rec.Code)
+		t.Fatalf("create with retired ips field = %d", rec.Code)
 	}
-	// Edit: rename + bind a concrete IP.
+	// Edit: rename.
 	rec = adminCall(t, srv, "/api/admin/users/update",
-		`{"login":"demo-user-c","display_name":"DEMO-USER-C五","ips":[{"value":"198.18.9.9"}]}`, ac, acsrf)
+		`{"login":"demo-user-c","display_name":"DEMO-USER-C五"}`, ac, acsrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -178,7 +168,7 @@ func TestM25AdminCRUDAndTombstone(t *testing.T) {
 	}
 	// §13.10 tombstone: the same login can never be created again.
 	rec = adminCall(t, srv, "/api/admin/users/create",
-		`{"display_name":"新DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager","ips":[{"value":"198.18.9.10"}]}`, ac, acsrf)
+		`{"display_name":"新DEMO-USER-C","login":"demo-user-c","password":"demo-user-c-pass-1","role":"manager"}`, ac, acsrf)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "不能复用") {
 		t.Fatalf("recreate tombstoned = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -186,9 +176,8 @@ func TestM25AdminCRUDAndTombstone(t *testing.T) {
 
 func TestM25TargetsSetAdminOnly(t *testing.T) {
 	srv, _, _ := newM4Server(t) // m2User here is a sysadmin fixture
-	if _, err := srv.Users().CreateAccount(users.AccountSpec{
+	if err := srv.Users().CreateAccount(users.AccountSpec{
 		DisplayName: "DEMO-USER-B", Login: m25WorkerLogin, Password: m25WorkerPass, Role: users.RoleManager,
-		IPs: []users.IPBinding{{Value: "192.0.2.0/24"}},
 	}, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -211,21 +200,24 @@ func TestM25TargetsSetAdminOnly(t *testing.T) {
 
 func TestM25LoginUnifiedMessageAndAudit(t *testing.T) {
 	srv, dataDir := newM25Server(t)
-	// Wrong password from the bound IP → unified message (§13.10).
+	// Wrong password → unified message (§13.10), which no longer
+	// mentions the source computer (redesign v2).
 	rec := loginFrom(t, srv, m25WorkerLogin, "wrong-password", testClientIP)
 	if rec.Code != http.StatusUnauthorized ||
-		!strings.Contains(rec.Body.String(), "登录名、密码或来源电脑不符") ||
-		!strings.Contains(rec.Body.String(), "你当前的 IP 是 "+testClientIP) {
+		!strings.Contains(rec.Body.String(), "登录名或密码不正确") ||
+		strings.Contains(rec.Body.String(), "来源电脑") {
 		t.Fatalf("wrong-password login = %d: %s", rec.Code, rec.Body.String())
 	}
-	// CORRECT password from a foreign IP (outside the bound /24)
-	// → the very same unified message (the page cannot tell the
-	// two apart).
+	// Unknown login name → the very same message.
+	rec = loginFrom(t, srv, "demo-nobody", m25WorkerPass, testClientIP)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "登录名或密码不正确") {
+		t.Fatalf("unknown-login = %d: %s", rec.Code, rec.Body.String())
+	}
+	// CORRECT password from a different computer → logged in (the
+	// IP restriction is gone).
 	rec = loginFrom(t, srv, m25WorkerLogin, m25WorkerPass, "198.51.100.99")
-	if rec.Code != http.StatusUnauthorized ||
-		!strings.Contains(rec.Body.String(), "登录名、密码或来源电脑不符") ||
-		!strings.Contains(rec.Body.String(), "你当前的 IP 是 198.51.100.99") {
-		t.Fatalf("foreign-IP login = %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login from another computer = %d: %s", rec.Code, rec.Body.String())
 	}
 	// The audit log records the TRUE reason and the display name
 	// (§13.9 item 12).
@@ -235,8 +227,8 @@ func TestM25LoginUnifiedMessageAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := string(raw)
-	if !strings.Contains(log, "来源 IP 不在该账号允许列表内") {
-		t.Fatalf("audit lacks the true IP-mismatch reason:\n%s", log)
+	if !strings.Contains(log, "用户名或密码不正确") {
+		t.Fatalf("audit lacks the true bad-credentials reason:\n%s", log)
 	}
 	// S8-1: audit lines are JSON now — the
 	// display name is the record's "name" field, checked
@@ -263,92 +255,6 @@ func TestM25LoginUnifiedMessageAndAudit(t *testing.T) {
 	}
 	if strings.Contains(string(araw), "DEMO-USER-B") || strings.Contains(string(araw), "DEMO-USER-A") {
 		t.Fatalf("access log contains a display name:\n%s", araw)
-	}
-}
-
-func TestM25TwoLayerIPCheck(t *testing.T) {
-	// Global layer blocks: since 0.8.5 the gate is the union of the
-	// config-file whitelist and every account's page-configured
-	// bindings, so a global refusal needs a source covered by NEITHER
-	// (the account's binding is moved off the client too). The gate
-	// fires before the personal check, so the refusal is the gate's
-	// 403, not the personal layer's 401 (§13.10, 0.8.5 decision).
-	srv, _, _ := newM2Server(t, "  ip_whitelist: [\"198.19.0.0/16\"]\n")
-	if _, err := srv.Users().SetAllowedIPs(m2User, []users.IPBinding{{Value: "198.19.4.1"}}); err != nil {
-		t.Fatal(err)
-	}
-	rec := loginFrom(t, srv, m2User, m2Pass, testClientIP)
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "登录名、密码或来源电脑不符") {
-		t.Fatalf("global-blocked login = %d: %s", rec.Code, rec.Body.String())
-	}
-	// Personal layer blocks: global whitelist covers the client,
-	// the account's own list does not → refused (§13.10).
-	srv2, _, _ := newM2Server(t, "  ip_whitelist: [\"192.0.2.0/24\"]\n")
-	if _, err := srv2.Users().SetAllowedIPs(m2User, []users.IPBinding{{Value: "198.19.4.1"}}); err != nil {
-		t.Fatal(err)
-	}
-	rec = loginFrom(t, srv2, m2User, m2Pass, testClientIP)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("personal-blocked login = %d: %s", rec.Code, rec.Body.String())
-	}
-	// Both layers pass → login succeeds.
-	srv3, _, _ := newM2Server(t, "  ip_whitelist: [\"192.0.2.0/24\"]\n")
-	rec = loginFrom(t, srv3, m2User, m2Pass, testClientIP)
-	if rec.Code != http.StatusFound {
-		t.Fatalf("two-layer-pass login = %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestM25SelfIPWarning(t *testing.T) {
-	srv, _ := newM25Server(t)
-	ac, acsrf := loginAsM25(t, srv, m25AdminLogin, m25AdminPass)
-	// §13.10/§13.6: editing your own IPs so your current IP drops
-	// out → 409 warning first.
-	rec := adminCall(t, srv, "/api/admin/users/update",
-		`{"login":"admin1","ips":[{"value":"198.19.7.3"}]}`, ac, acsrf)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "self_ip_warning") ||
-		!strings.Contains(rec.Body.String(), "保存后你将无法从当前电脑登录") {
-		t.Fatalf("self-IP update = %d: %s", rec.Code, rec.Body.String())
-	}
-	// With explicit confirmation it saves.
-	rec = adminCall(t, srv, "/api/admin/users/update",
-		`{"login":"admin1","ips":[{"value":"198.19.7.3"}],"confirm_self_ip":true}`, ac, acsrf)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("confirmed self-IP update = %d: %s", rec.Code, rec.Body.String())
-	}
-	u, _ := srv.Users().Get(m25AdminLogin)
-	if len(u.AllowedIPs) != 1 || u.AllowedIPs[0].Value != "198.19.7.3" {
-		t.Fatalf("admin IPs after update = %+v", u.AllowedIPs)
-	}
-}
-
-func TestM25RejectedLoginsEndpoint(t *testing.T) {
-	srv, _ := newM25Server(t)
-	// One IP-mismatch rejection for worker1 from a foreign IP
-	// (outside the bound /24).
-	rec := loginFrom(t, srv, m25WorkerLogin, m25WorkerPass, "198.51.100.55")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("foreign login = %d", rec.Code)
-	}
-	ac, acsrf := loginAsM25(t, srv, m25AdminLogin, m25AdminPass)
-	rec = adminCall(t, srv, "/api/admin/users/rejected-logins", `{"login":"worker1"}`, ac, acsrf)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("rejected-logins = %d: %s", rec.Code, rec.Body.String())
-	}
-	found := false
-	for _, rj := range decodeJSON(t, rec)["rejected"].([]any) {
-		if rj.(map[string]any)["ip"] == "198.51.100.55" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("rejected list lacks 198.51.100.55: %s", rec.Body.String())
-	}
-	// Managers cannot read it (sysadmin-only surface).
-	wc, wcsrf := loginAsM25(t, srv, m25WorkerLogin, m25WorkerPass)
-	rec = adminCall(t, srv, "/api/admin/users/rejected-logins", `{"login":"worker1"}`, wc, wcsrf)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("manager rejected-logins = %d", rec.Code)
 	}
 }
 

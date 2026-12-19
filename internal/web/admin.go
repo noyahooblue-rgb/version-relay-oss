@@ -47,19 +47,17 @@ func decodeAdminBody(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // adminUserView is one row of the §13.6 single list.
 type adminUserView struct {
-	UserID      string            `json:"user_id"`
-	Login       string            `json:"login"`
-	DisplayName string            `json:"display_name"`
-	Role        string            `json:"role"`
-	RoleLabel   string            `json:"role_label"`
-	Status      string            `json:"status"`
-	LockedUntil *time.Time        `json:"locked_until,omitempty"`
-	Transition  bool              `json:"transition,omitempty"`
-	IPs         []users.IPBinding `json:"ips"`
-	LastLoginAt *time.Time        `json:"last_login_at,omitempty"`
-	LastLoginIP string            `json:"last_login_ip,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
-	Self        bool              `json:"self,omitempty"`
+	UserID      string     `json:"user_id"`
+	Login       string     `json:"login"`
+	DisplayName string     `json:"display_name"`
+	Role        string     `json:"role"`
+	RoleLabel   string     `json:"role_label"`
+	Status      string     `json:"status"`
+	LockedUntil *time.Time `json:"locked_until,omitempty"`
+	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	LastLoginIP string     `json:"last_login_ip,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	Self        bool       `json:"self,omitempty"`
 }
 
 func (s *Server) adminView(u *users.User, self string, now time.Time) adminUserView {
@@ -70,14 +68,9 @@ func (s *Server) adminView(u *users.User, self string, now time.Time) adminUserV
 		Role:        u.RoleOrDefault(),
 		RoleLabel:   users.RoleLabel(u.RoleOrDefault()),
 		Status:      u.Status(now),
-		Transition:  u.Transition,
-		IPs:         u.AllowedIPs,
 		LastLoginIP: u.LastLoginIP,
 		CreatedAt:   u.CreatedAt,
 		Self:        u.Name == self,
-	}
-	if v.IPs == nil {
-		v.IPs = []users.IPBinding{}
 	}
 	if !u.LastLoginAt.IsZero() {
 		t := u.LastLoginAt
@@ -97,31 +90,19 @@ func (s *Server) handleAdminUsersList(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	list := s.users.List()
 	views := make([]adminUserView, 0, len(list))
-	transition := 0
 	for _, u := range list {
-		if u.Transition {
-			transition++
-		}
 		views = append(views, s.adminView(u, ac.User, now))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"users": views,
-		// §13.8 banner count + §13.11 sysadmin-login toast source.
-		"transition_count": transition,
-		// §13.6: 「当前你的 IP 是 x.x.x.x」 click-to-fill source.
-		"current_ip": clientIP(r),
-		// 0.8.5: config-file whitelist entries, shown read-only and
-		// marked 「来自配置文件」; the page cannot delete them.
-		"config_ips": s.cfg.WhitelistEntries(),
 	})
 }
 
 type adminCreateReq struct {
-	DisplayName string            `json:"display_name"`
-	Login       string            `json:"login"`
-	Password    string            `json:"password"`
-	Role        string            `json:"role"`
-	IPs         []users.IPBinding `json:"ips"`
+	DisplayName string `json:"display_name"`
+	Login       string `json:"login"`
+	Password    string `json:"password"`
+	Role        string `json:"role"`
 }
 
 func (s *Server) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) {
@@ -133,12 +114,11 @@ func (s *Server) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) 
 	if !decodeAdminBody(w, r, &req) {
 		return
 	}
-	warnings, err := s.users.CreateAccount(users.AccountSpec{
+	err := s.users.CreateAccount(users.AccountSpec{
 		DisplayName: req.DisplayName,
 		Login:       req.Login,
 		Password:    req.Password,
 		Role:        req.Role,
-		IPs:         req.IPs,
 	}, s.cfg.Login.PasswordMinLength)
 	if err != nil {
 		s.auditOp(ac.User, clientIP(r), "账号管理", req.Login, "新增失败: "+err.Error())
@@ -146,23 +126,17 @@ func (s *Server) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.auditOp(ac.User, clientIP(r), "账号管理", req.Login,
-		fmt.Sprintf("新增账号 姓名=%s 角色=%s IP %d 条", req.DisplayName, users.RoleLabel(req.Role), len(req.IPs)))
+		fmt.Sprintf("新增账号 姓名=%s 角色=%s", req.DisplayName, users.RoleLabel(req.Role)))
 	u, _ := s.users.Get(req.Login)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":     s.adminView(u, ac.User, time.Now()),
-		"warnings": warnings,
+		"user": s.adminView(u, ac.User, time.Now()),
 	})
 }
 
 type adminUpdateReq struct {
-	Login       string             `json:"login"`
-	DisplayName *string            `json:"display_name,omitempty"`
-	Role        *string            `json:"role,omitempty"`
-	IPs         *[]users.IPBinding `json:"ips,omitempty"`
-	// ConfirmSelfIP acknowledges the §13.6 warning: the editor is
-	// changing their OWN IP list to one not containing the IP they
-	// are currently connecting from.
-	ConfirmSelfIP bool `json:"confirm_self_ip,omitempty"`
+	Login       string  `json:"login"`
+	DisplayName *string `json:"display_name,omitempty"`
+	Role        *string `json:"role,omitempty"`
 }
 
 func (s *Server) handleAdminUsersUpdate(w http.ResponseWriter, r *http.Request) {
@@ -180,21 +154,7 @@ func (s *Server) handleAdminUsersUpdate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ip := clientIP(r)
-	// §13.6 self-IP warning: changing your own list so it no longer
-	// contains your current IP needs an explicit confirmation.
-	if req.IPs != nil && req.Login == ac.User && !req.ConfirmSelfIP {
-		probe := &users.User{AllowedIPs: *req.IPs}
-		if !probe.IPAllowedFor(ip) {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":   "保存后你将无法从当前电脑登录",
-				"code":    "self_ip_warning",
-				"current": ip,
-			})
-			return
-		}
-	}
 	var changes []string
-	var warnings []string
 	if req.DisplayName != nil && *req.DisplayName != target.DisplayName {
 		if err := s.users.SetDisplayName(req.Login, *req.DisplayName); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -209,22 +169,12 @@ func (s *Server) handleAdminUsersUpdate(w http.ResponseWriter, r *http.Request) 
 		}
 		changes = append(changes, fmt.Sprintf("角色 %s → %s", users.RoleLabel(target.RoleOrDefault()), users.RoleLabel(*req.Role)))
 	}
-	if req.IPs != nil {
-		ws, err := s.users.SetAllowedIPs(req.Login, *req.IPs)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		warnings = ws
-		changes = append(changes, fmt.Sprintf("允许 IP %d 条 → %d 条", len(target.AllowedIPs), len(*req.IPs)))
-	}
 	if len(changes) > 0 {
 		s.auditOp(ac.User, ip, "账号管理", req.Login, "编辑: "+strings.Join(changes, "; "))
 	}
 	u, _ := s.users.Get(req.Login)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":     s.adminView(u, ac.User, time.Now()),
-		"warnings": warnings,
+		"user": s.adminView(u, ac.User, time.Now()),
 	})
 }
 
@@ -329,33 +279,6 @@ func (s *Server) handleAdminUsersDelete(w http.ResponseWriter, r *http.Request) 
 	s.auditOp(ac.User, clientIP(r), "账号管理", req.Login,
 		fmt.Sprintf("删除账号 姓名=%s 角色=%s（登录名已退役，不得复用）", target.Display(), users.RoleLabel(target.RoleOrDefault())))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleAdminUsersRejectedLogins(w http.ResponseWriter, r *http.Request) {
-	_, ok := s.guardAdmin(w, r)
-	if !ok {
-		return
-	}
-	var req adminLoginReq
-	if !decodeAdminBody(w, r, &req) {
-		return
-	}
-	if _, exists := s.users.Get(req.Login); !exists {
-		writeJSONError(w, http.StatusNotFound, "账号不存在: "+req.Login)
-		return
-	}
-	// §13.11: only IP-mismatch rejections from the last 7 days feed
-	// the one-click add-IP list. (Adding still runs the full
-	// uniqueness/range validation through the update endpoint.)
-	since := time.Now().Add(-7 * 24 * time.Hour)
-	all := s.users.RecentRejected(req.Login, since)
-	out := make([]users.RejectedLogin, 0, len(all))
-	for _, rj := range all {
-		if strings.Contains(rj.Reason, "不在该账号允许列表") || strings.Contains(rj.Reason, "未配置允许 IP") {
-			out = append(out, rj)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"rejected": out})
 }
 
 type accountPasswordReq struct {

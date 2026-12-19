@@ -30,7 +30,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -114,10 +113,6 @@ func (reg *taskRegistry) startOp(kind, path string, op users.Operator) (*sealTas
 	reg.tasks[t.ID] = t
 	reg.running[path] = t.ID
 	return t, true
-}
-
-func (reg *taskRegistry) finish(t *sealTask, err error) {
-	reg.finishWith(t, err, nil)
 }
 
 // finishWith is finish with the task's result fields published
@@ -954,7 +949,7 @@ func (s *Server) handleDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	// one-time token is issued only when the blocker list is
 	// empty. (The delete itself re-judges everything in
 	// handleDelete, so a stale preview authorizes nothing.)
-	preview, err := s.buildDeletePreview(rel)
+	preview, err := s.buildDeletePreview(r.Context(), rel)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -1004,6 +999,21 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseOp()
+	// Redesign v2 batch 4 review P1-2: the delete holds an op over the
+	// version in the shared op registry for the whole request, so it
+	// excludes (and is excluded by) seal / unseal / one-step delete /
+	// cleanup ops over its layer. Without it a second delete could run
+	// inside the delete window a one-step delete had opened.
+	releaseVerOp, ok := s.beginLayerOp(w, rel, "删除版本")
+	if !ok {
+		return
+	}
+	verOpHeld := true
+	defer func() {
+		if verOpHeld {
+			releaseVerOp()
+		}
+	}()
 	if !s.delTokens.consume(req.Token, ac.User, rel, time.Now()) {
 		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, "确认令牌无效或已过期")
 		writeCodedError(w, http.StatusForbidden, "confirm_token_invalid", "确认令牌无效或已过期，请重新发起删除", "")
@@ -1014,28 +1024,35 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "confirm_mismatch", "二次确认失败：请输入版本目录名「"+baseName(rel)+"」", "")
 		return
 	}
-	if s.refuseIfLayerFrozen(w, r, ac, rel, "删除") {
-		return
-	}
-	// TOCTOU re-check under the same rule as prepare.
-	if s.seals.Status(rel).Sealed {
-		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, "版本已封版，禁止删除")
-		writeCodedError(w, http.StatusForbidden, "sealed", "该版本已封版，禁止删除；如确需删除请先解封", "")
-		return
-	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		writeCodedError(w, http.StatusBadRequest, "reason_required", "删除版本必须填写原因", "")
 		return
 	}
+	// Redesign v2 (D1): the delete re-judges with the SAME rule set
+	// its preview used (deleteBlockersFor: seal, layer freeze, live
+	// tasks AND the 删除守卫), so a preview that showed no blocker can
+	// only be refused here when the state changed in between — and
+	// then with the same code and text the preview would now show.
 	layerRel, _ := seal.GoverningLayer(rel)
 	folder := baseName(rel)
 	beforeState := layerStateText(s.seals.LayerRecordOf(layerRel))
 	packing := s.packingDigestOf(layerRel, folder)
-	gst, gcode, gmsg, remoteNote := s.deleteGuard(r.Context(), layerRel, folder)
-	if gst != http.StatusOK {
-		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, gmsg+"；原因："+reason)
-		writeCodedError(w, gst, gcode, gmsg, "")
+	guard, remoteNote := s.deleteGuardBlockers(r.Context(), rel)
+	blockers := append(s.versionBaseBlockers(rel), guard...)
+	if len(blockers) > 0 {
+		b := blockers[0]
+		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, b.Text+"；原因："+reason)
+		writeCodedError(w, blockerStatus(b.Code), b.Code, b.Text, "")
+		return
+	}
+	if layerRel != "" && s.sealedOneStep(layerRel) {
+		// Redesign v2 D7: one step in a sealed layer. Its layer op
+		// covers this version, so the version op is handed over: the
+		// background task re-checks the layer under the layer op.
+		verOpHeld = false
+		releaseVerOp()
+		s.startSealedVersionDelete(w, r, ac, layerRel, folder, reason, remoteNote)
 		return
 	}
 	abs, _, _, err := s.resolveRel(rel)
@@ -1060,16 +1077,12 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败: "+err.Error())
 		return
 	}
-	_ = s.seals.Forget(rel)
-	// §13.9 item 7 follow rule: the uploader metadata moves into
-	// the trash with the file. S5 (§11 M3): the trash key carries
-	// this deletion's unique trash session ID.
-	if trel, rerr := filepath.Rel(s.trashDir, dst); rerr == nil {
-		sess := strings.Split(filepath.ToSlash(trel), "/")[0]
-		_ = s.filemeta.ToTrash(sess, rel)
-		s.trashIdx.record(sess, rel, ac.Operator(clientIP(r)))
+	if sess := trashSessionOf(s.trashDir, dst); sess != "" {
+		s.afterVersionTrashed(sess, rel, deletedSize, ac.Operator(clientIP(r)))
+	} else {
+		_ = s.seals.Forget(rel)
+		s.space.AddUsage(rel, -deletedSize)
 	}
-	s.space.AddUsage(rel, -deletedSize)
 	superseded := s.supersedeV1SessionsFor(rel)
 	s.auditOp(ac.User, clientIP(r), "删除版本", rel, fmt.Sprintf(
 		"成功（已移入回收区，保留 %d 天）；原因：%s；删除前层状态：%s；装箱单摘要：%s；%s；作废入库会话 %d 个",

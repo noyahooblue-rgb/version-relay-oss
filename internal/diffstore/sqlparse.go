@@ -120,43 +120,6 @@ func NormalizeSQL(raw string) string {
 	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(out.String()), ";"))
 }
 
-func stripSQLComments(s string) string {
-	var out strings.Builder
-	out.Grow(len(s))
-	inSingle := false
-	inDouble := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !inSingle && !inDouble {
-			// Single-line -- comment
-			if c == '-' && i+1 < len(s) && s[i+1] == '-' {
-				for i < len(s) && s[i] != '\n' {
-					i++
-				}
-				out.WriteByte(' ')
-				continue
-			}
-			// Block /* ... */ comment
-			if c == '/' && i+1 < len(s) && s[i+1] == '*' {
-				i += 2
-				for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
-					i++
-				}
-				i++ // skip '/'
-				out.WriteByte(' ')
-				continue
-			}
-		}
-		if c == '\'' && !inDouble {
-			inSingle = !inSingle
-		} else if c == '"' && !inSingle {
-			inDouble = !inDouble
-		}
-		out.WriteByte(c)
-	}
-	return out.String()
-}
-
 // LooksLikeSQL reports whether a string contains a recognizable SQL statement.
 func LooksLikeSQL(raw string) bool {
 	norm := NormalizeSQL(raw)

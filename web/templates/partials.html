@@ -36,7 +36,6 @@
          第三批尾批（1280 回退修复）：两个胶囊在 1440 宽以下只显示图标 + 数字（.cap-short），完整文字在 tooltip 与链接的无障碍名称里；
          1440 及以上显示完整文字（.cap-full）。空间胶囊的数字（已用量）由 app.js 从提示文字里取。 */}}
     <a href="/settings/space" class="cap tb-cap" id="tb-space" data-tone="{{if .SpaceHintWarn}}pending{{else}}idle{{end}}" data-tip="存储空间：点开空间管理" style="text-decoration:none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg><span class="cap-full" data-units>{{.SpaceHint}}</span><span class="cap-short" aria-hidden="true"></span></a>
-    {{if .TransitionCount}}<a href="/admin/users" class="cap tb-cap has-short" id="tb-trans" data-tone="pending" data-tip="仍有 {{.TransitionCount}} 个过渡账号未清理 · 点开账号管理" aria-label="仍有 {{.TransitionCount}} 个过渡账号未清理，点开账号管理" style="text-decoration:none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14a6 6 0 0 1 3.5 5.5"/></svg><span class="cap-full">仍有 {{.TransitionCount}} 个过渡账号未清理</span><span class="cap-short" aria-hidden="true">{{.TransitionCount}}</span></a>{{end}}
     {{end}}
     {{/* G-5/G-8：不用原生 title；图标与 aria-label 由 app.js 按当前主题同步（月亮/太阳 + 切换到深色/浅色模式） */}}
     <button type="button" class="btn btn-ghost btn-sm btn-icon" id="btn-theme" aria-label="切换到深色模式">

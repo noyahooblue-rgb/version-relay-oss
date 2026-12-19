@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
+	"version-relay/internal/fsopen"
 )
 
 // readLimitBps is the optional seal-read rate limit
@@ -76,7 +76,7 @@ func HashFile(path string) (string, error) {
 // manifest's SHA256, and computing them in the same pass as the
 // seal/verify SHA256 read keeps the extra cost at one read total.
 func HashFileMulti(path string) (sha256Hex, sha1Hex, md5Hex string, err error) {
-	f, err := os.Open(path)
+	f, err := fsopen.Open(path)
 	if err != nil {
 		return "", "", "", err
 	}

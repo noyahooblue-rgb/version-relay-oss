@@ -441,7 +441,7 @@
         <span class="time" data-t="table">{{template "tm" .ModTime}}</span>
         <span class="ops">
           {{if .Dir}}<a class="btn btn-soft btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>{{else}}<a class="btn btn-soft btn-sm" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>下载</a>{{end}}
-          {{if and $.IsAdmin (not $frozen)}}{{if or (not .Dir) (ge $.Depth 3)}}<button type="button" class="btn btn-del btn-sm btn-icon" data-tip="删除（移入回收区）" aria-label="删除 {{.Name}}" data-del-path="{{if $.DirRel}}{{$.DirRel}}/{{end}}{{.Name}}" data-del-name="{{.Name}}" data-del-dir="{{if .Dir}}1{{end}}"{{if and .Dir (eq $.Depth 3)}} data-del-version="1"{{end}}><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}{{end}}
+          {{if and $.IsAdmin (or (not $frozen) (and (eq $.LayerState "sealed") .Dir (eq $.Depth 3)))}}{{if or (not .Dir) (ge $.Depth 3)}}<button type="button" class="btn btn-del btn-sm btn-icon" data-tip="{{if $frozen}}删除版本文件夹（自动解封 → 移入回收区 → 重新封版）{{else}}删除（移入回收区）{{end}}" aria-label="删除 {{.Name}}" data-del-path="{{if $.DirRel}}{{$.DirRel}}/{{end}}{{.Name}}" data-del-name="{{.Name}}" data-del-dir="{{if .Dir}}1{{end}}"{{if and .Dir (eq $.Depth 3)}} data-del-version="1"{{end}}><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}{{end}}
         </span>
       </div>
       {{end}}{{else}}

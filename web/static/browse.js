@@ -254,6 +254,11 @@
   // 「删除本版本」 button per had left this
   // flow with no UI driver.)
   function deleteVersionFolder(btn, path, name) {
+    var busyToast = null;
+    function endBusyToast() {
+      if (busyToast) busyToast();
+      busyToast = null;
+    }
     C.api("/api/delete/prepare", { path: path }).then(function (prep) {
       var blockers = blockerItems(prep && ((prep.preview && prep.preview.blockers) || prep.blockers));
       if (blockers.length || !prep.token) {
@@ -264,7 +269,7 @@
       var pv = prep.preview || prep;
       var count = pv.file_count || prep.file_count || 0;
       var keep = pv.trash_retention_days ? "回收区保留 " + pv.trash_retention_days + " 天，期间可以恢复。" : "删除后保留一段时间，期间可以恢复。";
-      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.remote_note ? [pv.remote_note] : []);
+      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.reseal_note ? [pv.reseal_note] : []).concat(pv.remote_note ? [pv.remote_note] : []);
       var confirmTarget = prep.name || name;
       return C.confirm({
         title: "删除版本文件夹「" + name + "」？",
@@ -301,6 +306,13 @@
         return C.api("/api/delete", { path: path, token: prep.token, confirm_name: confirmTarget, reason: res.reason });
       });
     }).then(function (resp) {
+      if (!resp || !resp.task_id) return resp;
+      // Redesign v2 D7: sealed layer — wait for 解封 → 回收区 → 重新封版.
+      // Stays until the task ends (batch 4 review P2-3).
+      busyToast = C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle", ms: 600000 });
+      return C.waitSealTask(resp.task_id);
+    }).then(function (resp) {
+      endBusyToast();
       if (!resp) return;
       var row = btn.closest(".frow");
       if (row) row.remove();
@@ -309,6 +321,7 @@
       // so both listings agree.
       setTimeout(function () { window.location.reload(); }, 600);
     }).catch(function (e) {
+      endBusyToast();
       if (isDeleteBlocked(e) || C.code(e) === "sealed") {
         showBlocked(name, [{ code: C.code(e) === "sealed" ? "sealed" : "delete_blocked", text: e.message }]);
         return;

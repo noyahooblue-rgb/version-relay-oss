@@ -47,15 +47,17 @@ func TestYF2V082ConfirmFrozenLayerPreviewBlockers(t *testing.T) {
 	csrf := csrfFor(t, srv, cookie)
 	sealLayerViaHTTP(t, srv, cookie, csrf, layerRelOf)
 
-	// Version folder prepare: blockers include the seal class.
+	// Version folder prepare: redesign v2 D7 — a plainly sealed layer
+	// is no blocker for a whole version folder (the delete reseals
+	// itself); the preview says so instead.
 	rec := post(t, srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, versionRel), cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("version prepare = %d: %s", rec.Code, rec.Body.String())
 	}
 	pv := decodeJSON(t, rec)["preview"].(map[string]any)
 	codes := blockerCodes(t, pv)
-	if _, ok := codes["sealed"]; !ok {
-		t.Fatalf("version preview blockers = %v, want a sealed-coded blocker", pv["blockers"])
+	if _, ok := codes["sealed"]; ok || pv["reseal_note"] == nil {
+		t.Fatalf("version preview in a sealed layer = %v, want no sealed blocker and a reseal note", pv)
 	}
 
 	// Plain file inside the sealed layer: fs prepare preview

@@ -54,15 +54,6 @@ func TestRC6B6_ShareArea_PublicBrowseDownload_RoleUploadDelete_QuotaAudit(t *tes
 	if err := srv.users.Add("demo-user", "Pass1234!", 6); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = srv.users.AddIP("demo-admin", users.IPBinding{Value: "127.0.0.1"})
-	_, _ = srv.users.AddIP("demo-user", users.IPBinding{Value: "127.0.0.1"})
-	// Allow loopback login in test by enabling transition flag on test accounts.
-	uPath := filepath.Join(cfg.Storage.DataDir, "users.json")
-	if ub, err := os.ReadFile(uPath); err == nil {
-		ub = bytes.ReplaceAll(ub, []byte(`"role":`), []byte(`"transition":true,"role":`))
-		_ = os.WriteFile(uPath, ub, 0o600)
-	}
-	srv.users, _ = users.Open(uPath)
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

@@ -332,38 +332,6 @@ func (s *Store) collectLayer(abs string) (*layerTree, error) {
 	return tree, nil
 }
 
-// hashTree fills every entry's Hash with a FRESH full hash (§6.5:
-// the seal/verify paths never consult the cache). SHA1/MD5 are
-// computed in the same single read pass (io.MultiWriter inside
-// hashman.HashFileMulti, same read limit) for the remote-
-// comparison sidecar. onFile, when
-// non-nil, fires once per file AFTER its hash completes (P6
-// progress reporting, 0.8.2); it only observes — the read pass,
-// its rate limit and the results are unchanged.
-func hashTree(tree *layerTree, onFile func(size int64)) error {
-	hash := func(list []ManifestEntry) error {
-		for i := range list {
-			sum, sha1Hex, md5Hex, err := hashman.HashFileMulti(list[i].Abs)
-			if err != nil {
-				return fmt.Errorf("计算 %s 的哈希失败: %w", list[i].Rel, err)
-			}
-			list[i].Hash = sum
-			list[i].SHA1 = sha1Hex
-			list[i].MD5 = md5Hex
-			if onFile != nil {
-				onFile(list[i].Size)
-			}
-		}
-		return nil
-	}
-	for _, list := range tree.Folders {
-		if err := hash(list); err != nil {
-			return err
-		}
-	}
-	return hash(tree.Root)
-}
-
 // manifestPairs renders the total manifest (§1.8): folder segments
 // first (folders in byte order, entries prefixed "<folder>/"), then
 // the root segment with bare names. The plain sha256sum format is
@@ -415,18 +383,6 @@ func summarize(tree *layerTree) (folders []FolderDigest, rootDigest string, file
 		totalSize += e.Size
 	}
 	return folders, rootDigest, fileCount, totalSize
-}
-
-func sameFolders(a, b []FolderDigest) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // ---------- layer records ----------
@@ -990,7 +946,7 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	}
 	// rc5 §11.2: one content pass, each file opened without write
 	// sharing and its identity recorded around the hash.
-	if err := s.hashTreeOnce(rel, tree, onFile); err != nil {
+	if err := s.hashTreeOnce(rel, tree, onFile, false); err != nil {
 		return fail(err)
 	}
 	// v1.5: the reseal check lives here, so the web seal, the API
@@ -1121,8 +1077,26 @@ type LayerDiff struct {
 // stored total manifest (body authenticated against the record
 // first, §6.2). State transitions (§3): a sealed layer whose
 // content disagrees ENTERS the abnormal state; an abnormal layer
-// that verifies clean EXITS back to sealed (exit ①).
+// that verifies clean EXITS back to sealed (exit ①). Every file is
+// read (up to 4 at a time, one under a read limit).
 func (s *Store) VerifyLayer(rel string) (*LayerDiff, error) {
+	return s.verifyLayer(rel, true)
+}
+
+// VerifyLayerQuick is VerifyLayer for the publish path (redesign v2
+// batch 5): the manifest is authenticated and the file set compared
+// exactly as in VerifyLayer, but a file whose identity (file ID, size,
+// modification time, real change time) is unchanged since it was
+// hashed takes its digest from the hash cache instead of being read
+// again — the same proof the seal itself relies on (rc5 §11.2). Files
+// without such an entry, or without a real change time, are read.
+// It only runs on a sealed layer and never moves an abnormal layer
+// back to sealed: only the full VerifyLayer can do that.
+func (s *Store) VerifyLayerQuick(rel string) (*LayerDiff, error) {
+	return s.verifyLayer(rel, false)
+}
+
+func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	unlock := s.locks.Lock(rel)
 	defer unlock()
 
@@ -1132,6 +1106,9 @@ func (s *Store) VerifyLayer(rel string) (*LayerDiff, error) {
 	}
 	if rec == nil || (rec.State != StateSealed && rec.State != StateAbnormal) {
 		return nil, fmt.Errorf("%w: %s", ErrNotSealed, rel)
+	}
+	if !fresh && rec.State != StateSealed {
+		return nil, fmt.Errorf("%w: %s", ErrSealAbnormal, rel)
 	}
 	if rec.State == StateAbnormal && rec.Guard != nil {
 		// v1.5: verify never clears a reseal mismatch.
@@ -1164,7 +1141,10 @@ func (s *Store) VerifyLayer(rel string) (*LayerDiff, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := hashTree(tree, nil); err != nil {
+	if err := s.hashTreeOnce(rel, tree, nil, fresh); err != nil {
+		if errors.Is(err, errChangedDuringSeal) {
+			return nil, errChangedDuringVerify
+		}
 		return nil, err
 	}
 	want := make(map[string]string, len(pairs))
@@ -1257,16 +1237,22 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 			s.markAbnormal(rec, "执行前重验失败: "+err.Error())
 			return fmt.Errorf("%w: %s", ErrSealAbnormal, rel)
 		}
-		have := map[string]string{}
+		var kept []hashman.Entry
+		var paths []string
 		for _, e := range entries {
 			if e.Rel == s.manifestName {
 				continue
 			}
-			sum, err := hashman.HashFile(e.Abs)
-			if err != nil {
-				return err
-			}
-			have[folder+"/"+e.Rel] = sum
+			kept = append(kept, e)
+			paths = append(paths, e.Abs)
+		}
+		sums, err := hashFilesParallel(paths)
+		if err != nil {
+			return err
+		}
+		have := make(map[string]string, len(kept))
+		for i, e := range kept {
+			have[folder+"/"+e.Rel] = sums[i]
 		}
 		bad := false
 		for _, p := range pairs {

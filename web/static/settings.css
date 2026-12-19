@@ -51,3 +51,19 @@
 .set-pv-inline > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .set-pv-inline .i { flex: none; color: var(--text-2); }
 .set-pv-inline .mono { color: var(--text-1); overflow-wrap: anywhere; }
+
+/* Redesign v2 batch 7: 开放范围与功能开关 (inline styles moved here). */
+.access-row { gap: 12px; align-items: center; }
+.access-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; flex: none; }
+.access-scope { flex: none; width: 184px; }
+@media (max-width: 520px) {
+  .access-row { flex-wrap: wrap; }
+  .access-row > .grow { flex-basis: 100%; }
+  .access-scope { flex: 1 1 auto; width: auto; }
+}
+.cidr-box { flex-direction: column; align-items: stretch; gap: 10px; }
+.cidr-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cidr-preview[data-tone="ok"] { color: var(--ink-sealed); }
+.cidr-preview[data-tone="err"] { color: var(--ink-danger); }
+.cidr-list { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.cidr-item { padding: 8px 12px; border-radius: 10px; background: var(--bg-card-sub); align-items: center; gap: 10px; }

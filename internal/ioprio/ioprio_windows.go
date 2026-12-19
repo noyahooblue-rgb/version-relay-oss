@@ -16,7 +16,7 @@ const (
 var procSetThreadPriority = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadPriority")
 
 func setThreadPriority(mode uintptr) error {
-	h, _ := windows.GetCurrentThread() // pseudo handle, never fails
+	h := windows.CurrentThread() // pseudo handle, never fails
 	r, _, err := procSetThreadPriority.Call(uintptr(h), mode)
 	if r == 0 {
 		return err

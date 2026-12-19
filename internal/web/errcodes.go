@@ -70,7 +70,9 @@ var errorCodes = map[string]errorCodeInfo{
 	"production":       {http.StatusConflict, "版本标了“已上生产”，须系统管理员先取消标记"},
 	"publishing":       {http.StatusConflict, "类型层正在发布，发布结束前不能删除"},
 	"remote_not_empty": {http.StatusConflict, "版本已发布到 JFrog，目标下仍有文件，须人先在 JFrog 上手工删除"},
-	"remote_unknown":   {http.StatusConflict, "暂时无法确认 JFrog 上该版本是否已清空"},
+	// Redesign v2 D3: a same-name file exists and the caller did not choose 替换.
+	"exists":         {http.StatusConflict, "目标位置已有同名文件或文件夹"},
+	"remote_unknown": {http.StatusConflict, "暂时无法确认 JFrog 上该版本是否已清空"},
 
 	// rc6 B1: only 正式版本 are compared or marked 已上生产.
 	"production_feature": {http.StatusConflict, "功能版本不能标已上生产"},

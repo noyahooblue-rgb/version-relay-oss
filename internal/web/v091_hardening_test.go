@@ -22,7 +22,6 @@ import (
 
 	"version-relay/internal/apitoken"
 	"version-relay/internal/jfrog"
-	"version-relay/internal/users"
 )
 
 func createV091TestToken(t *testing.T, srv *Server, ck *http.Cookie, csrf string) string {
@@ -238,9 +237,6 @@ func TestP2MultiInitiatorUploadCompletionHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := srv.Users().SetDisplayName("uploader-b", "上传员乙（示例）"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.Users().SetAllowedIPs("uploader-b", []users.IPBinding{{Value: "192.0.2.2"}}); err != nil {
 		t.Fatal(err)
 	}
 	seedLayerSeal(t, srv, layerRelOf)

@@ -655,3 +655,21 @@ func printUninstallScope() {
 	fmt.Println("  存储根内的全部版本文件、JFrog CLI 自身配置。如需清理数据，请看运维手册")
 	fmt.Println("  「卸载与迁移」一节，或先用 cleanup 子命令预演待清理的旧版本。")
 }
+
+// bareAccount strips a leading ".\" (local machine) or "DOMAIN\"
+// prefix, leaving the plain account name used by NetUserAdd / icacls.
+func bareAccount(account string) string {
+	if i := strings.LastIndex(account, `\`); i >= 0 {
+		return account[i+1:]
+	}
+	return account
+}
+
+// localForm returns the account in the ".\name" form sc.exe expects
+// for a local account (a DOMAIN\name input is passed through).
+func localForm(account string) string {
+	if strings.Contains(account, `\`) {
+		return account
+	}
+	return `.\` + account
+}

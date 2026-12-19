@@ -55,13 +55,23 @@ func TestP1c3bPublishedVersionNeedsEmptyRemote(t *testing.T) {
 	if r := unseal(); r.StatusCode != http.StatusOK {
 		t.Fatalf("delete unseal with an empty remote = %d", r.StatusCode)
 	}
-	// The delete itself re-checks again: files reappear → 409.
+	// Redesign v2 (D1): with files back on the remote the PREVIEW
+	// already says so — remote_not_empty blocker, no token — instead
+	// of letting the user type the name and reason first.
 	seedStubRemote(t, map[string]string{"vr-test-repo/" + target + "/说明.txt": "x"})
 	prep := authedReq(t, srv, "/api/delete/prepare", strings.NewReader(fmt.Sprintf(`{"path":%q}`, versionRel)), cookie, writeHeaders(cookie, csrf))
+	if pj := decodeJSON(t, prep); pj["token"] != nil || !strings.Contains(prep.Body.String(), "remote_not_empty") {
+		t.Fatalf("prepare with remote files must show the blocker and issue no token: %d %s", prep.Code, prep.Body.String())
+	}
+	// The delete itself re-checks again: the remote empties, the
+	// preview passes, files reappear before the click → 409.
+	seedStubRemote(t, map[string]string{})
+	prep = authedReq(t, srv, "/api/delete/prepare", strings.NewReader(fmt.Sprintf(`{"path":%q}`, versionRel)), cookie, writeHeaders(cookie, csrf))
 	tok, _ := decodeJSON(t, prep)["token"].(string)
 	if tok == "" {
 		t.Fatalf("prepare = %d %s", prep.Code, prep.Body.String())
 	}
+	seedStubRemote(t, map[string]string{"vr-test-repo/" + target + "/说明.txt": "x"})
 	del := func(tok, reason string) (int, string) {
 		rec := authedReq(t, srv, "/api/delete", strings.NewReader(fmt.Sprintf(
 			`{"path":%q,"token":%q,"confirm_name":%q,"reason":%q}`, versionRel, tok, target, reason)), cookie, writeHeaders(cookie, csrf))

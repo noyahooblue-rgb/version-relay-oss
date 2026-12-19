@@ -273,9 +273,9 @@ func TestClientIPIgnoresForwardingHeaders(t *testing.T) {
 		req.Header.Set("Forwarded", "for="+testClientIP)
 	}
 
-	// Login: the REAL source (RemoteAddr) is outside the worker's
-	// bindings, so the login must fail with the unified 401 even
-	// though the spoofed headers name an allowed address.
+	// Login: since redesign v2 any source may log in, so the proof
+	// that no header is trusted is the RECORDED login IP — it must be
+	// the real RemoteAddr, not the spoofed address.
 	form := url.Values{"username": {m25WorkerLogin}, "password": {m25WorkerPass}, "next": {"/browse/"}}
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
 	req.RemoteAddr = "203.0.113.9:1234"
@@ -284,13 +284,15 @@ func TestClientIPIgnoresForwardingHeaders(t *testing.T) {
 	spoof(req)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("login from an unbound real IP with spoofed forwarding headers = %d, want 401 (a 302 would mean a header was trusted): %s",
-			rec.Code, rec.Body.String())
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login with spoofed forwarding headers = %d: %s", rec.Code, rec.Body.String())
+	}
+	if u, _ := srv.Users().Get(m25WorkerLogin); u.LastLoginIP != "203.0.113.9" {
+		t.Fatalf("recorded login IP = %q, want the real RemoteAddr 203.0.113.9 (a header was trusted)", u.LastLoginIP)
 	}
 
-	// Write path: a genuine session created from the bound IP,
-	// replayed from an unbound real IP with spoofed headers. The
+	// Write path: a genuine session created from the client IP,
+	// replayed from another real IP with spoofed headers. The
 	// session's IP binding judges by RemoteAddr, so the guard must
 	// stop it (401) before the handler ever sees it.
 	ck, csrf := loginAsM25(t, srv, m25WorkerLogin, m25WorkerPass)

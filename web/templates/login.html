@@ -11,7 +11,7 @@
       <h1 class="t22 semibold">版本中转站</h1>
     </div>
     <h2 class="t17 semibold" style="text-align:center">登录</h2>
-    <p class="muted t13 login-sub" style="margin:6px 0 16px">浏览与下载无需登录；上传、封版等写操作需要登录。一人一账号，登录还要求来源 IP 在你账号的允许列表里。</p>
+    <p class="muted t13 login-sub" style="margin:6px 0 16px">浏览与下载无需登录；上传、封版等写操作需要登录。一人一账号。</p>
     {{if .Error}}<p class="msg err" style="margin-bottom:12px"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13m0 3.5v.01"/></svg><span>{{.Error}}</span></p>{{end}}
     <form method="post" action="/login" style="display:flex;flex-direction:column;gap:14px">
       <input type="hidden" name="next" value="{{.Next}}">

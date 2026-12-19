@@ -337,3 +337,52 @@ func (r *LayerRecord) HasFolder(name string) bool {
 	}
 	return false
 }
+
+// ReleaseEmptyAfterDelete closes a delete window whose target was the
+// layer's last non-empty version folder (redesign v2 batch 4 review
+// P1-1): with no version left there is nothing to reseal, so the layer
+// returns to plain unsealed. It refuses unless the layer is in a
+// delete window, no non-empty version folder remains, and the layer
+// root and the folders that were empty at unseal time are as the
+// window recorded them — the same guard check a reseal makes.
+func (s *Store) ReleaseEmptyAfterDelete(rel string, op users.Operator) error {
+	unlock := s.locks.Lock(rel)
+	defer unlock()
+	rec, err := s.loadLayerRecord(rel)
+	if err != nil {
+		return err
+	}
+	if rec == nil || rec.State != StateUnsealed || rec.Guard == nil || rec.Guard.Mode != UnsealDelete {
+		return fmt.Errorf("%w: %s", ErrNotSealed, rel)
+	}
+	abs, err := s.resolveLayerDir(rel)
+	if err != nil {
+		return err
+	}
+	tree, err := s.collectLayer(abs)
+	if err != nil {
+		return err
+	}
+	if len(tree.Folders) != 0 {
+		return fmt.Errorf("类型层下仍有版本，不能按空层处理: %s", rel)
+	}
+	if err := s.hashTreeOnce(rel, tree, nil, false); err != nil {
+		return err
+	}
+	folders, rootDigest, _, _ := summarize(tree)
+	if bad := checkGuard(rec.Guard, tree, folders, rootDigest); bad != "" {
+		return fmt.Errorf("重封校验不通过：%s", bad)
+	}
+	target := rec.Guard.Target
+	s.setLayerReadOnly(rel, false)
+	rec.Guard = nil
+	if err := s.saveLayerRecord(rec); err != nil {
+		return err
+	}
+	s.DropLayerChecks(rel)
+	s.Invalidate(rel)
+	_ = s.appendHistory(rel, HistoryEvent{At: time.Now(), Action: "unseal_closed_empty", User: op.Login,
+		UserID: op.UserID, Name: op.Name, IP: op.IP, Folder: target,
+		Detail: "删除了本层最后一个版本，本层没有版本可封，回到未封版"})
+	return nil
+}

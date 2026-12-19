@@ -1,0 +1,42 @@
+// Typed access to the shared page chrome in web/static/app.js
+// (window.VRC): toasts and the three-grade confirm dialog. The new
+// pages reuse them so every page looks and behaves the same.
+
+export type ToastOptions = {
+  error?: boolean;
+  icon?: string;
+  tone?: string;
+  ms?: number;
+  undo?: () => void;
+};
+
+export type ConfirmOptions = {
+  level: 1 | 2 | 3;
+  title: string;
+  lead?: string;
+  cons?: string[];
+  confirmText?: string;
+  danger?: boolean;
+};
+
+type VRC = {
+  toast?: (text: string, opts?: ToastOptions) => (() => void) | undefined;
+  confirm?: (opts: ConfirmOptions) => Promise<unknown>;
+};
+
+function vrc(): VRC {
+  return ((window as unknown as { VRC?: VRC }).VRC) ?? {};
+}
+
+/** Shows a toast; returns its dismiss function (a no-op without app.js). */
+export function toast(text: string, opts: ToastOptions = {}): () => void {
+  const t = vrc().toast;
+  return (t && t(text, opts)) || (() => {});
+}
+
+/** Asks for confirmation; resolves false when the dialog is unavailable. */
+export async function confirmAsk(opts: ConfirmOptions): Promise<boolean> {
+  const c = vrc().confirm;
+  if (!c) return false;
+  return Boolean(await c(opts));
+}

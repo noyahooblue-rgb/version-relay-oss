@@ -23,6 +23,7 @@ Go 单 exe，部署在 Windows；上传者登录、下载者免登录；只往 J
 - 全部检查：`bash scripts/check.sh`（`CHECK_QUICK=1` 跳过全量 go test，只用于中途自查）
 - 构建：`CGO_ENABLED=0 go build -trimpath -o /tmp/version-relay .`
 - 单包测试：`go test -count=1 ./internal/<包名>/`
+- 前端（新页面，TypeScript + Preact）：源码在 `web/src`，`npm ci` 后 `npm run build` 生成 `web/static/dist`（产物随仓提交，部署机和 go build 不需要 Node）；改了 web/src 必须重新构建再提交，check.sh 会比对产物与源码
 - 起服务并在浏览器里看：见 `.claude/skills/verify/SKILL.md`
 - 提交前钩子：`git config core.hooksPath .githooks`
 
@@ -31,5 +32,5 @@ Go 单 exe，部署在 Windows；上传者登录、下载者免登录；只往 J
 - 现场部署机是办公网 Windows PC，装的是老版 jfrog CLI v1（命令 `jfrog rt`）。给用户的命令写 cmd 写法。
 - Linux 上跑不到 Windows 专有行为（junction、文件锁、只读属性），这些由 windows-ci 覆盖。
 - 和上一个现场版本的对比测速、基线对比只能在私有仓本机跑，见 `quality/README.md`。
-- 界面按 Apple 风格，不用中性灰配色。
+- 界面只用一套设计语言：按 docs/design-system.md 做（底座是 tokens.css 的 Apple 风格令牌，不用中性灰）；规范不够用先改规范再改代码。
 - 设计上位文档在私有资料库（docs/overall-design.md），不在本仓。

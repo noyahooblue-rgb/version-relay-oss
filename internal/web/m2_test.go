@@ -75,9 +75,6 @@ upload:
 // source IP to be inside the account's own allowed list.
 func bindTestClientIP(t *testing.T, srv *Server) {
 	t.Helper()
-	if _, err := srv.Users().SetAllowedIPs(m2User, []users.IPBinding{{Value: "192.0.2.1"}}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // promoteTestAdmin makes the shared fixture account a system
@@ -205,7 +202,7 @@ func TestLoginFlowAndSessionResign(t *testing.T) {
 	})
 	// §13.2 unified message (replaces the §5.4 wording): it does not
 	// reveal whether the password or the source IP was at fault.
-	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "登录名、密码或来源电脑不符") {
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "登录名或密码不正确") {
 		t.Fatalf("wrong-password login = %d: %s", rec.Code, rec.Body.String())
 	}
 	// Successful login re-signs: a pre-login cookie value is replaced.
@@ -483,29 +480,22 @@ func TestLoginLockoutAndUnlockHTTP(t *testing.T) {
 	}
 }
 
-func TestIPWhitelistBlocksWritesNotReads(t *testing.T) {
+// Redesign v2 (12-19): upload.ip_whitelist is retired. A config that
+// still sets it (not containing the client) blocks nothing: login
+// works and reads stay open.
+func TestRetiredIPWhitelistBlocksNothing(t *testing.T) {
 	srv, _, _ := newM2Server(t, "  ip_whitelist: [\"198.19.0.0/16\"]\n")
-	// Since 0.8.5 the effective whitelist is the config file ∪ page
-	// bindings; move the account's binding off the client so
-	// 192.0.2.1 is outside the union, not just outside the config.
-	if _, err := srv.Users().SetAllowedIPs(m2User, []users.IPBinding{{Value: "198.19.4.1"}}); err != nil {
-		t.Fatal(err)
-	}
-	// httptest requests originate from 192.0.2.1 — outside the whitelist.
+	// httptest requests originate from 192.0.2.1 — outside the list.
 	form := url.Values{"username": {m2User}, "password": {m2Pass}, "next": {"/browse/"}}
 	rec := doReq(t, srv, http.MethodPost, "/login", strings.NewReader(form.Encode()), map[string]string{
 		"Content-Type": "application/x-www-form-urlencoded",
 		"Origin":       "http://example.com",
 	})
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("whitelist login = %d, want 403", rec.Code)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login with retired whitelist = %d, want 302", rec.Code)
 	}
 	rec = doReq(t, srv, http.MethodGet, "/browse/", nil, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("whitelist browse (read) = %d, want 200", rec.Code)
-	}
-	rec = doReq(t, srv, http.MethodGet, "/api/health", nil, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("whitelist health (read) = %d, want 200", rec.Code)
+		t.Fatalf("browse (read) = %d, want 200", rec.Code)
 	}
 }

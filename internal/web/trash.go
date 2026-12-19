@@ -510,6 +510,13 @@ func (ix *trashIndex) note(session string) (string, bool) {
 	return n, ok
 }
 
+// needsReview reports whether the session is flagged for manual
+// review (see trashReviewMarker): automatic purges skip it.
+func (ix *trashIndex) needsReview(session string) bool {
+	n, _ := ix.note(session)
+	return strings.HasSuffix(n, trashReviewMarker)
+}
+
 func (ix *trashIndex) forget(session string) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
@@ -549,3 +556,12 @@ func (s *Server) restoreLayerRefusal(rel string) string {
 	}
 	return ""
 }
+
+// Notes that flag a trash session for manual review: the session may
+// hold the only copy of partially moved data, so no automatic purge
+// may remove it (redesign D6).
+const (
+	trashReviewMarker             = "请人工核对"
+	trashNoteMoveRollbackFailed   = "跨盘移入失败且未能全部移回，" + trashReviewMarker
+	trashNoteResealRollbackFailed = "重封失败且未能移回原位，" + trashReviewMarker
+)

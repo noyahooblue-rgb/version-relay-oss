@@ -21,10 +21,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/text/encoding/simplifiedchinese"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding/simplifiedchinese"
+
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/fsopen"
 )
 
 const (
@@ -735,7 +737,7 @@ func (c *snapCapturer) isThirdPartyJarPath(fullPath string) bool {
 }
 
 func (c *snapCapturer) addDiskFile(rel, absPath string) error {
-	f, err := os.Open(absPath)
+	f, err := fsopen.Open(absPath)
 	if err != nil {
 		return err
 	}

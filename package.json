@@ -1,1 +1,17 @@
-{"name":"version-relay-quality-gates","private":true,"devDependencies":{"eslint":"^9.0.0","playwright":"^1.49.0"}}
+{
+  "name": "version-relay-web",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "typecheck": "tsc -p web/src --noEmit && tsc -p web/src/tsconfig.test.json --noEmit",
+    "test": "node --test \"web/src/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "eslint": "9.39.5",
+    "playwright": "1.66.1",
+    "preact": "11.3.0",
+    "typescript": "7.1.2"
+  }
+}

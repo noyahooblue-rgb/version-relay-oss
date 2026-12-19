@@ -126,7 +126,7 @@ func TestN09AdminChangeRecordCarriesOperatorName(t *testing.T) {
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	rec := postJSON(t, srv, "/api/admin/users/create",
-		`{"display_name":"被建账号","login":"newbie","password":"newbie-pass-1","role":"manager","ips":[{"value":"198.18.9.9"}]}`,
+		`{"display_name":"被建账号","login":"newbie","password":"newbie-pass-1","role":"manager"}`,
 		cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create user = %d: %s", rec.Code, rec.Body.String())

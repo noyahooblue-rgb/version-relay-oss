@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"version-relay/internal/fsopen"
+	"version-relay/internal/users"
 )
 
 const defaultShareQuotaBytes int64 = 10 << 30 // 10 GiB
@@ -115,6 +117,11 @@ func isSafeShareSegment(seg string) bool {
 		}
 	}
 	if isWinReservedDeviceName(seg) {
+		return false
+	}
+	// Redesign v2: ".vr-" names belong to the service (staging files,
+	// the share trash); no share route may name them.
+	if strings.HasPrefix(strings.ToLower(seg), shareReservedPrefix) {
 		return false
 	}
 	if !filepath.IsLocal(seg) {
@@ -218,6 +225,9 @@ func (s *Server) computeShareUsedBytes() int64 {
 		if p == s.shareRoot {
 			return nil
 		}
+		if d.IsDir() && p == s.shareTrashDir() {
+			return filepath.SkipDir
+		}
 		fi, lerr := os.Lstat(p)
 		if lerr != nil || !isRegularOrRealDir(fi) {
 			if d.IsDir() {
@@ -285,14 +295,31 @@ func (s *Server) handleSharePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch := s.chrome(r)
+	// Redesign v2 batch 6: the trail is rendered here (app.js moves the
+	// page's crumbs into the top bar before the page script runs), one
+	// link per folder level.
+	type shareCrumb struct{ Name, Href string }
+	var crumbs []shareCrumb
+	if rel != "" {
+		segs := strings.Split(rel, "/")
+		for i := range segs {
+			esc := make([]string, i+1)
+			for j := range esc {
+				esc[j] = url.PathEscape(segs[j]) // "#", "%", "?" in names (review ax78jgvb P2-1)
+			}
+			crumbs = append(crumbs, shareCrumb{Name: segs[i], Href: "/share/" + strings.Join(esc, "/")})
+		}
+	}
 	data := struct {
 		pageChrome
-		SharePath string
-		CanManage bool
+		SharePath   string
+		ShareCrumbs []shareCrumb
+		CanManage   bool
 	}{
-		pageChrome: ch,
-		SharePath:  rel,
-		CanManage:  ch.LoggedIn,
+		pageChrome:  ch,
+		SharePath:   rel,
+		ShareCrumbs: crumbs,
+		CanManage:   ch.LoggedIn,
 	}
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, "share.html", data); err != nil {
@@ -329,7 +356,7 @@ func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]shareEntry, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".vr-tmp-") {
+		if strings.HasPrefix(strings.ToLower(e.Name()), shareReservedPrefix) {
 			continue
 		}
 		fi, err := os.Lstat(filepath.Join(abs, e.Name()))
@@ -394,7 +421,7 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request) {
 		writePlainError(w, http.StatusBadRequest, "目标不是文件")
 		return
 	}
-	f, err := os.Open(abs)
+	f, err := fsopen.Open(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			writePlainError(w, http.StatusNotFound, "文件不存在")
@@ -431,6 +458,7 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var dirRaw string
+	var overwrite bool
 	var gotFile bool
 	var rawFilename string
 	var tmpName string
@@ -467,6 +495,10 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			dirRaw = string(b)
+		case "overwrite":
+			b, _ := io.ReadAll(io.LimitReader(part, 16))
+			_ = part.Close()
+			overwrite = strings.TrimSpace(string(b)) == "1"
 		case "file":
 			// Read raw Content-Disposition filename param directly instead of
 			// part.FileName(), because Go's part.FileName() runs filepath.Base
@@ -549,7 +581,11 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 	if dirRel != "" {
 		targetRel = dirRel + "/" + rawFilename
 	}
-	newUsed, finalQuota, status, errMsg := s.commitShareUpload(targetRel, tmpName, written)
+	newUsed, finalQuota, status, errMsg := s.commitShareUpload(targetRel, tmpName, written, overwrite, ac.Operator(clientIP(r)))
+	if status == http.StatusConflict {
+		writeCodedError(w, status, "exists", errMsg, "")
+		return
+	}
 	if status != http.StatusOK {
 		writeJSONError(w, status, errMsg)
 		return
@@ -568,7 +604,12 @@ func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
 
 // commitShareUpload holds shareWriteMu strictly for the final quota re-check,
 // target validation, atomic rename, and usage refresh (using defer Unlock).
-func (s *Server) commitShareUpload(targetRel, tmpName string, written int64) (int64, int64, int, string) {
+//
+// Redesign v2 D3: an existing file at the target is NEVER replaced
+// silently. Without overwrite the upload is refused (409, code
+// "exists"); with overwrite the old file first moves into the share
+// trash (restorable), then the new one is renamed into place.
+func (s *Server) commitShareUpload(targetRel, tmpName string, written int64, overwrite bool, op users.Operator) (int64, int64, int, string) {
 	s.shareWriteMu.Lock()
 	defer s.shareWriteMu.Unlock()
 
@@ -580,11 +621,16 @@ func (s *Server) commitShareUpload(targetRel, tmpName string, written int64) (in
 	}
 
 	var existingSize int64
+	exists := false
 	if fi, serr := os.Lstat(abs); serr == nil {
 		if !isRegularOrRealDir(fi) || fi.IsDir() {
 			return 0, quota, http.StatusBadRequest, "目标路径不合法"
 		}
+		if !overwrite {
+			return 0, quota, http.StatusConflict, "已存在同名文件「" + filepath.Base(abs) + "」；如需替换请选择“替换”，旧文件会先移入共享区回收区"
+		}
 		existingSize = fi.Size()
+		exists = true
 	}
 	avail := quota - (used - existingSize)
 	if written > avail {
@@ -598,11 +644,33 @@ func (s *Server) commitShareUpload(targetRel, tmpName string, written int64) (in
 	if _, ok := s.resolveSharePath(targetRel); !ok {
 		return 0, quota, http.StatusBadRequest, "目标路径不合法"
 	}
-	if err := os.Rename(tmpName, abs); err != nil {
-		return 0, quota, http.StatusInternalServerError, s.sanitizePublic(err.Error())
+	var replaced *shareTrashItem
+	if exists {
+		item, err := s.shareMoveToTrash(abs, targetRel, shareTrashReplaced, op)
+		if err != nil {
+			return 0, quota, http.StatusInternalServerError, "旧文件移入回收区失败，未做替换: " + s.sanitizePublic(err.Error())
+		}
+		replaced = &item
+	}
+	if err := shareCommitRename(tmpName, abs); err != nil {
+		msg := "保存新文件失败: " + s.sanitizePublic(err.Error())
+		if replaced != nil {
+			// Review P1-1: put the old file back rather than leave
+			// it only in the trash.
+			if uerr := s.shareUndoTrash(*replaced, abs); uerr != nil {
+				msg += "；旧文件已保留在共享区回收区，可在那里恢复"
+			} else {
+				msg += "；旧文件已放回原位，未做替换"
+			}
+		}
+		s.refreshShareUsed()
+		return 0, quota, http.StatusInternalServerError, msg
 	}
 	return s.refreshShareUsed(), quota, http.StatusOK, ""
 }
+
+// shareCommitRename is a seam for fault-injection tests (review P1-1).
+var shareCommitRename = os.Rename
 
 func (s *Server) handleShareMkdir(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
@@ -673,17 +741,23 @@ func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "路径不合法")
 		return
 	}
-	if err := os.RemoveAll(abs); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
+	// Redesign v2 D2: into the share trash (one same-volume rename),
+	// never os.RemoveAll.
+	item, err := s.shareMoveToTrash(abs, rel, shareTrashDeleted, ac.Operator(clientIP(r)))
+	if err != nil {
+		s.auditOp(ac.User, clientIP(r), "共享区删除", rel, "失败: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "移入回收区失败，未做任何删除: "+s.sanitizePublic(err.Error()))
 		return
 	}
 	newUsed := s.refreshShareUsed()
-	s.auditOp(ac.User, clientIP(r), "共享区删除", rel, fmt.Sprintf("操作人 %s · %s", ac.Operator(clientIP(r)).Display(), time.Now().Format("15:04:05")))
+	s.auditOp(ac.User, clientIP(r), "共享区删除", rel, fmt.Sprintf("已移入共享区回收区（保留 %d 天）· 操作人 %s · %s", s.cfg.Storage.TrashRetentionDays, ac.Operator(clientIP(r)).Display(), time.Now().Format("15:04:05")))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"deleted":     rel,
-		"used_bytes":  newUsed,
-		"quota_bytes": s.shareQuota(),
+		"ok":            true,
+		"trashed":       true,
+		"trash_session": item.Session,
+		"deleted":       rel,
+		"used_bytes":    newUsed,
+		"quota_bytes":   s.shareQuota(),
 	})
 }
 

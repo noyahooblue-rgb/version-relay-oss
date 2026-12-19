@@ -302,7 +302,6 @@ type settingsJFrogData struct {
 	SpaceHintWarn bool
 	// F8 top-bar capsule count (0.8.2 UI g2 CR-D), copied from
 	// pageChrome like the other top-bar fields above.
-	TransitionCount int
 	// AdminNames is a JSON array literal of the system
 	// administrators' DISPLAY names only (0.8.3 第三批 #19) —
 	// never login names or IPs. settings-jfrog.js reads it from
@@ -392,7 +391,6 @@ func (s *Server) handleSettingsJFrogPage(w http.ResponseWriter, r *http.Request)
 	data.MyIP = ch.MyIP
 	data.SpaceHint = ch.SpaceHint
 	data.SpaceHintWarn = ch.SpaceHintWarn
-	data.TransitionCount = ch.TransitionCount
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "settings-jfrog.html", data); err != nil {
 		fmt.Fprintf(w, "渲染设置页失败: %s\n", s.sanitizePublic(err.Error()))
