@@ -379,7 +379,7 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 		// instead of resealing over a half-moved folder.
 		if errors.Is(err, upload.ErrMoveRollbackFailed) {
 			if session != "" {
-				s.trashIdx.recordReplace(session, verRel, "跨盘移入失败且未能全部移回，请人工核对", op)
+				s.trashIdx.recordReplace(session, verRel, trashNoteMoveRollbackFailed, op)
 			}
 			var abnormalErr error
 			if wasSealed {
@@ -408,7 +408,7 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 		} else {
 			// rc6 B5 P2-1 & P2-2: restore failed -> keep registered in trashIdx
 			// and stop the layer in abnormal ("需要处理") instead of resealing.
-			s.trashIdx.recordReplace(session, verRel, "重封失败且未能移回原位，请人工核对", op)
+			s.trashIdx.recordReplace(session, verRel, trashNoteResealRollbackFailed, op)
 			if wasSealed {
 				r2 = s.seals.MarkAbnormal(layer, "清理旧功能版重封失败且版本未能移回原位，需要人工处理")
 			}
@@ -582,7 +582,8 @@ func (s *Server) recoverFeatureCleanups() {
 func (s *Server) purgeFeatureCleanupTrash(now time.Time) int {
 	s.trashMu.Lock()
 	removed := upload.CleanupTrashSessionsSkip(s.trashDir, featureCleanupRetentionDays, now, func(name string) bool {
-		return !isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
+		return !isFeatureCleanupSession(name) || s.trashIdx.needsReview(name) ||
+			(s.diffs != nil && s.diffs.PendingBusy(name))
 	})
 	s.trashMu.Unlock()
 	for _, name := range removed {
