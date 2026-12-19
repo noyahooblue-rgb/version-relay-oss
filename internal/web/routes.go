@@ -238,6 +238,9 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/share/mkdir", permUser, s.handleShareMkdir)
 	reg.handle("POST", "/api/share/delete", permUser, s.handleShareDelete)
 	reg.handle("POST", "/api/share/quota", permAdmin, s.handleShareQuota)
+	// Redesign v2 D2: share trash (delete/replace go here first; restorable).
+	reg.handle("POST", "/api/share/trash/list", permUser, s.handleShareTrashList)
+	reg.handle("POST", "/api/share/trash/restore", permUser, s.handleShareTrashRestore)
 
 	// M2.5 (plan-0.8.0 §13.6): the 「版本管理员」 admin API — every
 	// endpoint is sysadmin-only, enforced server-side (§13.5.1).

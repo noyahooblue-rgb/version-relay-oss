@@ -621,6 +621,10 @@ func (s *Server) cleanupLoop() {
 			if n := s.purgeTrashRetention(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期回收项", n))
 			}
+			// Redesign v2 D2: share trash, indexed items only.
+			if n := s.purgeShareTrash(now); n > 0 {
+				s.auditOp("-", "-", "共享区回收区清理", "", fmt.Sprintf("物理删除 %d 个过期回收项", n))
+			}
 			// rc6 B2: cleaned 功能版本 stay 7 days, not the configured value.
 			if n := s.purgeFeatureCleanupTrash(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期的旧功能版清理项（保留 %d 天）", n, featureCleanupRetentionDays))

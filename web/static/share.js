@@ -63,12 +63,33 @@
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "加载失败"); return d; }); });
   };
 
+  // Redesign v2 D2/D3: names in the current folder (same-name check
+  // before upload) and a JSON POST helper that keeps the error code.
+  var lastItems = [];
+  function postJSON(url, body) {
+    return window.fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) { var e = new Error(d.error || "操作失败"); e.code = d.code; throw e; }
+        return d;
+      });
+    });
+  }
+  function confirmAsk(opts) {
+    if (C.confirm) return C.confirm(opts);
+    return Promise.resolve(false);
+  }
+
   function loadList() {
     renderCrumbs(curPath);
     getJSON("/api/share/list?path=" + encodeURIComponent(curPath))
       .then(function (d) {
         renderQuota(d.used_bytes || 0, d.quota_bytes || 0);
         var items = d.items || [];
+        lastItems = items;
         var body = document.getElementById("share-list-body");
         if (!items.length) {
           body.innerHTML = '<div class="empty"><h3>当前目录为空</h3><p>未登录可直接浏览和下载共享区文件；管理员可上传文件。</p></div>';
@@ -95,13 +116,33 @@
         body.querySelectorAll(".share-del-btn").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var rel = btn.getAttribute("data-rel");
-            window.fetch("/api/share/delete", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-              body: JSON.stringify({ path: rel })
-            }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "删除失败"); return d; }); })
-              .then(function () { setMsg("已删除 " + rel, false); loadList(); })
-              .catch(function (e) { setMsg(e.message, true); });
+            var it = null;
+            lastItems.forEach(function (x) { if (x.rel === rel) it = x; });
+            var isDir = !!(it && it.is_dir);
+            confirmAsk({
+              level: isDir ? 2 : 1,
+              title: "删除" + (isDir ? "文件夹" : "文件") + "「" + (it ? it.name : rel) + "」？",
+              lead: isDir ? "文件夹里的全部内容会一起移入共享区回收区。" : "文件会移入共享区回收区。",
+              cons: ["在回收区保留一段时间，期间可以恢复", "下载链接会立即失效"],
+              confirmText: "删除",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              postJSON("/api/share/delete", { path: rel })
+                .then(function (d) {
+                  setMsg("", false);
+                  loadList();
+                  loadTrash();
+                  var undo = function () {
+                    postJSON("/api/share/trash/restore", { session: d.trash_session })
+                      .then(function () { setMsg("已恢复 " + rel, false); loadList(); loadTrash(); })
+                      .catch(function (e) { setMsg(e.message, true); });
+                  };
+                  if (C.toast) C.toast("已删除「" + (it ? it.name : rel) + "」", { undo: undo, ms: 10000 });
+                  else setMsg("已删除 " + rel + "（可在回收区恢复）", false);
+                })
+                .catch(function (e) { setMsg(e.message, true); });
+            });
           });
         });
       })
@@ -116,18 +157,44 @@
     btnUp.addEventListener("click", function () {
       var inp = document.getElementById("inp-share-file");
       if (!inp || !inp.files || !inp.files.length) { setMsg("请先选择要上传的文件", true); return; }
-      var fd = new FormData();
-      fd.append("path", curPath);
-      fd.append("file", inp.files[0]);
-      btnUp.disabled = true;
-      window.fetch("/api/share/upload", {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrf },
-        body: fd
-      }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "上传失败"); return d; }); })
-        .then(function (d) { inp.value = ""; setMsg("已上传 " + d.rel, false); loadList(); })
-        .catch(function (e) { setMsg(e.message, true); })
-        .finally(function () { btnUp.disabled = false; });
+      var file = inp.files[0];
+      // Redesign v2 D3: a same-name file is never replaced silently.
+      var clash = lastItems.some(function (x) { return x.name === file.name; });
+      var askReplace = function () {
+        return confirmAsk({
+          level: 2,
+          title: "替换「" + file.name + "」？",
+          lead: "当前目录已有同名文件。",
+          cons: ["旧文件会先移入共享区回收区，可以恢复"],
+          confirmText: "替换",
+          danger: true
+        });
+      };
+      var send = function (overwrite) {
+        var fd = new FormData();
+        fd.append("path", curPath);
+        if (overwrite) fd.append("overwrite", "1");
+        fd.append("file", file);
+        btnUp.disabled = true;
+        return window.fetch("/api/share/upload", {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrf },
+          body: fd
+        }).then(function (r) { return r.json().then(function (d) { if (!r.ok) { var e = new Error(d.error || "上传失败"); e.code = d.code; throw e; } return d; }); })
+          .then(function (d) { inp.value = ""; setMsg((overwrite ? "已替换 " : "已上传 ") + d.rel, false); loadList(); if (overwrite) loadTrash(); })
+          .catch(function (e) {
+            if (e.code === "exists" && !overwrite) {
+              return askReplace().then(function (ok) { if (ok) return send(true); setMsg("已取消，未替换", false); });
+            }
+            setMsg(e.message, true);
+          })
+          .finally(function () { btnUp.disabled = false; });
+      };
+      if (clash) {
+        askReplace().then(function (ok) { if (ok) send(true); else setMsg("已取消，未替换", false); });
+      } else {
+        send(false);
+      }
     });
   }
 
@@ -164,5 +231,39 @@
     });
   }
 
+  // Redesign v2 D2: the share trash, restorable by any manager.
+  function loadTrash() {
+    var box = document.getElementById("share-trash-body");
+    if (!box || !canManage) return;
+    postJSON("/api/share/trash/list", {})
+      .then(function (d) {
+        var items = d.items || [];
+        var hint = document.getElementById("share-trash-hint");
+        if (hint) hint.textContent = "删除和被替换的文件在这里保留 " + (d.retention_days || 0) + " 天，到期自动清除。";
+        if (!items.length) { box.innerHTML = '<p class="muted">回收区是空的</p>'; return; }
+        var h = '<table class="table" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:8px">原位置</th><th style="text-align:left;padding:8px">原因</th><th style="text-align:left;padding:8px">操作人</th><th style="text-align:left;padding:8px">到期</th><th style="text-align:right;padding:8px">操作</th></tr></thead><tbody>';
+        items.forEach(function (it) {
+          h += '<tr><td style="padding:8px">' + esc(it.rel) + (it.is_dir ? "/" : "") +
+            '</td><td style="padding:8px">' + (it.kind === "replace" ? "被替换" : "删除") +
+            '</td><td style="padding:8px">' + esc(it.operator) +
+            '</td><td class="muted" style="padding:8px">' + esc(it.expires_at) +
+            '</td><td style="text-align:right;padding:8px"><button type="button" class="btn btn-sm share-restore-btn" data-session="' + esc(it.session) + '">恢复</button></td></tr>';
+        });
+        box.innerHTML = h + "</tbody></table>";
+        box.querySelectorAll(".share-restore-btn").forEach(function (b) {
+          b.addEventListener("click", function () {
+            b.disabled = true;
+            postJSON("/api/share/trash/restore", { session: b.getAttribute("data-session") })
+              .then(function (d) { setMsg("已恢复 " + d.rel, false); loadList(); loadTrash(); })
+              .catch(function (e) { setMsg(e.message, true); b.disabled = false; });
+          });
+        });
+      })
+      .catch(function (e) { box.innerHTML = '<p class="msg err">' + esc(e.message) + "</p>"; });
+  }
+  var trashCard = document.getElementById("share-trash-card");
+  if (trashCard && canManage) trashCard.hidden = false;
+
   loadList();
+  loadTrash();
 })();
