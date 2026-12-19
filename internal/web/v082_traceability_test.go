@@ -298,13 +298,16 @@ func TestYF6CITriggerWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"pull_request:", "paths-ignore:", "docs/**", "**.md", "workflow_dispatch:"} {
+	// 2026-12-19: the repository is public (standard runners are free) and windows-ci is a
+	// required check on main, so it runs on every PR and on main pushes. paths-ignore is
+	// banned: a required check skipped by it never reports and blocks doc-only PRs.
+	for _, want := range []string{"pull_request:", "push:", "branches: [main]", "workflow_dispatch:"} {
 		if !strings.Contains(string(win), want) {
-			t.Fatalf("windows-ci trigger wiring lost %q (PR-only + docs/md paths-ignore)", want)
+			t.Fatalf("windows-ci trigger wiring lost %q (every PR + main pushes)", want)
 		}
 	}
-	if strings.Contains(string(win), "push:") {
-		t.Fatal("windows-ci must not trigger on push (PR-only since 2026-12-02)")
+	if strings.Contains(string(win), "paths-ignore:") {
+		t.Fatal("windows-ci must not use paths-ignore: it is a required check on main")
 	}
 	e2e, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "e2e-nightly.yml"))
 	if err != nil {
