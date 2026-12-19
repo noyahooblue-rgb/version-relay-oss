@@ -201,7 +201,7 @@ func (s *Server) handleFSDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	}
 	// S5-2: the unified delete preview rides
 	// alongside the legacy fields — blockers included.
-	preview, perr := s.buildDeletePreview(rel)
+	preview, perr := s.buildDeletePreview(r.Context(), rel)
 	if perr != nil {
 		writeStoreErrJSON(w, perr)
 		return

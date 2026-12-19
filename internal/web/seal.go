@@ -954,7 +954,7 @@ func (s *Server) handleDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	// one-time token is issued only when the blocker list is
 	// empty. (The delete itself re-judges everything in
 	// handleDelete, so a stale preview authorizes nothing.)
-	preview, err := s.buildDeletePreview(rel)
+	preview, err := s.buildDeletePreview(r.Context(), rel)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -1014,28 +1014,26 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "confirm_mismatch", "二次确认失败：请输入版本目录名「"+baseName(rel)+"」", "")
 		return
 	}
-	if s.refuseIfLayerFrozen(w, r, ac, rel, "删除") {
-		return
-	}
-	// TOCTOU re-check under the same rule as prepare.
-	if s.seals.Status(rel).Sealed {
-		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, "版本已封版，禁止删除")
-		writeCodedError(w, http.StatusForbidden, "sealed", "该版本已封版，禁止删除；如确需删除请先解封", "")
-		return
-	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		writeCodedError(w, http.StatusBadRequest, "reason_required", "删除版本必须填写原因", "")
 		return
 	}
+	// Redesign v2 (D1): the delete re-judges with the SAME rule set
+	// its preview used (deleteBlockersFor: seal, layer freeze, live
+	// tasks AND the 删除守卫), so a preview that showed no blocker can
+	// only be refused here when the state changed in between — and
+	// then with the same code and text the preview would now show.
 	layerRel, _ := seal.GoverningLayer(rel)
 	folder := baseName(rel)
 	beforeState := layerStateText(s.seals.LayerRecordOf(layerRel))
 	packing := s.packingDigestOf(layerRel, folder)
-	gst, gcode, gmsg, remoteNote := s.deleteGuard(r.Context(), layerRel, folder)
-	if gst != http.StatusOK {
-		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, gmsg+"；原因："+reason)
-		writeCodedError(w, gst, gcode, gmsg, "")
+	guard, remoteNote := s.deleteGuardBlockers(r.Context(), rel)
+	blockers := append(s.versionBaseBlockers(rel), guard...)
+	if len(blockers) > 0 {
+		b := blockers[0]
+		s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, b.Text+"；原因："+reason)
+		writeCodedError(w, blockerStatus(b.Code), b.Code, b.Text, "")
 		return
 	}
 	abs, _, _, err := s.resolveRel(rel)
