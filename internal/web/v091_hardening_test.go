@@ -423,7 +423,7 @@ func TestDecisionA_PublishScopeAuthMatrix(t *testing.T) {
 		t.Fatal("API token plaintext leaked to audit logs!")
 	}
 
-	// 4. Admin page renders publish option with clear JFrog push copy.
+	// 4. Admin page loads the redesigned admin bundle carrying the publish scope option with clear JFrog push copy.
 	admReq := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
 	admReq.RemoteAddr = "192.0.2.1:12345"
 	admReq.AddCookie(ck)
@@ -433,7 +433,19 @@ func TestDecisionA_PublishScopeAuthMatrix(t *testing.T) {
 		t.Fatalf("GET /admin/users = %d", admRec.Code)
 	}
 	admHTML := admRec.Body.String()
-	if !strings.Contains(admHTML, `value="publish"`) || !strings.Contains(admHTML, "可触发推送 JFrog") {
-		t.Fatalf("admin page missing publish scope option or JFrog push copy")
+	if !strings.Contains(admHTML, `/static/dist/admin.js`) {
+		t.Fatalf("admin page missing /static/dist/admin.js bundle reference")
+	}
+	jsReq := httptest.NewRequest(http.MethodGet, "/static/dist/admin.js", nil)
+	jsReq.RemoteAddr = "192.0.2.1:12345"
+	jsReq.AddCookie(ck)
+	jsRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(jsRec, jsReq)
+	if jsRec.Code != http.StatusOK {
+		t.Fatalf("GET /static/dist/admin.js = %d", jsRec.Code)
+	}
+	admJS := jsRec.Body.String()
+	if !strings.Contains(admJS, `"publish"`) || !strings.Contains(admJS, "可触发推送 JFrog") {
+		t.Fatalf("admin bundle missing publish scope option or JFrog push copy")
 	}
 }

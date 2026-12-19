@@ -20,11 +20,7 @@
   </div>
 
   {{if .IsAdmin}}
-  <div id="admin-app">
-    <noscript>
-      <label><input type="checkbox" name="tok-scope" value="publish" disabled> publish（可触发推送 JFrog）</label>
-    </noscript>
-  </div>
+  <div id="admin-app"></div>
   {{else}}
   <section class="card adm-blank" id="admin-noadmin">
     <div class="adm-state-ic" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></div>

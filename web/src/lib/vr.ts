@@ -15,8 +15,13 @@ export type ConfirmOptions = {
   title: string;
   lead?: string;
   cons?: string[];
+  bodyHtml?: string;
   confirmText?: string;
   danger?: boolean;
+  requireText?: string;
+  returnFocus?: HTMLElement | null;
+  onOpen?: (modal: HTMLElement, okBtn: HTMLButtonElement | null) => void;
+  onConfirm?: (modal: HTMLElement) => unknown;
 };
 
 type VRC = {
@@ -34,9 +39,17 @@ export function toast(text: string, opts: ToastOptions = {}): () => void {
   return (t && t(text, opts)) || (() => {});
 }
 
-/** Asks for confirmation; resolves false when the dialog is unavailable. */
+/** Asks for confirmation via shared VRC.confirm (role=alertdialog, focus trap, G-2 Enter guard). */
 export async function confirmAsk(opts: ConfirmOptions): Promise<boolean> {
   const c = vrc().confirm;
   if (!c) return false;
   return Boolean(await c(opts));
+}
+
+/** Runs shared VRC.confirm and returns its resolved payload (or false on cancel). */
+export async function confirmValue<T = boolean>(opts: ConfirmOptions): Promise<T | false> {
+  const c = vrc().confirm;
+  if (!c) return false;
+  const v = await c(opts);
+  return v ? (v as T) : false;
 }

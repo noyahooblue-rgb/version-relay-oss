@@ -4,17 +4,18 @@
 // - Single primary workspace card (.adm-main) for accounts with inline search
 //   filter, count pill, and the view's sole .btn-primary (新增版本管理员).
 // - Secondary .adm-tokens card for Open API v1 tokens with collapsible create
-//   form (.field .suffix for TTL days, .check scope controls, one-time copyable
-//   plaintext banner, and confirmed revoke).
-// - Full keyboard & focus parity: row menus delegate closeAllMenus, Esc closes
-//   menus/dialogs and returns focus, S8 duplicate-name warning without blocking,
-//   last-admin guard on disable/delete/demote, 12-char gate on password reset,
-//   Level-3 typed-login confirmation on delete, and 401 isAuthError recovery.
+//   form (.field .suffix for TTL days, .check-label scope controls, one-time
+//   copyable plaintext banner, and shared VRC.confirm revoke).
+// - All confirmations (disable, enable, delete with requireText, revoke, reset
+//   password) delegate to shared lib/vr.ts confirmAsk/confirmValue (app.js
+//   VRC.confirm: role="alertdialog", safe initial focus, Tab trap, G-2 Enter
+//   block on .btn-danger).
 
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, errorMessage, isAuthError, postJSON } from "../lib/api";
 import { Icon } from "../lib/icons";
+import { confirmAsk, confirmValue, toast } from "../lib/vr";
 import type {
   AdminTokenCreateResp,
   AdminTokensListResp,
@@ -26,7 +27,7 @@ import type {
 
 type VRCBridge = {
   fmtTime?: (t?: string) => string;
-  toast?: (msg: string, opts?: { error?: boolean }) => void;
+  esc?: (s: string) => string;
   closeAllMenus?: (except?: Element | null) => void;
 };
 
@@ -36,8 +37,10 @@ const fmtTime = (t?: string): string => {
   const fn = vrc().fmtTime;
   return fn ? fn(t) : t;
 };
-const toast = (msg: string, opts?: { error?: boolean }): void => {
-  vrc().toast?.(msg, opts);
+const escHtml = (s: string): string => {
+  const fn = vrc().esc;
+  if (fn) return fn(s);
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
 };
 
 const LAST_ADMIN_REASON = "最后一个系统管理员不能被禁用、删除或降级";
@@ -112,18 +115,13 @@ function StatusCapsule({ u }: { u: AdminUser }) {
   );
 }
 
-type ModalState =
-  | { kind: "reset"; user: AdminUser }
-  | { kind: "toggle-disabled"; user: AdminUser; disable: boolean }
-  | { kind: "delete-user"; user: AdminUser }
-  | { kind: "revoke-token"; token: ApiTokenRecord };
-
 function AdminApp({ csrf }: { csrf: string }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [reqErr, setReqErr] = useState<{ kind: "auth" | "forbidden" | "err"; title: string; detail: string } | null>(null);
   const [filter, setFilter] = useState("");
   const [openMenuLogin, setOpenMenuLogin] = useState<string | null>(null);
+  const [unlockingLogin, setUnlockingLogin] = useState<string>("");
 
   // User create/edit sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -134,14 +132,6 @@ function AdminApp({ csrf }: { csrf: string }) {
   const [fRole, setFRole] = useState<UserRole>("manager");
   const [sheetErr, setSheetErr] = useState("");
   const [sheetBusy, setSheetBusy] = useState(false);
-
-  // Action modal state
-  const [modal, setModal] = useState<ModalState | null>(null);
-  const [modalBusy, setModalBusy] = useState(false);
-  const [modalErr, setModalErr] = useState("");
-  const [resetPw, setResetPw] = useState("");
-  const [deleteTyped, setDeleteTyped] = useState("");
-  const [copiedLogin, setCopiedLogin] = useState(false);
 
   // API tokens state
   const [tokens, setTokens] = useState<ApiTokenRecord[]>([]);
@@ -159,10 +149,14 @@ function AdminApp({ csrf }: { csrf: string }) {
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const resetInputRef = useRef<HTMLInputElement | null>(null);
-  const deleteInputRef = useRef<HTMLInputElement | null>(null);
   const returnFocusRef = useRef<{ login?: string; sel?: string; el?: HTMLElement | null } | null>(null);
   const newBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Re-entry locks (ref-backed, never stale across rapid clicks)
+  const unlockingRef = useRef<Set<string>>(new Set());
+  const sheetBusyRef = useRef(false);
+  const tokBusyRef = useRef(false);
+  const actionBusyRef = useRef(false);
 
   const activeAdminCount = useMemo(
     () => users.filter((u) => u.role === "admin" && statusOf(u) !== "已禁用").length,
@@ -233,7 +227,18 @@ function AdminApp({ csrf }: { csrf: string }) {
       const resp = await postJSON<AdminTokensListResp>("/api/admin/tokens/list", csrf, {});
       setTokens(resp.tokens || []);
     } catch (e) {
-      if (!isAuthError(e)) {
+      if (isAuthError(e)) {
+        setTokLoadErr("登录已失效，请重新登录后查看 API 令牌。");
+        setReqErr((prev) =>
+          prev && prev.kind === "auth"
+            ? prev
+            : {
+                kind: "auth",
+                title: "登录已失效",
+                detail: "账号信息已修改或会话已过期，请重新登录后继续管理。",
+              },
+        );
+      } else {
         setTokLoadErr(errorMessage(e) || "令牌列表加载失败");
       }
     } finally {
@@ -270,41 +275,25 @@ function AdminApp({ csrf }: { csrf: string }) {
     };
   }, [openMenuLogin, settleFocus]);
 
-  // Escape for modal / sheet
+  // Escape for user create/edit sheet (when no shared .modal is open)
   useEffect(() => {
-    if (!modal && !sheetOpen) return;
+    if (!sheetOpen) return;
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
-      if (modal) {
-        if (!modalBusy) {
-          setModal(null);
-          settleFocus();
-        }
-        return;
-      }
-      if (sheetOpen && !sheetBusy) {
+      if (ev.key !== "Escape" || document.querySelector(".modal")) return;
+      if (!sheetBusyRef.current) {
         setSheetOpen(false);
         settleFocus();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [modal, modalBusy, sheetOpen, sheetBusy, settleFocus]);
+  }, [sheetOpen, settleFocus]);
 
-  // Initial focus inside sheet or modal
   useEffect(() => {
     if (sheetOpen) {
       requestAnimationFrame(() => nameInputRef.current?.focus());
     }
   }, [sheetOpen]);
-
-  useEffect(() => {
-    if (!modal) return;
-    requestAnimationFrame(() => {
-      if (modal.kind === "reset") resetInputRef.current?.focus();
-      if (modal.kind === "delete-user") deleteInputRef.current?.focus();
-    });
-  }, [modal]);
 
   const sortedUsers = useMemo(() => orderedUsers(users), [users]);
   const visibleUsers = useMemo(() => {
@@ -351,13 +340,14 @@ function AdminApp({ csrf }: { csrf: string }) {
   };
 
   const closeSheet = () => {
-    if (sheetBusy) return;
+    if (sheetBusyRef.current) return;
     setSheetOpen(false);
     settleFocus();
   };
 
   const submitSheet = async (ev: Event) => {
     ev.preventDefault();
+    if (sheetBusyRef.current) return;
     setSheetErr("");
     const name = fName.trim();
     if (!name) {
@@ -382,6 +372,7 @@ function AdminApp({ csrf }: { csrf: string }) {
       path = "/api/admin/users/create";
       body = { display_name: name, login, password: fPass, role: fRole };
     }
+    sheetBusyRef.current = true;
     setSheetBusy(true);
     try {
       await postJSON(path, csrf, body);
@@ -393,11 +384,15 @@ function AdminApp({ csrf }: { csrf: string }) {
     } catch (e) {
       setSheetErr(errorMessage(e) || "保存失败");
     } finally {
+      sheetBusyRef.current = false;
       setSheetBusy(false);
     }
   };
 
   const handleUnlock = async (u: AdminUser) => {
+    if (unlockingRef.current.has(u.login)) return;
+    unlockingRef.current.add(u.login);
+    setUnlockingLogin(u.login);
     setOpenMenuLogin(null);
     returnFocusRef.current = { login: u.login, sel: '[data-act="edit"]' };
     try {
@@ -408,80 +403,155 @@ function AdminApp({ csrf }: { csrf: string }) {
     } catch (e) {
       toast("解锁失败：" + (errorMessage(e) || "操作失败"), { error: true });
       settleFocus();
+    } finally {
+      unlockingRef.current.delete(u.login);
+      setUnlockingLogin("");
     }
   };
 
-  const openModal = (next: ModalState, focus?: { login?: string; sel?: string; el?: HTMLElement | null }) => {
+  const handleResetPassword = async (u: AdminUser) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     setOpenMenuLogin(null);
-    if (focus) returnFocusRef.current = focus;
-    setModalErr("");
-    setResetPw("");
-    setDeleteTyped("");
-    setCopiedLogin(false);
-    setModal(next);
-  };
-
-  const closeModal = () => {
-    if (modalBusy) return;
-    setModal(null);
-    settleFocus();
-  };
-
-  const submitModal = async (ev: Event) => {
-    ev.preventDefault();
-    if (!modal) return;
-    setModalErr("");
-    setModalBusy(true);
+    returnFocusRef.current = { login: u.login, sel: "[data-menu-btn]" };
+    const display = u.display_name || u.login;
+    const bodyHtml =
+      '<label class="lf">给「' +
+      escHtml(display) +
+      '」设置新密码<span class="field"><input id="rp-new" type="password" class="sans" autocomplete="new-password"></span></label>' +
+      '<p class="msg info">重置后该账号的全部登录立即失效。</p>';
     try {
-      if (modal.kind === "reset") {
-        if (resetPw.length < 12) {
-          setModalErr("新密码长度不能少于 12 位。");
-          setModalBusy(false);
-          return;
-        }
-        await postJSON("/api/admin/users/reset-password", csrf, {
-          login: modal.user.login,
-          password: resetPw,
-        });
-        setModal(null);
-        toast(`已重置「${modal.user.display_name || modal.user.login}」的密码，其全部登录已失效`);
-        await loadUsers();
+      const pw = await confirmValue<string>({
+        title: "重置密码",
+        level: 2,
+        bodyHtml,
+        confirmText: "重置密码",
+        onOpen: (modal, okBtn) => {
+          const inp = modal.querySelector("#rp-new") as HTMLInputElement | null;
+          if (okBtn && inp) {
+            okBtn.disabled = true;
+            inp.addEventListener("input", () => {
+              okBtn.disabled = inp.value.length < 1;
+            });
+          }
+        },
+        onConfirm: (modal) => {
+          const inp = modal.querySelector("#rp-new") as HTMLInputElement | null;
+          const val = inp ? inp.value : "";
+          return val ? val : false;
+        },
+      });
+      if (!pw) {
         settleFocus();
-      } else if (modal.kind === "toggle-disabled") {
-        await postJSON("/api/admin/users/set-disabled", csrf, {
-          login: modal.user.login,
-          disabled: modal.disable,
-        });
-        setModal(null);
-        toast(modal.disable ? "已禁用" : "已启用");
-        await loadUsers();
-        settleFocus();
-      } else if (modal.kind === "delete-user") {
-        if (deleteTyped.trim() !== modal.user.login) {
-          setModalErr(`请输入准确的登录名「${modal.user.login}」。`);
-          setModalBusy(false);
-          return;
-        }
-        await postJSON("/api/admin/users/delete", csrf, {
-          login: modal.user.login,
-          confirm_login: modal.user.login,
-        });
-        returnFocusRef.current = { el: newBtnRef.current };
-        setModal(null);
-        toast("已删除账号");
-        await loadUsers();
-        settleFocus();
-      } else if (modal.kind === "revoke-token") {
-        await postJSON("/api/admin/tokens/revoke", csrf, { id: modal.token.id });
-        setModal(null);
-        toast("已吊销 API 令牌");
-        await loadTokens();
-        settleFocus();
+        return;
       }
+      await postJSON("/api/admin/users/reset-password", csrf, { login: u.login, password: pw });
+      toast(`已重置「${display}」的密码，其全部登录已失效`);
+      await loadUsers();
+      settleFocus();
     } catch (e) {
-      setModalErr(errorMessage(e) || "操作失败");
+      toast("重置失败：" + (errorMessage(e) || "操作失败"), { error: true });
+      settleFocus();
     } finally {
-      setModalBusy(false);
+      actionBusyRef.current = false;
+    }
+  };
+
+  const handleToggleDisabled = async (u: AdminUser, disable: boolean) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setOpenMenuLogin(null);
+    returnFocusRef.current = { login: u.login, sel: "[data-menu-btn]" };
+    const display = u.display_name || u.login;
+    try {
+      const ok = await confirmAsk({
+        title: (disable ? "禁用" : "启用") + `账号「${display}」？`,
+        level: 2,
+        cons: disable
+          ? ["禁用后该账号立即不能登录，正在登录的会话也会失效。"]
+          : ["启用后该账号可以重新登录。"],
+        confirmText: disable ? "禁用" : "启用",
+        danger: disable,
+      });
+      if (!ok) {
+        settleFocus();
+        return;
+      }
+      await postJSON("/api/admin/users/set-disabled", csrf, { login: u.login, disabled: disable });
+      toast(disable ? "已禁用" : "已启用");
+      await loadUsers();
+      settleFocus();
+    } catch (e) {
+      toast("操作失败：" + (errorMessage(e) || "操作失败"), { error: true });
+      settleFocus();
+    } finally {
+      actionBusyRef.current = false;
+    }
+  };
+
+  const handleDeleteUser = async (u: AdminUser) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setOpenMenuLogin(null);
+    returnFocusRef.current = { login: u.login, sel: "[data-menu-btn]" };
+    const display = u.display_name || u.login;
+    try {
+      const ok = await confirmAsk({
+        title: `删除账号「${display}」？`,
+        level: 3,
+        cons: [
+          "删除后该登录名不能再被注册使用（防顶替），其全部登录立即失效。",
+          "操作记录里的历史署名保留不变。",
+        ],
+        confirmText: "删除账号",
+        danger: true,
+        requireText: u.login,
+      });
+      if (!ok) {
+        settleFocus();
+        return;
+      }
+      returnFocusRef.current = { el: newBtnRef.current };
+      await postJSON("/api/admin/users/delete", csrf, {
+        login: u.login,
+        confirm_login: u.login,
+      });
+      toast("已删除账号");
+      await loadUsers();
+      settleFocus();
+    } catch (e) {
+      toast("删除失败：" + (errorMessage(e) || "操作失败"), { error: true });
+      settleFocus();
+    } finally {
+      actionBusyRef.current = false;
+    }
+  };
+
+  const handleRevokeToken = async (tk: ApiTokenRecord, triggerEl: HTMLElement | null) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    returnFocusRef.current = { el: triggerEl };
+    try {
+      const ok = await confirmAsk({
+        title: `吊销 API 令牌「${tk.name}」？`,
+        level: 2,
+        cons: ["吊销后使用该令牌的 CI/CD 脚本将立即收到 401 拒绝，且不可恢复。"],
+        confirmText: "吊销令牌",
+        danger: true,
+      });
+      if (!ok) {
+        settleFocus();
+        return;
+      }
+      await postJSON("/api/admin/tokens/revoke", csrf, { id: tk.id });
+      toast("已吊销 API 令牌");
+      await loadTokens();
+      settleFocus();
+    } catch (e) {
+      toast("吊销失败：" + (errorMessage(e) || "操作失败"), { error: true });
+      settleFocus();
+    } finally {
+      actionBusyRef.current = false;
     }
   };
 
@@ -502,6 +572,7 @@ function AdminApp({ csrf }: { csrf: string }) {
 
   const submitCreateToken = async (ev: Event) => {
     ev.preventDefault();
+    if (tokBusyRef.current) return;
     setTokErr("");
     const name = tokName.trim();
     if (!name) {
@@ -518,6 +589,7 @@ function AdminApp({ csrf }: { csrf: string }) {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    tokBusyRef.current = true;
     setTokBusy(true);
     try {
       const resp = await postJSON<AdminTokenCreateResp>("/api/admin/tokens/create", csrf, {
@@ -533,12 +605,21 @@ function AdminApp({ csrf }: { csrf: string }) {
       setTokName("");
       setTokIps("");
       setTokTtl("90");
+      setTokScopes(["read"]);
       setTokFormOpen(false);
       toast("API 令牌已创建");
       await loadTokens();
     } catch (e) {
+      if (isAuthError(e)) {
+        setReqErr({
+          kind: "auth",
+          title: "登录已失效",
+          detail: "账号信息已修改或会话已过期，请重新登录后继续管理。",
+        });
+      }
       setTokErr(errorMessage(e) || "创建失败");
     } finally {
+      tokBusyRef.current = false;
       setTokBusy(false);
     }
   };
@@ -548,11 +629,8 @@ function AdminApp({ csrf }: { csrf: string }) {
     [tokens],
   );
 
+  const authExpired = reqErr?.kind === "auth";
   const sheetIsLastAdmin = Boolean(editingUser && isLastAdmin(editingUser));
-  const deleteMismatch =
-    modal?.kind === "delete-user" &&
-    deleteTyped.length > 0 &&
-    deleteTyped.trim() !== modal.user.login;
 
   return (
     <div ref={rootRef}>
@@ -591,16 +669,18 @@ function AdminApp({ csrf }: { csrf: string }) {
                 </button>
               )}
             </span>
-            <button
-              type="button"
-              class="btn btn-primary"
-              id="btn-new-user"
-              ref={newBtnRef}
-              onClick={openCreateSheet}
-            >
-              <Icon name="plus" />
-              新增版本管理员
-            </button>
+            {!authExpired && (
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="btn-new-user"
+                ref={newBtnRef}
+                onClick={openCreateSheet}
+              >
+                <Icon name="plus" />
+                新增版本管理员
+              </button>
+            )}
           </div>
         </div>
 
@@ -669,7 +749,7 @@ function AdminApp({ csrf }: { csrf: string }) {
 
         {!loading && !reqErr && visibleUsers.length > 0 && (
           <div class="adm-table-wrap">
-            <table class="adm-table" aria-label="账号列表">
+            <table class="adm-table" id="admin-table" aria-label="账号列表">
               <thead>
                 <tr>
                   <th scope="col">姓名</th>
@@ -689,7 +769,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                   const lastAdmin = isLastAdmin(u);
                   const menuOpen = openMenuLogin === u.login;
                   return (
-                    <tr class="adm-row" data-login={u.login} key={u.login}>
+                    <tr class="adm-row arow" data-login={u.login} key={u.login}>
                       <td>
                         <div class="adm-person">
                           <span class="avatar" aria-hidden="true">
@@ -708,7 +788,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                         <span class="mono adm-login-txt">{u.login}</span>
                       </td>
                       <td class="adm-col-role">
-                        <span class={"adm-role" + (u.role === "admin" ? " is-sys" : "")}>
+                        <span class={"adm-role role" + (u.role === "admin" ? " is-sys" : "")}>
                           {u.role === "admin" && <Icon name="key" />}
                           {u.role_label || (u.role === "admin" ? "系统管理员" : "版本管理员")}
                         </span>
@@ -733,10 +813,11 @@ function AdminApp({ csrf }: { csrf: string }) {
                               type="button"
                               class="btn btn-sm btn-soft"
                               data-act="unlock"
+                              disabled={unlockingLogin === u.login}
                               onClick={() => void handleUnlock(u)}
                             >
                               <Icon name="unlock" />
-                              解锁
+                              {unlockingLogin === u.login ? "解锁中…" : "解锁"}
                             </button>
                           ) : (
                             <button
@@ -780,12 +861,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                                 type="button"
                                 role="menuitem"
                                 data-act="reset"
-                                onClick={() =>
-                                  openModal(
-                                    { kind: "reset", user: u },
-                                    { login: u.login, sel: "[data-menu-btn]" },
-                                  )
-                                }
+                                onClick={() => void handleResetPassword(u)}
                               >
                                 <Icon name="key" />
                                 <span>重置密码…</span>
@@ -795,12 +871,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                                   type="button"
                                   role="menuitem"
                                   data-act="enable"
-                                  onClick={() =>
-                                    openModal(
-                                      { kind: "toggle-disabled", user: u, disable: false },
-                                      { login: u.login, sel: "[data-menu-btn]" },
-                                    )
-                                  }
+                                  onClick={() => void handleToggleDisabled(u, false)}
                                 >
                                   <Icon name="check-circle" />
                                   <span>启用账号</span>
@@ -814,10 +885,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                                   data-tip={lastAdmin ? LAST_ADMIN_REASON : undefined}
                                   onClick={() => {
                                     if (lastAdmin) return;
-                                    openModal(
-                                      { kind: "toggle-disabled", user: u, disable: true },
-                                      { login: u.login, sel: "[data-menu-btn]" },
-                                    );
+                                    void handleToggleDisabled(u, true);
                                   }}
                                 >
                                   <Icon name="eye-off" />
@@ -837,10 +905,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                                 data-tip={lastAdmin ? LAST_ADMIN_REASON : undefined}
                                 onClick={() => {
                                   if (lastAdmin) return;
-                                  openModal(
-                                    { kind: "delete-user", user: u },
-                                    { login: u.login, sel: "[data-menu-btn]" },
-                                  );
+                                  void handleDeleteUser(u);
                                 }}
                               >
                                 <Icon name="trash" />
@@ -980,18 +1045,20 @@ function AdminApp({ csrf }: { csrf: string }) {
                 {SCOPE_OPTIONS.map(([val, code, desc]) => {
                   const checked = tokScopes.includes(val);
                   return (
-                    <label class="check adm-scope-item" key={val}>
-                      <input
-                        type="checkbox"
-                        name="tok-scope"
-                        value={val}
-                        checked={checked}
-                        onChange={() => toggleScope(val)}
-                      />
-                      <svg class="ck" viewBox="0 0 22 22" aria-hidden="true">
-                        <rect class="ck-bg" x="1" y="1" width="20" height="20" rx="6" />
-                        <path class="ck-mark" d="M6 11.5l3.5 3.5L16 8" />
-                      </svg>
+                    <label class="check-label adm-scope-item" key={val}>
+                      <span class="check">
+                        <input
+                          type="checkbox"
+                          name="tok-scope"
+                          value={val}
+                          checked={checked}
+                          onChange={() => toggleScope(val)}
+                        />
+                        <svg class="ck" viewBox="0 0 22 22" aria-hidden="true">
+                          <rect class="ck-bg" x="1" y="1" width="20" height="20" rx="6" />
+                          <path class="ck-mark" d="M6 11.5l3.5 3.5L16 8" />
+                        </svg>
+                      </span>
                       <span class="adm-scope-label">
                         <code>{code}</code>
                         <span class="muted">{desc}</span>
@@ -1038,8 +1105,8 @@ function AdminApp({ csrf }: { csrf: string }) {
             <div class="adm-tok-loading muted t13">正在加载令牌列表…</div>
           )}
           {!tokLoading && tokLoadErr && (
-            <div class="adm-tok-empty">
-              <span class="muted t13">{tokLoadErr}</span>
+            <div class="adm-tok-empty" role="alert">
+              <span class="msg err">{tokLoadErr}</span>
               <button type="button" class="btn btn-sm btn-ghost" onClick={() => void loadTokens()}>
                 重试
               </button>
@@ -1105,10 +1172,7 @@ function AdminApp({ csrf }: { csrf: string }) {
                             class="btn btn-sm btn-del"
                             data-revoke-tok={tk.id}
                             onClick={(e) =>
-                              openModal(
-                                { kind: "revoke-token", token: tk },
-                                { el: e.currentTarget as HTMLElement },
-                              )
+                              void handleRevokeToken(tk, e.currentTarget as HTMLElement)
                             }
                           >
                             吊销
@@ -1211,7 +1275,7 @@ function AdminApp({ csrf }: { csrf: string }) {
               {!editingUser && (
                 <label class="lf" id="f-pass-wrap">
                   初始密码
-                  <span class="note">至少 12 位，首次登录后请本人修改</span>
+                  <span class="note">首次登录后请本人修改</span>
                   <span class="field">
                     <input
                       id="f-pass"
@@ -1274,171 +1338,6 @@ function AdminApp({ csrf }: { csrf: string }) {
           </div>
         </form>
       </section>
-
-      {/* Action Confirmation / Input Modal */}
-      {modal && (
-        <div
-          class="adm-modal-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeModal();
-          }}
-        >
-          <section
-            class="adm-modal glass glass-strong"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="adm-modal-title"
-          >
-            <div class="adm-modal-head">
-              <h2 id="adm-modal-title">
-                {modal.kind === "reset" && "重置密码"}
-                {modal.kind === "toggle-disabled" &&
-                  `${modal.disable ? "禁用" : "启用"}账号「${modal.user.display_name || modal.user.login}」？`}
-                {modal.kind === "delete-user" &&
-                  `删除账号「${modal.user.display_name || modal.user.login}」？`}
-                {modal.kind === "revoke-token" && `吊销 API 令牌「${modal.token.name}」？`}
-              </h2>
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm btn-icon"
-                aria-label="关闭"
-                onClick={closeModal}
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-            <form onSubmit={submitModal}>
-              <div class="adm-modal-body">
-                {modal.kind === "reset" && (
-                  <>
-                    <label class="lf">
-                      给「{modal.user.display_name || modal.user.login}」设置新密码
-                      <span class="field">
-                        <input
-                          id="rp-new"
-                          ref={resetInputRef}
-                          type="password"
-                          class="sans"
-                          value={resetPw}
-                          autoComplete="new-password"
-                          onInput={(e) => setResetPw((e.currentTarget as HTMLInputElement).value)}
-                        />
-                      </span>
-                      <span class="note">
-                        {resetPw.length < 12
-                          ? `至少 12 位（当前 ${resetPw.length} / 12）`
-                          : `长度已满足（${resetPw.length} 位）`}
-                      </span>
-                    </label>
-                    <p class="msg info">重置后该账号的全部登录立即失效。</p>
-                  </>
-                )}
-
-                {modal.kind === "toggle-disabled" && (
-                  <ul class="adm-cons">
-                    {modal.disable ? (
-                      <li>禁用后该账号立即不能登录，正在登录的会话也会失效。</li>
-                    ) : (
-                      <li>启用后该账号可以重新登录。</li>
-                    )}
-                  </ul>
-                )}
-
-                {modal.kind === "delete-user" && (
-                  <>
-                    <ul class="adm-cons">
-                      <li>删除后该登录名不能再被注册使用（防顶替），其全部登录立即失效。</li>
-                      <li>操作记录里的历史署名保留不变。</li>
-                    </ul>
-                    <div class="adm-confirm-copy">
-                      <span class="muted t13">请输入以下登录名以确认删除：</span>
-                      <div class="adm-confirm-code-row">
-                        <code class="mono">{modal.user.login}</code>
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-ghost"
-                          onClick={() => {
-                            void copyText(modal.user.login).then((ok) => {
-                              if (ok) setCopiedLogin(true);
-                            });
-                          }}
-                        >
-                          <Icon name={copiedLogin ? "check" : "copy"} />
-                          {copiedLogin ? "已复制" : "复制"}
-                        </button>
-                      </div>
-                    </div>
-                    <label class="lf">
-                      确认登录名
-                      <span class={"field" + (deleteMismatch ? " is-invalid" : "")}>
-                        <input
-                          id="del-confirm-login"
-                          ref={deleteInputRef}
-                          class="sans"
-                          value={deleteTyped}
-                          autoComplete="off"
-                          spellcheck={false}
-                          placeholder={modal.user.login}
-                          onInput={(e) => setDeleteTyped((e.currentTarget as HTMLInputElement).value)}
-                        />
-                      </span>
-                      {deleteMismatch && (
-                        <span class="msg err">输入与「{modal.user.login}」不一致。</span>
-                      )}
-                    </label>
-                  </>
-                )}
-
-                {modal.kind === "revoke-token" && (
-                  <ul class="adm-cons">
-                    <li>吊销后使用该令牌的 CI/CD 脚本将立即收到 401 拒绝，且不可恢复。</li>
-                  </ul>
-                )}
-
-                {modalErr && (
-                  <p class="msg err" role="alert">
-                    {modalErr}
-                  </p>
-                )}
-              </div>
-              <div class="adm-modal-foot">
-                <button type="button" class="btn" disabled={modalBusy} onClick={closeModal}>
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  class={
-                    "btn " +
-                    (modal.kind === "delete-user" ||
-                    modal.kind === "revoke-token" ||
-                    (modal.kind === "toggle-disabled" && modal.disable)
-                      ? "btn-danger"
-                      : "btn-primary")
-                  }
-                  disabled={
-                    modalBusy ||
-                    (modal.kind === "reset" && resetPw.length < 12) ||
-                    (modal.kind === "delete-user" && deleteTyped.trim() !== modal.user.login)
-                  }
-                >
-                  {modalBusy
-                    ? "处理中…"
-                    : modal.kind === "reset"
-                      ? "重置密码"
-                      : modal.kind === "toggle-disabled"
-                        ? modal.disable
-                          ? "禁用"
-                          : "启用"
-                        : modal.kind === "delete-user"
-                          ? "删除账号"
-                          : "吊销令牌"}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

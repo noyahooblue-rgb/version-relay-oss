@@ -38,6 +38,9 @@ func TestRedesignV2AdminUI(t *testing.T) {
 	if strings.Contains(page, `src="/static/admin.js"`) {
 		t.Fatal("/admin/users still loads retired /static/admin.js")
 	}
+	if strings.Contains(page, `<noscript>`) {
+		t.Fatal("/admin/users must not contain fake <noscript> controls")
+	}
 	if s, e := strings.Index(page, "<main"), strings.Index(page, "</main>"); s >= 0 && e > s {
 		if strings.Contains(page[s:e], `style="`) {
 			t.Fatal("admin.html <main> still contains inline style attributes")
@@ -76,8 +79,15 @@ func TestRedesignV2AdminUI(t *testing.T) {
 	if m := hexRe.FindString(css); m != "" {
 		t.Fatalf("admin.css must use tokens.css vars only, found hardcoded color %q", m)
 	}
+	pxFontRe := regexp.MustCompile(`font-size:\s*\d`)
+	if m := pxFontRe.FindString(css); m != "" {
+		t.Fatalf("admin.css must use --fs-* tokens only, found %q", m)
+	}
+	if strings.Contains(css, `overflow-x: auto`) {
+		t.Fatal("admin.css must not set overflow-x: auto on .adm-table-wrap (clips row menu at 390px)")
+	}
 
-	// 4. Compiled bundle under 50KB with key structures, closeAllMenus, endpoints, and 401 recovery.
+	// 4. Compiled bundle under 50KB with key structures, shared confirm, check-label, closeAllMenus, endpoints, and 401 recovery.
 	jsRec := doAuthGET(t, srv, "/static/dist/admin.js", ck, "")
 	if jsRec.Code != http.StatusOK {
 		t.Fatalf("GET /static/dist/admin.js = %d", jsRec.Code)
@@ -90,6 +100,9 @@ func TestRedesignV2AdminUI(t *testing.T) {
 		`adm-main`,
 		`adm-tokens`,
 		`adm-skeleton`,
+		`check-label`,
+		`requireText`,
+		`可触发推送 JFrog`,
 		`/login?next=`,
 		`/api/admin/users/list`,
 		`/api/admin/tokens/list`,
@@ -98,5 +111,8 @@ func TestRedesignV2AdminUI(t *testing.T) {
 		if !strings.Contains(js, want) {
 			t.Fatalf("admin.js bundle lacks %q", want)
 		}
+	}
+	if strings.Contains(js, `adm-modal-backdrop`) {
+		t.Fatal("admin.js must use shared VRC.confirm instead of custom adm-modal-backdrop")
 	}
 }
