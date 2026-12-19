@@ -113,7 +113,13 @@ func b2AcceptStub(t *testing.T) string {
 		}
 		b2StubPath = filepath.Join(dir, name)
 		goBin := "go"
-		if goroot := runtime.GOROOT(); goroot != "" {
+		goroot := os.Getenv("GOROOT")
+		if goroot == "" {
+			if out, err := exec.Command("go", "env", "GOROOT").Output(); err == nil {
+				goroot = strings.TrimSpace(string(out))
+			}
+		}
+		if goroot != "" {
 			cand := filepath.Join(goroot, "bin", "go")
 			if runtime.GOOS == "windows" {
 				cand += ".exe"
