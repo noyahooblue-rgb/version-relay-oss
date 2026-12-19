@@ -29,12 +29,16 @@ var errFileBusy = errors.New("文件正被其他程序写入或占用")
 // kept word for word.
 var errChangedDuringSeal = errors.New("封版复核不一致：文件集合或内容在封版期间发生变化，请重试")
 
+// errChangedDuringVerify: a file changed while a verification read it.
+var errChangedDuringVerify = errors.New("校验期间有文件被修改，请稍后重试")
+
 // sealReadHook runs while a file is open for its content read (tests).
 var sealReadHook = func(abs string) {}
 
 var contentReads atomic.Int64
 
-// ContentReads counts file content reads made by seal passes.
+// ContentReads counts file content reads made by the seal store
+// (seal passes, layer verification, the pre-upload recheck).
 func ContentReads() int64 { return contentReads.Load() }
 
 // SetHashCache installs the shared hash cache (wiring layer).
@@ -51,7 +55,10 @@ type sealJob struct {
 }
 
 // hashTreeOnce fills Hash/SHA1/MD5 and the identity of every entry.
-func (s *Store) hashTreeOnce(layerRel string, tree *layerTree, onFile func(size int64)) error {
+// fresh=true reads every file (full verification) and still files the
+// results in the hash cache; fresh=false takes the digests of files
+// whose identity is unchanged from the cache.
+func (s *Store) hashTreeOnce(layerRel string, tree *layerTree, onFile func(size int64), fresh bool) error {
 	var jobs []sealJob
 	for name, list := range tree.Folders {
 		for i := range list {
@@ -76,7 +83,7 @@ func (s *Store) hashTreeOnce(layerRel string, tree *layerTree, onFile func(size 
 		go func() {
 			defer wg.Done()
 			for j := range ch {
-				err := s.hashOne(j)
+				err := s.hashOne(j, fresh)
 				mu.Lock()
 				if err != nil && firstErr == nil {
 					firstErr = err
@@ -102,7 +109,7 @@ func (s *Store) hashTreeOnce(layerRel string, tree *layerTree, onFile func(size 
 	return firstErr
 }
 
-func (s *Store) hashOne(j sealJob) error {
+func (s *Store) hashOne(j sealJob, fresh bool) error {
 	e := j.e
 	f, err := openForSeal(e.Abs)
 	if err != nil {
@@ -119,9 +126,11 @@ func (s *Store) hashOne(j sealJob) error {
 	if before.Size != e.Size {
 		return errChangedDuringSeal
 	}
-	if h, ok := s.cache.LookupID(before, j.rootRel); ok {
-		e.Hash, e.SHA1, e.MD5, e.ident = h.SHA256, h.SHA1, h.MD5, before
-		return nil
+	if !fresh {
+		if h, ok := s.cache.LookupID(before, j.rootRel); ok {
+			e.Hash, e.SHA1, e.MD5, e.ident = h.SHA256, h.SHA1, h.MD5, before
+			return nil
+		}
 	}
 	sealReadHook(e.Abs)
 	contentReads.Add(1)
@@ -216,4 +225,52 @@ func (s *Store) setReadOnlyKeep(abs, rootRel string, ro bool) error {
 		s.cache.PutID(after, rootRel, h)
 	}
 	return nil
+}
+
+// hashFilesParallel returns the SHA-256 of every path (full reads),
+// up to 4 at a time, one at a time under a read limit (the limit is
+// per reader). Used by the pre-upload recheck.
+func hashFilesParallel(paths []string) ([]string, error) {
+	sums := make([]string, len(paths))
+	workers := min(runtime.NumCPU(), 4)
+	if hashman.ReadLimited() {
+		workers = 1
+	}
+	var (
+		wg       sync.WaitGroup
+		next     atomic.Int64
+		mu       sync.Mutex
+		firstErr error
+	)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(paths) {
+					return
+				}
+				mu.Lock()
+				stop := firstErr != nil
+				mu.Unlock()
+				if stop {
+					return
+				}
+				contentReads.Add(1)
+				sum, err := hashman.HashFile(paths[i])
+				if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+				sums[i] = sum
+			}
+		}()
+	}
+	wg.Wait()
+	return sums, firstErr
 }

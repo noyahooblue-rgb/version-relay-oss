@@ -484,8 +484,11 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 	}
 	sealedAlready := layerState == seal.StateSealed
 	if sealedAlready {
-		// Verify existing seal integrity (catches N9-08 ② seal hash anomaly).
-		vr, verr := m.seals.VerifyLayer(p.LayerRel)
+		// Verify existing seal integrity (catches N9-08 ② seal hash
+		// anomaly). Redesign v2 batch 5: by file identity, reading only
+		// files changed since they were hashed; the folders actually
+		// sent are still read in full by the pre-upload recheck.
+		vr, verr := m.seals.VerifyLayerQuick(p.LayerRel)
 		if verr != nil {
 			m.failPipeline(pid, fmt.Sprintf("封版哈希校验失败：%v", verr))
 			return
