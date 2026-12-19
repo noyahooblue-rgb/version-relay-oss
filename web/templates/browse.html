@@ -351,7 +351,7 @@
   {{if $layerPage}}{{$showTable = $hasLoose}}{{else if ge .Depth 3}}{{$showTable = true}}{{else}}{{$showTable = $hasRow}}{{end}}
   {{if lt .Depth 3}}
   <section class="card br-main" aria-labelledby="h-cards">
-    <header class="br-head">
+    <header class="br-head section-head">
       <div class="br-head-info">
         <h2 class="br-head-title" id="h-cards">{{if eq .Depth 0}}全部项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</h2>
         <span class="br-count" data-count-of="#br-cards [data-card]">0</span>
@@ -425,7 +425,7 @@
   {{if $showTable}}
   <section class="{{if and (ge .Depth 4) (not $layerPage)}}card vf-main{{else}}section{{end}}">
     {{if and (ge .Depth 4) (not $layerPage)}}
-    <header class="vf-head-bar">
+    <header class="vf-head-bar section-head">
       <h2 class="vf-head-title">目录内容（{{len .Entries}} 项）</h2>
       <label class="field vf-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索">
         <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>

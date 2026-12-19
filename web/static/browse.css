@@ -52,7 +52,7 @@
 .br-main { overflow: hidden; margin-top: var(--sp-6); }
 .br-head {
   display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line);
+  margin-bottom: 0; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line);
 }
 .br-head-info { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .br-head-title { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
