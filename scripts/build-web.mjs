@@ -10,6 +10,7 @@ import { dirname } from "node:path";
 const pages = {
   share: "web/src/share/main.tsx",
   "settings-access": "web/src/settings-access/main.tsx",
+  browse: "web/src/browse/main.tsx",
 };
 const check = process.argv.includes("--check");
 let stale = [];
