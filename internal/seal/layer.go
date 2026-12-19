@@ -417,18 +417,6 @@ func summarize(tree *layerTree) (folders []FolderDigest, rootDigest string, file
 	return folders, rootDigest, fileCount, totalSize
 }
 
-func sameFolders(a, b []FolderDigest) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // ---------- layer records ----------
 
 func (s *Store) loadLayerRecord(rel string) (*LayerRecord, error) {

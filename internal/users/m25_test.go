@@ -5,16 +5,11 @@ package users
 // migration, identity validation.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 func mustCreate(t *testing.T, s *Store, spec AccountSpec) {
@@ -22,23 +17,6 @@ func mustCreate(t *testing.T, s *Store, spec AccountSpec) {
 	if err := s.CreateAccount(spec, 10); err != nil {
 		t.Fatalf("CreateAccount(%s): %v", spec.Login, err)
 	}
-}
-
-func writeLegacyUsers(t *testing.T, dir, login, password string) string {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), BcryptCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := map[string]any{"users": []map[string]any{{
-		"name": login, "password_hash": string(hash), "user_version": 1,
-	}}}
-	data, _ := json.Marshal(legacy)
-	path := filepath.Join(dir, "users.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 func TestM25SourceRateLimit(t *testing.T) {

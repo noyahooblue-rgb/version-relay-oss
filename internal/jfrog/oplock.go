@@ -30,18 +30,6 @@ func (m *Manager) SetOps(ops *oplock.Manager) {
 	}
 }
 
-// mirrorTaskState pushes a task's current state into the shared
-// manager so layer-operation refusals can name it (T27: the refusal
-// must say awaiting_confirm, not just "a task exists").
-func (m *Manager) mirrorTaskState(id string) {
-	if m.ops == nil {
-		return
-	}
-	if t, ok := m.Get(id); ok {
-		m.ops.SetTaskState(id, t.State)
-	}
-}
-
 // BeginLayerOp registers a type-layer operation (seal / unseal /
 // delete / legacy release) in the shared lock domain: it refuses
 // while a non-terminal task exists under the layer, or another op

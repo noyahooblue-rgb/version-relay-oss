@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -211,52 +210,6 @@ func (s *Store) ListSnapshotsAll(chainKey string, includeSuperseded bool) []Snap
 }
 
 var buildNums = regexp.MustCompile(`\d+`)
-
-// buildKey orders feature releases by their build number (B44.9 <
-// B44.10), falling back to the time the version was first captured.
-type buildKey struct {
-	nums      []int
-	firstSeen int64
-}
-
-func (s *Store) buildKeysLocked() map[string]buildKey {
-	first := map[string]int64{}
-	for _, m := range s.state.Snapshots {
-		if t := effectiveSealedAt(m); first[m.VersionRel] == 0 || t < first[m.VersionRel] {
-			first[m.VersionRel] = t
-		}
-	}
-	cfg := s.cfg
-	keys := make(map[string]buildKey, len(first))
-	for _, m := range s.state.Snapshots {
-		if _, done := keys[m.VersionRel]; done {
-			continue
-		}
-		k := buildKey{firstSeen: first[m.VersionRel]}
-		if b := ParseVersionName(cfg.VersionPattern, m.VersionName).Build; b != "" {
-			for _, d := range buildNums.FindAllString(b, -1) {
-				n, _ := strconv.Atoi(d)
-				k.nums = append(k.nums, n)
-			}
-		}
-		keys[m.VersionRel] = k
-	}
-	return keys
-}
-
-func (a buildKey) less(b buildKey) bool {
-	if len(a.nums) > 0 && len(b.nums) > 0 {
-		for i := 0; i < len(a.nums) && i < len(b.nums); i++ {
-			if a.nums[i] != b.nums[i] {
-				return a.nums[i] < b.nums[i]
-			}
-		}
-		if len(a.nums) != len(b.nums) {
-			return len(a.nums) < len(b.nums)
-		}
-	}
-	return a.firstSeen < b.firstSeen
-}
 
 // sameNameBaselineLocked is the §2.2(5) fallback: the earlier upload of
 // the same version name, only if that upload was deleted or replaced

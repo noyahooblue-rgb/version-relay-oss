@@ -81,11 +81,11 @@ const (
 // layer-manifest relative path ("<版本文件夹>/<夹内相对路径>"); Sub
 // names the owning version folder.
 type FileEntry struct {
-	Rel      string `json:"rel"`
-	Sub      string `json:"sub,omitempty"`
+	Rel       string `json:"rel"`
+	Sub       string `json:"sub,omitempty"`
 	Size      int64  `json:"size"`
 	SentBytes int64  `json:"sent_bytes,omitempty"`
-	SHA256   string `json:"sha256"`
+	SHA256    string `json:"sha256"`
 	// SHA1/MD5 are the remote-comparison values of the triple rule
 	// (sidecar/backfill via localChecks at task start);
 	// local integrity never uses them.
@@ -120,41 +120,41 @@ type FileEntry struct {
 // FolderResult is one version folder's sub-result inside a layer
 // task (§6: 目标路径、预检结果、传输/核对结果、拦截原因都在这里）。
 type FolderResult struct {
-	Name         string     `json:"name"`
-	TargetPrefix string     `json:"target_prefix"`
-	Digest       string     `json:"digest"` // §1.9 folder digest at task start
-	FileCount    int        `json:"file_count"`
-	TotalBytes   int64      `json:"total_bytes"`
-	Phase        string     `json:"phase,omitempty"`   // 预检中/上传中/核对中 while running
-	Outcome      string     `json:"outcome,omitempty"` // terminal outcome; "" while running
-	Message      string     `json:"message,omitempty"`
+	Name         string `json:"name"`
+	TargetPrefix string `json:"target_prefix"`
+	Digest       string `json:"digest"` // §1.9 folder digest at task start
+	FileCount    int    `json:"file_count"`
+	TotalBytes   int64  `json:"total_bytes"`
+	Phase        string `json:"phase,omitempty"`   // 预检中/上传中/核对中 while running
+	Outcome      string `json:"outcome,omitempty"` // terminal outcome; "" while running
+	Message      string `json:"message,omitempty"`
 	// Reason + Detail (0.8.1): the
 	// human-readable failure cause and the expandable technical
 	// detail (filtered CLI output tail) the web UI shows on
 	// failed folders. Message stays the full technical text for
 	// the task log / audit; Reason is the one plain sentence.
-	Reason       string     `json:"reason,omitempty"`
-	Detail       string     `json:"detail,omitempty"`
-	Mismatches   []Mismatch `json:"mismatches,omitempty"`
-	Source       string     `json:"source,omitempty"` // blocked: 本站上传 | 非本站上传
-	SourceUser   string     `json:"source_user,omitempty"`
+	Reason     string     `json:"reason,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
+	Mismatches []Mismatch `json:"mismatches,omitempty"`
+	Source     string     `json:"source,omitempty"` // blocked: 本站上传 | 非本站上传
+	SourceUser string     `json:"source_user,omitempty"`
 	// §13.9 item 4: the source uploader's frozen display name +
 	// IP, carried into BlockedInfo for the interception card.
 	SourceUserName string    `json:"source_user_name,omitempty"`
 	SourceUserIP   string    `json:"source_user_ip,omitempty"`
 	SourceAt       time.Time `json:"source_at,omitempty"`
-	Uploaded     int        `json:"uploaded_count"`
-	Skipped      int        `json:"skipped_count"`
-	Failed       int        `json:"failed_count"`
-	DoneBytes    int64      `json:"done_bytes"`
+	Uploaded       int       `json:"uploaded_count"`
+	Skipped        int       `json:"skipped_count"`
+	Failed         int       `json:"failed_count"`
+	DoneBytes      int64     `json:"done_bytes"`
 	// CurrentFile (0.8.3 收尾批 #4): the file the upload loop is
 	// transferring right now, as a slash path relative to the
 	// folder. Set before each per-file upload, cleared when the
 	// folder leaves the upload phase; the publish card's running
 	// block shows it as 「当前文件」. Empty at all other times.
-	CurrentFile  string     `json:"current_file,omitempty"`
-	CheckedAt    time.Time  `json:"checked_at,omitempty"` // last full-snapshot verification time
-	FinishedAt   time.Time  `json:"finished_at,omitempty"`
+	CurrentFile string    `json:"current_file,omitempty"`
+	CheckedAt   time.Time `json:"checked_at,omitempty"` // last full-snapshot verification time
+	FinishedAt  time.Time `json:"finished_at,omitempty"`
 
 	// The file in flight (0.8.6, item 4): its size, which attempt
 	// (1..3) is running and when THIS attempt started — the page
@@ -168,10 +168,10 @@ type FolderResult struct {
 	// rc5 §16.1 Path A heartbeat: of the files in the batch CLI call,
 	// how many it has begun and how many a CLI thread has moved on
 	// from (display only; the post-batch snapshot decides).
-	BatchStarted int `json:"batch_started,omitempty"`
-	BatchDone    int `json:"batch_done,omitempty"`
-	BatchTotal   int `json:"batch_total,omitempty"`
-	CurrentFileElapsedMS int64     `json:"current_file_elapsed_ms,omitempty"`
+	BatchStarted         int   `json:"batch_started,omitempty"`
+	BatchDone            int   `json:"batch_done,omitempty"`
+	BatchTotal           int   `json:"batch_total,omitempty"`
+	CurrentFileElapsedMS int64 `json:"current_file_elapsed_ms,omitempty"`
 
 	// Spans (0.8.6, item 3): the folder's phase timeline, in
 	// order, each with start and end (see timing.go).
@@ -235,23 +235,23 @@ type Task struct {
 	UserName string `json:"user_name,omitempty"`
 	// StoppedBy freezes who stopped the task (§6 stop decision writes
 	// the stopper's identity); set by the stop action when it lands.
-	StoppedBy  *users.Operator `json:"stopped_by,omitempty"`
-	Stopping   bool            `json:"stopping,omitempty"`
+	StoppedBy *users.Operator `json:"stopped_by,omitempty"`
+	Stopping  bool            `json:"stopping,omitempty"`
 	// ServerNow (rc5 §5.2) is the server clock at snapshot time, set
 	// only on status copies of running tasks (never persisted). The
 	// page compares it with its own clock to log a skew note.
-	ServerNow *time.Time `json:"server_now,omitempty"`
-	State      string          `json:"state"`
-	Message    string          `json:"message,omitempty"`
-	Files      []FileEntry     `json:"files"`
-	TotalBytes int64           `json:"total_bytes"`
-	DoneBytes  int64           `json:"done_bytes"`
-	Mismatches []Mismatch      `json:"mismatches,omitempty"`
-	LogTail    []string        `json:"log_tail,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	StartedAt  time.Time       `json:"started_at,omitempty"`
-	FinishedAt time.Time       `json:"finished_at,omitempty"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	ServerNow  *time.Time  `json:"server_now,omitempty"`
+	State      string      `json:"state"`
+	Message    string      `json:"message,omitempty"`
+	Files      []FileEntry `json:"files"`
+	TotalBytes int64       `json:"total_bytes"`
+	DoneBytes  int64       `json:"done_bytes"`
+	Mismatches []Mismatch  `json:"mismatches,omitempty"`
+	LogTail    []string    `json:"log_tail,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
+	StartedAt  time.Time   `json:"started_at,omitempty"`
+	FinishedAt time.Time   `json:"finished_at,omitempty"`
+	UpdatedAt  time.Time   `json:"updated_at"`
 
 	UploadedCount int `json:"uploaded_count"`
 	SkippedCount  int `json:"skipped_count"`
@@ -509,8 +509,8 @@ func TerminalState(state string) bool { return terminal(state) }
 // SelfCheck is the solidified startup probe of §7.6: CLI presence +
 // version (v1 only). Tasks refuse to start when it is not Available.
 type SelfCheck struct {
-	Available  bool      `json:"available"`
-	CLIPath    string    `json:"cli_path,omitempty"`
+	Available bool   `json:"available"`
+	CLIPath   string `json:"cli_path,omitempty"`
 	// rc6 B3: CLIBundled says the packaged tools\jfrog CLI is in use;
 	// Proxy names the proxy (host:port, never credentials) the JFrog
 	// address goes through, with the NO_PROXY command to bypass it.
@@ -518,11 +518,11 @@ type SelfCheck struct {
 	Proxy      string `json:"proxy,omitempty"`
 	NoProxyCmd string `json:"no_proxy_cmd,omitempty"`
 	// ProxyHidden: a proxy is in use, details shown to system admins only.
-	ProxyHidden bool `json:"proxy_hidden,omitempty"`
-	CLIVersion string    `json:"cli_version,omitempty"`
-	RepoName   string    `json:"repo_name,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	CheckedAt  time.Time `json:"checked_at"`
+	ProxyHidden bool      `json:"proxy_hidden,omitempty"`
+	CLIVersion  string    `json:"cli_version,omitempty"`
+	RepoName    string    `json:"repo_name,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	CheckedAt   time.Time `json:"checked_at"`
 }
 
 // AuditFunc receives audit events (§7.7): the web layer wires it to

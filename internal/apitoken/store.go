@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	ScopeIngest = "ingest"
+	ScopeIngest  = "ingest"
 	ScopeSeal    = "seal"
 	ScopePublish = "publish"
 	ScopeRead    = "read"
@@ -41,7 +41,7 @@ const (
 )
 
 var validScopes = map[string]bool{
-	ScopeIngest: true,
+	ScopeIngest:  true,
 	ScopeSeal:    true,
 	ScopePublish: true,
 	ScopeRead:    true,

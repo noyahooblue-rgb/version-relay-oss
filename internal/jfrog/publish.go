@@ -64,17 +64,17 @@ const (
 
 // Recheck states (N9-09).
 const (
-	RecheckActive   = "active"
-	RecheckCleared  = "cleared"
-	RecheckExpired  = "expired"
-	RecheckStopped  = "stopped"
+	RecheckActive  = "active"
+	RecheckCleared = "cleared"
+	RecheckExpired = "expired"
+	RecheckStopped = "stopped"
 )
 
 // PublishConfig holds runtime-configurable N9-08/09/10 settings.
 type PublishConfig struct {
-	AutoPublish            bool   `json:"auto_publish"`
-	RecheckIntervalSeconds int    `json:"recheck_interval_seconds"` // default 600 (10m)
-	RecheckMaxHours        int    `json:"recheck_max_hours"`        // default 24
+	AutoPublish            bool `json:"auto_publish"`
+	RecheckIntervalSeconds int  `json:"recheck_interval_seconds"` // default 600 (10m)
+	RecheckMaxHours        int  `json:"recheck_max_hours"`        // default 24
 	// SelfDiagnosisOff (rc6 B3) turns off the read-only speed
 	// self-diagnosis after each publish (on by default; inverted so
 	// an older publish_config.json keeps it on).
@@ -84,12 +84,12 @@ type PublishConfig struct {
 // CleanupItem describes one remote path that must be cleaned by the
 // Artifactory admin before upload can proceed (N9-09).
 type CleanupItem struct {
-	RepoPath     string `json:"repo_path"`
-	Folder       string `json:"folder,omitempty"`
-	FileName     string `json:"file_name"`
-	Reason       string `json:"reason"`
-	LocalSHA1    string `json:"local_sha1,omitempty"`
-	RemoteSHA1   string `json:"remote_sha1,omitempty"`
+	RepoPath   string `json:"repo_path"`
+	Folder     string `json:"folder,omitempty"`
+	FileName   string `json:"file_name"`
+	Reason     string `json:"reason"`
+	LocalSHA1  string `json:"local_sha1,omitempty"`
+	RemoteSHA1 string `json:"remote_sha1,omitempty"`
 }
 
 // CleanupSheet is the N9-09 copyable remediation sheet for blocked publishes.
@@ -738,12 +738,12 @@ func BuildCleanupSheet(layerRel string, jt *Task) *CleanupSheet {
 				}
 			}
 			sheet.Items = append(sheet.Items, CleanupItem{
-				RepoPath:     repoPath,
-				Folder:       fr.Name,
-				FileName:     relFile,
-				Reason:       reason,
-				LocalSHA1:    mm.LocalSHA1,
-				RemoteSHA1:   mm.RemoteSHA1,
+				RepoPath:   repoPath,
+				Folder:     fr.Name,
+				FileName:   relFile,
+				Reason:     reason,
+				LocalSHA1:  mm.LocalSHA1,
+				RemoteSHA1: mm.RemoteSHA1,
 			})
 		}
 	}

@@ -116,10 +116,6 @@ func (reg *taskRegistry) startOp(kind, path string, op users.Operator) (*sealTas
 	return t, true
 }
 
-func (reg *taskRegistry) finish(t *sealTask, err error) {
-	reg.finishWith(t, err, nil)
-}
-
 // finishWith is finish with the task's result fields published
 // under the SAME lock hold (fill runs inside the critical
 // section). Result fields must go through here, never through

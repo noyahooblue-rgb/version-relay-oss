@@ -16,41 +16,10 @@ package users
 //        and is evicted with its IPv4 binding.
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
-
-// writeUsersFile hand-writes a v2 users.json (legacy data shapes the
-// public API can no longer produce: inert IPv6 bindings, transition
-// flags).
-func writeUsersFile(t *testing.T, users []map[string]any) string {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(testPW), BcryptCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, u := range users {
-		u["password_hash"] = string(hash)
-		if _, ok := u["user_version"]; !ok {
-			u["user_version"] = 1
-		}
-	}
-	data, err := json.Marshal(map[string]any{"version": 2, "users": users})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "users.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
 
 func TestC2RestampRaceKeepsCurrentSession(t *testing.T) {
 	s, _ := openTemp(t)
@@ -95,7 +64,7 @@ func TestC2RestampRaceKeepsCurrentSession(t *testing.T) {
 		t.Fatal("current session dead after the self password change completed")
 	}
 	// The other session was never re-stamped: permanently invalid.
-	if s4Alive(m, s, tok2, "198.18.0.1", now) || s4Alive(m, s, tok2, "198.18.0.1", now) {
+	if s4Alive(m, s, tok2, "198.18.0.1", now) {
 		t.Fatal("the account's other session survived the self password change")
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -88,19 +87,4 @@ func TestV083SpaceStatusCarriesLegacySealCount(t *testing.T) {
 	if got := row["legacy_seal_count"]; got != float64(2) {
 		t.Fatalf("legacy_seal_count after two v1 seals = %v, want 2", got)
 	}
-}
-
-// storedBindings renders one account's stored binding values for
-// exact comparison.
-func storedBindings(t *testing.T, srv *Server, login string) string {
-	t.Helper()
-	u, ok := srv.Users().Get(login)
-	if !ok {
-		t.Fatalf("account %s missing", login)
-	}
-	var vals []string
-	for _, b := range u.AllowedIPs {
-		vals = append(vals, b.Value)
-	}
-	return strings.Join(vals, ",")
 }
