@@ -765,26 +765,6 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
           </>
         )}
       </section>
-
-      <details class="card section jf-note">
-        <summary>
-          <span class="jf-note-sum">
-            <Icon name="info" />
-            <span>变更影响说明：已有文件不会被移动或删除</span>
-          </span>
-          <Icon name="chevron" class="jf-adv-chev" />
-        </summary>
-        <div class="jf-note-body muted t13">
-          <p>
-            修改只影响之后发起的上传。JFrog 上已有的文件<b>不会被移动或删除</b>
-            ；已上传的历史记录仍按当时路径显示，进行中的任务继续使用它发起时的路径。
-          </p>
-          <p>
-            默认路径不含 <code>{"{类型}"}</code> 时，正式版本与功能版本若版本文件夹同名会落到同一目录，由预检拦截兜底（内容不同会被拦下，不会静默覆盖）；如需区分，可在路径中加入{" "}
-            <code>{"{批次}"}</code> 或 <code>{"{类型}"}</code>。
-          </p>
-        </div>
-      </details>
     </div>
   );
 }

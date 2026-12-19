@@ -45,7 +45,7 @@ const SCOPE_OPTIONS: ReadonlyArray<readonly [string, string, string]> = [
   ["read", "read", "只读查询"],
   ["ingest", "ingest", "上传入库"],
   ["seal", "seal", "封版"],
-  ["publish", "publish", "推送 JFrog"],
+  ["publish", "publish", "可触发推送 JFrog"],
 ];
 
 function loginHref(): string {
@@ -1446,5 +1446,6 @@ function AdminApp({ csrf }: { csrf: string }) {
 const mount = document.getElementById("admin-app");
 if (mount) {
   const csrf = (window as unknown as { __VR__?: { csrf?: string } }).__VR__?.csrf || "";
+  mount.textContent = "";
   render(<AdminApp csrf={csrf} />, mount);
 }

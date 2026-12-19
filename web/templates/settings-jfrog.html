@@ -57,6 +57,20 @@
       </section>
     </div>
 
+    <details class="card section jf-note">
+      <summary>
+        <span class="jf-note-sum">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+          <span>变更影响说明：已有文件不会被移动或删除</span>
+        </span>
+        <svg class="i jf-adv-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </summary>
+      <div class="jf-note-body muted t13">
+        <p>修改只影响之后发起的上传。JFrog 上已有的文件<b>不会被移动或删除</b>；已上传的历史记录仍按当时路径显示，进行中的任务继续用它发起时的路径。</p>
+        <p>默认路径不含 {类型} 时，正式版本与功能版本若版本文件夹同名会落到同一目录，靠预检拦截兜底（内容不同会被拦下，不会静默覆盖）；需要区分时在路径里加 {批次} 或 {类型}。</p>
+      </div>
+    </details>
+
     <footer class="jf-foot">VersionRelay {{.Version}} · JFrog 仓库路径 · {{if .IsAdmin}}仅系统管理员可修改，修改会记入审计日志{{else}}只有系统管理员可以修改{{end}}</footer>
   </div>
 </main>
