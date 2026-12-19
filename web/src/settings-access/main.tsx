@@ -161,7 +161,7 @@ function AccessApp({ csrf }: { csrf: string }) {
 
       <p class="group-title">开发网段名单（仅对新只读功能免登，不含任何写操作）</p>
       <section class="card group section">
-        {policy ? <CIDRs policy={policy} onChange={setPolicy} /> : <div class="muted t13">{loadErr || "正在加载配置…"}</div>}
+        {policy ? <CIDRs policy={policy} onChange={setPolicy} /> : <div class="grow-row muted t13">{loadErr || "正在加载配置…"}</div>}
       </section>
 
       <div class="banner section" data-tone="primary">

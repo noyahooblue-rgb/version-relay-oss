@@ -55,7 +55,12 @@
 /* Redesign v2 batch 7: 开放范围与功能开关 (inline styles moved here). */
 .access-row { gap: 12px; align-items: center; }
 .access-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; flex: none; }
-.access-scope { width: auto; min-width: 130px; }
+.access-scope { flex: none; width: 184px; }
+@media (max-width: 520px) {
+  .access-row { flex-wrap: wrap; }
+  .access-row > .grow { flex-basis: 100%; }
+  .access-scope { flex: 1 1 auto; width: auto; }
+}
 .cidr-box { flex-direction: column; align-items: stretch; gap: 10px; }
 .cidr-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .cidr-preview[data-tone="ok"] { color: var(--ink-sealed); }

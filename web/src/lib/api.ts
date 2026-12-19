@@ -44,6 +44,17 @@ export function isAuthError(e: unknown): boolean {
   return e instanceof ApiError && e.status === 401;
 }
 
+/**
+ * The CSRF token to send: app.js keeps the live one in window.VRC.csrf
+ * (VR.setCSRF rotates it after a password change); the page's own
+ * token is the fallback when app.js is absent (review wkfecrs8 P2-2).
+ */
+export function liveCSRF(pageToken: string): string {
+  const w = (globalThis as { window?: { VRC?: { csrf?: unknown } } }).window;
+  const t = w?.VRC?.csrf;
+  return typeof t === "string" && t ? t : pageToken;
+}
+
 export async function getJSON<T>(url: string): Promise<T> {
   const r = await fetch(url, { method: "GET", credentials: "same-origin" });
   return decode<T>(r, "加载失败");
@@ -53,7 +64,7 @@ export async function postJSON<T>(url: string, csrf: string, body: unknown = {})
   const r = await fetch(url, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": liveCSRF(csrf) },
     body: JSON.stringify(body),
   });
   return decode<T>(r, "操作失败");
@@ -63,7 +74,7 @@ export async function postForm<T>(url: string, csrf: string, form: FormData): Pr
   const r = await fetch(url, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "X-CSRF-Token": csrf },
+    headers: { "X-CSRF-Token": liveCSRF(csrf) },
     body: form,
   });
   return decode<T>(r, "上传失败");

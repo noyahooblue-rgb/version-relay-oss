@@ -1,0 +1,4 @@
+{
+  "//": "Marks the TypeScript sources as ES modules so node --test runs them without a module-type warning (review wkfecrs8 P2-4). Scoped here: tools/ keeps CommonJS scripts.",
+  "type": "module"
+}
