@@ -88,7 +88,7 @@ function LineDiffView({ lines }: { lines?: DiffLine[] | undefined }) {
       {lines.map((l, idx) => {
         if (l.op === "@") {
           return (
-            <div class="df-line is-hunk" key={idx}>
+            <div class="df-line diff-line is-hunk" key={idx}>
               {l.text}
             </div>
           );
@@ -96,7 +96,7 @@ function LineDiffView({ lines }: { lines?: DiffLine[] | undefined }) {
         const cls = l.op === "+" ? " is-add" : l.op === "-" ? " is-del" : "";
         const no = l.op === "+" ? l.new_line : l.old_line;
         return (
-          <div class={"df-line" + cls} key={idx}>
+          <div class={"df-line diff-line" + cls} key={idx}>
             <span class="df-ln">{no || ""}</span>
             {l.op + " " + l.text}
           </div>
