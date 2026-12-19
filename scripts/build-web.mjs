@@ -7,7 +7,10 @@ import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 
-const pages = { share: "web/src/share/main.tsx" };
+const pages = {
+  share: "web/src/share/main.tsx",
+  "settings-access": "web/src/settings-access/main.tsx",
+};
 const check = process.argv.includes("--check");
 let stale = [];
 

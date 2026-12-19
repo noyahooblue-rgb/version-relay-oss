@@ -1,3 +1,7 @@
+// DEPRECATED (redesign v2 batch 7): no longer loaded by any page; the page now
+// runs web/static/dist/settings-access.js built from web/src/settings-access.
+// Kept only because an Atlas-owned regression test still reads this file;
+// delete once that test points at the new source.
 (function () {
   var C = window.VRC || (window.VRC = {});
   var cfg = window.__VR_ACCESS__ || {};

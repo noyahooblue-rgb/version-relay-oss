@@ -3,9 +3,11 @@
   "private": true,
   "scripts": {
     "build": "node scripts/build-web.mjs",
-    "typecheck": "tsc -p web/src --noEmit"
+    "typecheck": "tsc -p web/src --noEmit && tsc -p web/src/tsconfig.test.json --noEmit",
+    "test": "node --test \"web/src/**/*.test.ts\""
   },
   "devDependencies": {
+    "@types/node": "22.20.8",
     "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "playwright": "1.66.1",

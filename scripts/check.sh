@@ -66,6 +66,8 @@ fi
 # 前端工具链（重新设计 v2 第 6 批）：版本全部锁在 package.json + package-lock.json。
 step "安装前端工具链（npm ci）" npm ci --no-audit --no-fund --loglevel=error
 step "前端类型检查（tsc）" npx --no-install tsc -p web/src --noEmit
+step "前端测试类型检查（tsc）" npx --no-install tsc -p web/src/tsconfig.test.json --noEmit
+step "前端单元测试（node --test）" node --test "web/src/**/*.test.ts"
 step "前端产物与源码一致" node scripts/build-web.mjs --check
 step "前端静态检查（eslint）" npx --no-install eslint "web/static/**/*.js"
 

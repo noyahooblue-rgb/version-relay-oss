@@ -17,6 +17,8 @@ jobs:
         with: { node-version: "22" }
       - run: npm ci --no-audit --no-fund
       - run: npx --no-install tsc -p web/src --noEmit
+      - run: npx --no-install tsc -p web/src/tsconfig.test.json --noEmit
+      - run: node --test "web/src/**/*.test.ts"
       - run: node scripts/build-web.mjs --check
       - run: npx --no-install eslint "web/static/**/*.js"
   acceptance-hash:
