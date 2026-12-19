@@ -50,7 +50,7 @@
   padding: 2px 9px;
   border-radius: var(--r-pill);
   font-size: 11.5px;
-  color: var(--ink-2);
+  color: var(--text-2);
   background: var(--bg-card-sub);
   border: 1px solid var(--line);
 }
@@ -84,7 +84,7 @@
   align-items: center;
   gap: 8px;
   font-size: 13.5px;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .jf-auth-copy .i {
@@ -114,13 +114,13 @@
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--ink-3);
+  color: var(--text-3);
   text-transform: uppercase;
 }
 
 .jf-effect-text {
   font-size: 13px;
-  color: var(--ink-2);
+  color: var(--text-2);
   font-weight: 500;
 }
 
@@ -135,7 +135,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: var(--bg-card);
   border: 1px solid var(--line);
   min-width: 0;
@@ -144,12 +144,12 @@
 .jf-cur-k {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--text-3);
 }
 
 .jf-cur-v {
   font-size: 13px;
-  color: var(--ink-1);
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
 
@@ -159,11 +159,11 @@
   align-items: flex-start;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: color-mix(in srgb, var(--c-primary) 7%, var(--bg-card));
   border: 1px solid color-mix(in srgb, var(--c-primary) 20%, transparent);
   font-size: 13px;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .jf-ro-notice .i {
@@ -203,11 +203,11 @@
 .jf-label {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .jf-narrow .field .suffix {
-  color: var(--ink-2);
+  color: var(--text-2);
   font-size: 12.5px;
   white-space: nowrap;
 }
@@ -247,7 +247,7 @@
   flex-direction: column;
   gap: 4px;
   font-size: 12.5px;
-  color: var(--ink-2);
+  color: var(--text-2);
 }
 
 .set-pv-inline > span {
@@ -260,19 +260,19 @@
 .set-pv-inline .i {
   width: 14px;
   height: 14px;
-  color: var(--ink-3);
+  color: var(--text-3);
   flex: none;
 }
 
 .set-pv-inline .mono {
-  color: var(--ink-1);
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
 
 /* Collapsible per-type overrides */
 .jf-adv {
   border: 1px solid var(--line);
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   overflow: hidden;
 }
@@ -287,7 +287,7 @@
   list-style: none;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .jf-adv summary::-webkit-details-marker {
@@ -303,7 +303,7 @@
 .jf-adv-badge {
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--ink-2);
+  color: var(--text-2);
   padding: 1px 8px;
   border-radius: var(--r-pill);
   background: var(--bg-card);
@@ -313,9 +313,9 @@
 .jf-adv-chev {
   width: 16px;
   height: 16px;
-  color: var(--ink-3);
+  color: var(--text-3);
   transform: rotate(90deg);
-  transition: transform var(--dur-fast) var(--ease);
+  transition: transform var(--dur-s) var(--ease-enter);
 }
 
 .jf-adv[open] .jf-adv-chev,
@@ -386,7 +386,7 @@
 
 .jf-pv-card {
   padding: 12px 14px;
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   border: 1px solid var(--line);
   display: flex;
@@ -398,7 +398,7 @@
 .jf-pv-kind {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .jf-pv-rows {
@@ -417,7 +417,7 @@
 .jf-tpl-hl,
 .jf-pv-sample {
   font-size: 12.5px;
-  color: var(--ink-1);
+  color: var(--text-1);
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
@@ -431,13 +431,13 @@
 }
 
 .jf-auto {
-  color: var(--ink-3);
+  color: var(--text-3);
 }
 
 .jf-pv-empty {
   margin: 0;
   padding: 14px 16px;
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   border: 1px dashed var(--line);
 }
@@ -461,7 +461,7 @@
   list-style: none;
   font-size: 13.5px;
   font-weight: 500;
-  color: var(--ink-2);
+  color: var(--text-2);
 }
 
 .jf-note summary::-webkit-details-marker {
@@ -499,7 +499,7 @@
   margin-top: 28px;
   padding-bottom: 16px;
   font-size: 12.5px;
-  color: var(--ink-3);
+  color: var(--text-3);
 }
 
 /* Responsive */

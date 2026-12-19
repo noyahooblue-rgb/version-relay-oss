@@ -41,7 +41,7 @@
   border-radius: var(--r-pill);
   font-size: 12px;
   font-weight: 500;
-  color: var(--ink-2);
+  color: var(--text-2);
   background: var(--bg-card-sub);
   font-variant-numeric: tabular-nums;
 }
@@ -63,7 +63,7 @@
 .adm-search-ic {
   width: 15px;
   height: 15px;
-  color: var(--ink-3);
+  color: var(--text-3);
   flex: none;
 }
 
@@ -82,12 +82,12 @@
   border: 0;
   border-radius: var(--r-pill);
   background: transparent;
-  color: var(--ink-3);
+  color: var(--text-3);
   cursor: pointer;
 }
 
 .adm-search-clear:hover {
-  color: var(--ink-1);
+  color: var(--text-1);
   background: var(--bg-card-sub);
 }
 
@@ -112,7 +112,7 @@
   text-align: left;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--text-3);
   padding: 10px var(--sp-4);
   background: var(--bg-card-sub);
   border-bottom: 1px solid var(--line);
@@ -140,7 +140,7 @@
 }
 
 .adm-table tbody tr {
-  transition: background var(--dur-fast) var(--ease);
+  transition: background var(--dur-s) var(--ease-enter);
 }
 
 .adm-table tbody tr:hover {
@@ -170,7 +170,7 @@
 
 .adm-nm-text {
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -189,11 +189,11 @@
 .adm-sub-login {
   display: none;
   font-size: 12px;
-  color: var(--ink-3);
+  color: var(--text-3);
 }
 
 .adm-login-txt {
-  color: var(--ink-2);
+  color: var(--text-2);
   font-size: 13px;
 }
 
@@ -202,7 +202,7 @@
   align-items: center;
   gap: 5px;
   font-size: 13px;
-  color: var(--ink-2);
+  color: var(--text-2);
   white-space: nowrap;
 }
 
@@ -214,7 +214,7 @@
 
 .adm-role.is-sys {
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .adm-last {
@@ -223,7 +223,7 @@
   gap: 2px;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
+  color: var(--text-2);
 }
 
 .adm-col-ops {
@@ -267,7 +267,7 @@
   background: linear-gradient(
     90deg,
     var(--bg-card-sub) 25%,
-    color-mix(in srgb, var(--ink-3) 12%, var(--bg-card-sub)) 50%,
+    color-mix(in srgb, var(--text-3) 12%, var(--bg-card-sub)) 50%,
     var(--bg-card-sub) 75%
   );
   background-size: 200% 100%;
@@ -301,7 +301,7 @@
   align-items: center;
   justify-content: center;
   background: var(--bg-card-sub);
-  color: var(--ink-2);
+  color: var(--text-2);
   margin-bottom: 4px;
 }
 
@@ -396,7 +396,7 @@
 .adm-tok-plain-label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-1);
 }
 
 .adm-tok-code {
@@ -449,7 +449,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: var(--r-btn);
+  border-radius: var(--r-ctl);
   background: var(--bg-card);
   border: 1px solid var(--line);
   cursor: pointer;
@@ -501,7 +501,7 @@
   border-radius: 6px;
   background: var(--bg-card-sub);
   border: 1px solid var(--line);
-  color: var(--ink-2);
+  color: var(--text-2);
 }
 
 /* Sheet & Modals */
@@ -526,7 +526,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--sp-4);
-  background: color-mix(in srgb, var(--ink-1) 36%, transparent);
+  background: color-mix(in srgb, var(--text-1) 36%, transparent);
   backdrop-filter: blur(4px);
 }
 
@@ -534,7 +534,7 @@
   width: min(480px, 100%);
   border-radius: var(--r-card);
   border: 1px solid var(--line);
-  box-shadow: var(--sh-float);
+  box-shadow: var(--glass-shadow);
   overflow: hidden;
 }
 
@@ -564,7 +564,7 @@
   margin: 0;
   padding-left: 18px;
   font-size: 13.5px;
-  color: var(--ink-2);
+  color: var(--text-2);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -575,7 +575,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-radius: var(--r-field);
+  border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   border: 1px solid var(--line);
 }
@@ -601,7 +601,7 @@
   margin-top: 28px;
   padding-bottom: 16px;
   font-size: 12.5px;
-  color: var(--ink-3);
+  color: var(--text-3);
 }
 
 /* Responsive */
