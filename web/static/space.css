@@ -205,9 +205,6 @@
   .sp-sub-mobile { display: inline; }
 }
 @media (max-width: 520px) {
-  .page-head .tile { display: none; }
-  .page-head { flex-wrap: wrap; row-gap: 8px; }
-  .page-head .actions .btn { height: var(--ctl-h-sm); font-size: var(--fs-13); padding: 0 10px; }
   .sp-head { padding: 12px 14px; }
   .sp-head-acts { width: 100%; }
   .sp-head-acts .btn { flex: 1; }

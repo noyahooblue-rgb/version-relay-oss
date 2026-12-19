@@ -457,7 +457,7 @@
           <a href="{{.Href}}">{{.Name}}</a>
           {{if .Sealed}}<span class="cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}
         </span>
-        {{if ge $.Depth 4}}<span class="by" data-by>{{if not .Dir}}<span class="muted" tabindex="0" data-tip="不是通过网页上传的（例如直接拷进了存储目录），没有上传人记录"></span>{{end}}</span>{{end}}
+        {{if ge $.Depth 4}}<span class="by" data-by>{{if not .Dir}}<span class="muted" data-tip="不是通过网页上传的（例如直接拷进了存储目录），没有上传人记录"></span>{{end}}</span>{{end}}
         <span class="size" data-units>{{if not .Dir}}{{.Size}}{{end}}</span>
         <span class="time" data-t="table">{{template "tm" .ModTime}}</span>
         <span class="ops">

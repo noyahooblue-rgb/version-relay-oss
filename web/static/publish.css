@@ -75,7 +75,7 @@
 .inline-block { padding: 10px 12px; border-radius: 12px; font-size: var(--fs-13); background: color-mix(in srgb, var(--c-danger) 7%, var(--bg-card)); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .inline-block p { line-height: 1.5; }
 .inline-block .clean-path { padding: 6px 6px 6px 10px; flex-wrap: wrap; }
-.inline-block .clean-path .mono { font-size: 13px; min-width: 0; }
+.inline-block .clean-path .mono { font-size: var(--fs-13); min-width: 0; }
 .recheck-row { gap: 6px 10px; }
 .vf-card .detail .grp { grid-template-columns: 1fr; }
 .mm-more { padding: 0 12px 12px; gap: 8px; }
@@ -264,8 +264,8 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
   align-items: center;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   background: var(--bg-selected);
   color: var(--text-2);
 }
@@ -298,7 +298,7 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
   padding: 10px;
   border-radius: 8px;
   background: var(--bg-card-sub);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: pre-wrap;
   overflow-x: auto;
 }

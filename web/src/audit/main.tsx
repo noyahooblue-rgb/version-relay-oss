@@ -109,9 +109,11 @@ function AuditApp({ csrf }: { csrf: string }) {
   const [reqErr, setReqErr] = useState<{ kind: "auth" | "forbidden" | "err"; title: string; detail: string } | null>(null);
 
   const seqRef = useRef(0);
+  const lastAttemptRef = useRef<{ q: AuditQuery; page: number; quick: QuickRange }>({ q: {}, page: 1, quick: "7" });
 
   const runQuery = useCallback(async (q: AuditQuery, page: number, qKind: QuickRange) => {
     const mine = ++seqRef.current;
+    lastAttemptRef.current = { q, page, quick: qKind };
     setLoading(true);
     setFormErr("");
     setReqErr(null);
@@ -198,6 +200,7 @@ function AuditApp({ csrf }: { csrf: string }) {
           <span class="aud-count" id="aud-count">{!data && loading ? "…" : total ? total : "空"}</span>
           <span class="aud-range-tag" id="aud-sum" aria-live="polite">
             {rangeLabel(applied, appliedQuick)}
+            {data ? " · 共 " + total + " 条" : ""}
             {data && total > 0 ? "（第 " + page + " / " + pages + " 页）" : ""}
           </span>
         </div>
@@ -212,11 +215,10 @@ function AuditApp({ csrf }: { csrf: string }) {
                 disabled={locked}
                 onChange={() => {
                   setQuick(val);
+                  setFormErr("");
                   if (val !== "custom") {
                     setFromVal("");
                     setToVal("");
-                    const { q } = buildQuery(val);
-                    if (q) void runQuery(q, 1, val);
                   }
                 }}
               />
@@ -306,12 +308,12 @@ function AuditApp({ csrf }: { csrf: string }) {
           </label>
           <div class="aud-btns">
             <button type="button" class="btn btn-sm btn-ghost" id="aud-reset" disabled={locked || loading} onClick={onReset}>重置</button>
-            <button type="submit" class="btn btn-sm btn-primary" id="aud-go" disabled={locked || loading}>
+            <button type="submit" class={reqErr?.kind === "auth" ? "btn btn-sm" : "btn btn-sm btn-primary"} id="aud-go" disabled={locked || loading}>
               <Icon name="search" class="i-sm" />{loading ? "查询中…" : "查询"}
             </button>
           </div>
         </div>
-        {formErr && <p class="aud-form-err" id="aud-msg" role="alert">{formErr}</p>}
+        <p class="aud-form-err" id="aud-msg" role="alert" hidden={!formErr}>{formErr}</p>
       </form>
 
       <div class="aud-body" id="aud-table" aria-busy={loading ? "true" : undefined}>
@@ -324,7 +326,13 @@ function AuditApp({ csrf }: { csrf: string }) {
               {reqErr.kind === "auth" ? (
                 <a class="btn btn-sm btn-primary" href={loginHref()}>重新登录</a>
               ) : reqErr.kind === "err" ? (
-                <button type="button" class="btn btn-sm" onClick={() => void runQuery(applied, page, appliedQuick)}>重试</button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onClick={() => void runQuery(lastAttemptRef.current.q, lastAttemptRef.current.page, lastAttemptRef.current.quick)}
+                >
+                  重试
+                </button>
               ) : (
                 <a class="btn btn-sm" href="/browse/">返回版本库</a>
               )}
@@ -362,8 +370,8 @@ function AuditApp({ csrf }: { csrf: string }) {
                 const timeStr = fmtTime(e.time);
                 if (e.legacy) {
                   return (
-                    <tr class="aud-trow is-legacy" data-legacy="1" key={i}>
-                      <td class="aud-col-time mono-num">{timeStr}</td>
+                    <tr class="aud-trow aud-row is-legacy" data-legacy="1" key={i}>
+                      <td class="aud-col-time aud-time mono-num">{timeStr}</td>
                       <td colSpan={5}>
                         <div class="aud-raw">
                           <span class="cap aud-old" data-tone="legacy" title="0.8.2 之前写下的原文行">旧格式</span>
@@ -383,15 +391,15 @@ function AuditApp({ csrf }: { csrf: string }) {
                 const whoTip = [blank(e.login), ipVal].filter(Boolean).join(" · ");
                 const rTone = resultTone(e.result);
                 return (
-                  <tr class="aud-trow" key={i}>
-                    <td class="aud-col-time mono-num" data-l="时间">{timeStr}</td>
+                  <tr class="aud-trow aud-row" key={i}>
+                    <td class="aud-col-time aud-time mono-num" data-l="时间">{timeStr}</td>
                     <td class="aud-col-who" data-l="操作人">
                       {whoName ? (
                         <span class="who" title={whoTip || undefined}>{whoName}</span>
                       ) : ""}
                     </td>
                     <td class="aud-col-ip mono" data-l="来源 IP">{ipVal}</td>
-                    <td class="aud-col-act" data-l="动作">{blank(e.action)}</td>
+                    <td class="aud-col-act aud-action" data-l="动作">{blank(e.action)}</td>
                     <td class="aud-col-obj mono" data-l="对象" title={objVal || undefined}>{objVal}</td>
                     <td class="aud-col-res" data-l="结果" data-tone={rTone}>{blank(e.result)}</td>
                   </tr>
@@ -402,29 +410,27 @@ function AuditApp({ csrf }: { csrf: string }) {
         )}
       </div>
 
-      {showPager && (
-        <nav class="aud-pager" id="aud-pager" aria-label="分页">
-          <button
-            type="button"
-            class="btn btn-sm"
-            id="aud-prev"
-            disabled={page <= 1 || loading}
-            onClick={() => void runQuery(applied, page - 1, appliedQuick)}
-          >
-            上一页
-          </button>
-          <span class="aud-page-num" id="aud-page">第 {page} / {pages} 页</span>
-          <button
-            type="button"
-            class="btn btn-sm"
-            id="aud-next"
-            disabled={!data?.truncated || loading}
-            onClick={() => void runQuery(applied, page + 1, appliedQuick)}
-          >
-            下一页
-          </button>
-        </nav>
-      )}
+      <nav class="aud-pager" id="aud-pager" aria-label="分页" hidden={!showPager}>
+        <button
+          type="button"
+          class="btn btn-sm"
+          id="aud-prev"
+          disabled={page <= 1 || loading}
+          onClick={() => void runQuery(applied, page - 1, appliedQuick)}
+        >
+          上一页
+        </button>
+        <span class="aud-page-num" id="aud-page">第 {page} / {pages} 页</span>
+        <button
+          type="button"
+          class="btn btn-sm"
+          id="aud-next"
+          disabled={!data?.truncated || loading}
+          onClick={() => void runQuery(applied, page + 1, appliedQuick)}
+        >
+          下一页
+        </button>
+      </nav>
     </section>
   );
 }

@@ -101,7 +101,7 @@
 
 .login-hint {
   font-size: var(--fs-12);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 @media (max-width: 520px) {

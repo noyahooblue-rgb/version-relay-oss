@@ -74,8 +74,12 @@ func TestRedesignV2AuditUI(t *testing.T) {
 	if m := hexRe.FindString(css); m != "" {
 		t.Fatalf("audit.css must use tokens.css vars only, found hardcoded color %q", m)
 	}
+	pxFontRe := regexp.MustCompile(`font-size:\s*\d`)
+	if m := pxFontRe.FindString(css); m != "" {
+		t.Fatalf("audit.css must use --fs-* tokens only, found %q", m)
+	}
 
-	// 4. Compiled bundle under 50KB with endpoint, skeleton, and 401 recovery.
+	// 4. Compiled bundle under 50KB with endpoint, skeleton, walk hooks, and 401 recovery.
 	jsRec := doAuthGET(t, srv, "/static/dist/audit.js", ck, "")
 	if jsRec.Code != http.StatusOK {
 		t.Fatalf("GET /static/dist/audit.js = %d", jsRec.Code)
@@ -84,7 +88,7 @@ func TestRedesignV2AuditUI(t *testing.T) {
 	if len(js) > 50*1024 {
 		t.Fatalf("audit.js bundle too large: %d bytes (limit 50KB)", len(js))
 	}
-	for _, want := range []string{`aud-main`, `aud-skeleton`, `/login?next=`, `/api/admin/audit/list`} {
+	for _, want := range []string{`aud-main`, `aud-skeleton`, `aud-row`, `aud-time`, `aud-action`, `aud-pager`, `aud-msg`, `/login?next=`, `/api/admin/audit/list`} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("audit.js bundle lacks %q", want)
 		}

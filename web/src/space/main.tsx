@@ -85,6 +85,7 @@ function sortLayers(layers: SpaceLayer[] | undefined): SpaceLayer[] {
 function UsageMeter(props: {
   status: SpaceStatus | null;
   isAdmin: boolean;
+  authExpired: boolean;
   onSaveLimit: (gb: number | null) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -153,7 +154,7 @@ function UsageMeter(props: {
           />
           <span class="suffix">GB</span>
         </label>
-        <button type="button" class="btn btn-sm btn-primary" id="btn-limit-save" disabled={saving} onClick={() => void submit()}>
+        <button type="button" class={props.authExpired ? "btn btn-sm" : "btn btn-sm btn-primary"} id="btn-limit-save" disabled={saving} onClick={() => void submit()}>
           {saving ? "保存中…" : "保存"}
         </button>
         {st?.limit_set && (
@@ -203,6 +204,7 @@ function UsageMeter(props: {
 
 function OutcomeBox(props: {
   outcome: OutcomeState;
+  authExpired: boolean;
   nameOf: (rel: string) => string;
   onClose: () => void;
   onDropBlocked: (blocked: BatchBlockedItem[], rest: string[]) => void;
@@ -262,7 +264,7 @@ function OutcomeBox(props: {
             </ul>
             {o.rest.length ? (
               <div class="row row-wrap outcome-acts">
-                <button type="button" class="btn btn-sm btn-primary" data-drop-blocked onClick={() => props.onDropBlocked(o.blocked, o.rest)}>
+                <button type="button" class={props.authExpired ? "btn btn-sm" : "btn btn-sm btn-primary"} data-drop-blocked onClick={() => props.onDropBlocked(o.blocked, o.rest)}>
                   去掉这 {o.blocked.length} 项后继续删除其余
                 </button>
                 <span class="muted t13">其余 {o.rest.length} 项会重新计算并再次确认，需要重新输入确认文字。</span>
@@ -490,6 +492,9 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
   const previewTimer = useRef<number | null>(null);
   const trashKindsRef = useRef<Record<string, string>>({});
   const batchesRef = useRef<SpaceBatch[]>([]);
+  const flowBusyRef = useRef(false);
+  const calibratingRef = useRef(false);
+  const layerBusyRef = useRef(false);
 
   const batches = status?.batches ?? [];
   batchesRef.current = batches;
@@ -619,7 +624,8 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
   }, [selectedKey, fetchPreview]);
 
   const runDeleteFlow = async (rels: string[]): Promise<void> => {
-    if (!cfg.isAdmin || !rels.length || flowBusy) return;
+    if (!cfg.isAdmin || !rels.length || flowBusyRef.current) return;
+    flowBusyRef.current = true;
     setFlowBusy(true);
     try {
       let current = rels.slice();
@@ -730,49 +736,55 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
       if (isAuthError(e)) { setAuthExpired(true); toast("登录已过期", { error: true }); return; }
       setOutcome({ kind: "error", title: "读取清理预览失败", text: errorMessage(e) });
     } finally {
+      flowBusyRef.current = false;
       setFlowBusy(false);
     }
   };
 
   const deleteLayer = async (layer: SpaceLayer) => {
-    if (!cfg.isAdmin) return;
+    if (!cfg.isAdmin || layerBusyRef.current) return;
+    layerBusyRef.current = true;
     try {
-      const p = await postJSON<DeletePreviewResp>("/api/space/delete-preview", cfg.csrf, { batches: [layer.rel] });
-      const row = (p.batches ?? []).find((r) => r.rel === layer.rel);
-      const list = rowBlockers(row);
-      if (list.length) {
-        setOutcome({ kind: "layer_blocked", name: layer.name, blockers: list });
-        return;
+      try {
+        const p = await postJSON<DeletePreviewResp>("/api/space/delete-preview", cfg.csrf, { batches: [layer.rel] });
+        const row = (p.batches ?? []).find((r) => r.rel === layer.rel);
+        const list = rowBlockers(row);
+        if (list.length) {
+          setOutcome({ kind: "layer_blocked", name: layer.name, blockers: list });
+          return;
+        }
+      } catch (e) {
+        if (isAuthError(e)) { setAuthExpired(true); toast("登录已过期", { error: true }); return; }
       }
-    } catch (e) {
-      if (isAuthError(e)) { setAuthExpired(true); toast("登录已过期", { error: true }); return; }
-    }
-    const yes = await vrc().confirm({
-      title: "删除类型层「" + layer.name + "」？",
-      level: 3,
-      cons: [
-        "整层移入回收区（保留期过后物理删除）；恢复后类型层为未封版，封版记录保留在历史中。",
-        "已封版的类型层也可以这样删：封版记录归档，JFrog 上已上传的内容不受影响。",
-        "删除后可释放上限额度；磁盘空间要清空回收区后才释放。",
-      ],
-      confirmText: "删除本层",
-      danger: true,
-      requireText: layer.name,
-    });
-    if (!yes) return;
-    try {
-      await postJSON("/api/space/delete-layer", cfg.csrf, { path: layer.rel, confirm: layer.name });
-      setOutcome({ kind: "results", anyFail: false, rows: [{ rel: layer.rel, name: layer.rel, ok: true, why: "" }] });
-      toast("已移入回收区");
-      void load();
-    } catch (e) {
-      if (isAuthError(e)) { setAuthExpired(true); toast("登录已过期", { error: true }); return; }
-      if (isDeleteRefusal(e)) {
-        setOutcome({ kind: "results", anyFail: true, rows: [{ rel: layer.rel, name: layer.rel, ok: false, why: errorMessage(e) }] });
-        return;
+      const yes = await vrc().confirm({
+        title: "删除类型层「" + layer.name + "」？",
+        level: 3,
+        cons: [
+          "整层移入回收区（保留期过后物理删除）；恢复后类型层为未封版，封版记录保留在历史中。",
+          "已封版的类型层也可以这样删：封版记录归档，JFrog 上已上传的内容不受影响。",
+          "删除后可释放上限额度；磁盘空间要清空回收区后才释放。",
+        ],
+        confirmText: "删除本层",
+        danger: true,
+        requireText: layer.name,
+      });
+      if (!yes) return;
+      try {
+        await postJSON("/api/space/delete-layer", cfg.csrf, { path: layer.rel, confirm: layer.name });
+        setOutcome({ kind: "results", anyFail: false, rows: [{ rel: layer.rel, name: layer.rel, ok: true, why: "" }] });
+        toast("已移入回收区");
+        void load();
+      } catch (e) {
+        if (isAuthError(e)) { setAuthExpired(true); toast("登录已过期", { error: true }); return; }
+        if (isDeleteRefusal(e)) {
+          setOutcome({ kind: "results", anyFail: true, rows: [{ rel: layer.rel, name: layer.rel, ok: false, why: errorMessage(e) }] });
+          return;
+        }
+        if (errorCode(e) === "confirm_mismatch") { setOutcome({ kind: "error", title: "确认文字不一致，未删除", text: errorMessage(e) }); return; }
+        setOutcome({ kind: "error", title: "删除类型层失败", text: errorMessage(e) });
       }
-      if (errorCode(e) === "confirm_mismatch") { setOutcome({ kind: "error", title: "确认文字不一致，未删除", text: errorMessage(e) }); return; }
-      setOutcome({ kind: "error", title: "删除类型层失败", text: errorMessage(e) });
+    } finally {
+      layerBusyRef.current = false;
     }
   };
 
@@ -796,7 +808,8 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
   };
 
   const recalibrate = async () => {
-    if (calibrating) return;
+    if (calibratingRef.current) return;
+    calibratingRef.current = true;
     setCalibrating(true);
     try {
       await postJSON("/api/space/recalibrate", cfg.csrf, {});
@@ -806,6 +819,7 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
       if (isAuthError(e)) setAuthExpired(true);
       toast("校准失败：" + errorMessage(e), { error: true });
     } finally {
+      calibratingRef.current = false;
       setCalibrating(false);
     }
   };
@@ -903,7 +917,7 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
       <section class="card sp-main">
         <header class="sp-head">
           <div class="sp-head-info">
-            <UsageMeter status={status} isAdmin={cfg.isAdmin} onSaveLimit={saveLimit} />
+            <UsageMeter status={status} isAdmin={cfg.isAdmin} authExpired={authExpired} onSaveLimit={saveLimit} />
           </div>
           {cfg.isAdmin && status && (
             <div class="sp-head-acts">
@@ -993,6 +1007,7 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
 
             <OutcomeBox
               outcome={outcome}
+              authExpired={authExpired}
               nameOf={nameOf}
               onClose={() => setOutcome({ kind: "none" })}
               onDropBlocked={(blocked, rest) => {
@@ -1163,11 +1178,11 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
           <button type="button" class="btn btn-sm btn-ghost" id="btn-cleanup-clear" onClick={() => setSelected({})}>取消选择</button>
           <button
             type="button"
-            class="btn btn-sm btn-primary"
+            class="btn btn-sm"
             id="btn-cleanup-go"
             aria-disabled={!previewReady || flowBusy ? "true" : undefined}
             title={!previewReady ? (previewErr ? "删除预览失败，稍后再试" : "正在计算可释放的空间…") : undefined}
-            onClick={() => { if (previewReady && !flowBusy) void runDeleteFlow(selectedList); }}
+            onClick={() => { if (previewReady && !flowBusyRef.current) void runDeleteFlow(selectedList); }}
           >
             删除所选…
           </button>

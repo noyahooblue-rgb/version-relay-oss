@@ -112,9 +112,6 @@
   .aud-table td[data-l]::before { content: attr(data-l) "："; color: var(--text-2); font-family: var(--font-sans); font-size: var(--fs-12); }
 }
 @media (max-width: 520px) {
-  .page-head .tile { display: none; }
-  .page-head { flex-wrap: wrap; row-gap: 8px; }
-  .page-head .actions .btn { height: var(--ctl-h-sm); font-size: var(--fs-13); padding: 0 10px; }
   .aud-head { padding: 12px 14px; }
   .aud-seg { width: 100%; overflow-x: auto; }
   .aud-toolbar { padding: 12px 14px; }

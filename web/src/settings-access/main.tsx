@@ -391,7 +391,7 @@ function AccessApp({ csrf }: { csrf: string }) {
             <button
               type="button"
               id="btn-access-save"
-              class="btn btn-sm btn-primary"
+              class={authExpired ? "btn btn-sm" : "btn btn-sm btn-primary"}
               disabled={!policy || !dirty || saving}
               title={!dirty ? "修改配置后可保存" : undefined}
               onClick={() => void save()}
