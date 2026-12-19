@@ -418,11 +418,13 @@
   border-bottom: 0;
 }
 
+.df-table thead th.df-col-num,
 .df-col-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
+.df-table thead th.df-col-ops,
 .df-col-ops {
   text-align: right;
   white-space: nowrap;
@@ -695,6 +697,11 @@
   }
   .df-cfg-grid {
     grid-template-columns: 1fr;
+  }
+  .df-tab {
+    padding: 11px 8px 9px;
+    font-size: 12.5px;
+    gap: 4px;
   }
   .df-table thead th:first-child,
   .df-table tbody td:first-child {
