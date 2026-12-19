@@ -96,7 +96,7 @@
     <button type="button" class="btn btn-primary" id="sheet-save">保存</button>
   </div>
 </section>
-<script>window.__VR__ = { csrf: "{{.CSRFToken}}", myIP: "{{.MyIP}}" };</script>
+<script>window.__VR__ = { csrf: "{{.CSRFToken}}" };</script>
 {{end}}
 <script src="/static/app.js"></script>
 {{if .IsAdmin}}<script src="/static/admin.js"></script>{{end}}

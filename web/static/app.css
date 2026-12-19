@@ -690,10 +690,12 @@ html:active-view-transition-type(morph)::view-transition-old(root), html:active-
   .search { width: 150px; }
   .topbar-search.is-open { left: var(--sp-5); right: var(--sp-5); }
   .sheet { width: calc(100vw - 24px); }
-  .arow { --cols: minmax(0, 1fr) 132px 132px; }
-  .arow .last, .arow.head > .c-last, .arow .rolec, .arow.head > .c-role { display: none; }
+  .arow { --cols: minmax(0, 1fr) 108px 132px 132px; }
+  .arow .last, .arow.head > .c-last { display: none; }
 }
 @media (max-width: 720px) {
+  .arow { --cols: minmax(0, 1fr) 132px 132px; }
+  .arow .rolec, .arow.head > .c-role { display: none; }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
   .page-head .actions { margin-left: 0; justify-content: flex-start; }
   .frow, .frow.cols5 { --cols: minmax(0, 1fr) auto; }

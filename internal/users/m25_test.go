@@ -160,3 +160,22 @@ func TestM25GradedVersionBumps(t *testing.T) {
 		t.Fatal("role DEMOTION did not bump user_version")
 	}
 }
+
+// Review hqtjmpe9 P2-4: hammering a disabled account with wrong
+// passwords must count toward the source limiter like any other
+// failure, or a disabled name becomes a free guessing target.
+func TestRedesignNoIPDisabledAccountCountsTowardSourceLimit(t *testing.T) {
+	s, _ := openTemp(t)
+	mustCreate(t, s, AccountSpec{DisplayName: "DEMO-USER-D", Login: "demo-user-d", Password: testPW, Role: RoleManager})
+	if err := s.SetDisabled("demo-user-d", true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var last Result
+	for i := 0; i < 21; i++ {
+		last = s.AttemptLogin("demo-user-d", "bad", "198.19.16.7", 5, time.Minute, now)
+	}
+	if last.Outcome != LoginRateLimited {
+		t.Fatalf("21st attempt on disabled account = %v, want rate limited", last.Outcome)
+	}
+}

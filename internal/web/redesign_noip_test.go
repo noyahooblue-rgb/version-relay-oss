@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,7 +45,9 @@ func TestRedesignNoIPLoginAndWriteFromAnySource(t *testing.T) {
 
 // A config file that still sets upload.ip_whitelist keeps loading.
 func TestRedesignNoIPRetiredWhitelistKeyStillLoads(t *testing.T) {
-	dir := t.TempDir()
+	// Forward slashes: a Windows temp path inside a YAML double-quoted
+	// string would otherwise read "\U..." as an escape.
+	dir := filepath.ToSlash(t.TempDir())
 	p := dir + "/version-relay.yaml"
 	yaml := "storage:\n  root: \"" + dir + "/root\"\n  data_dir: \"" + dir + "/data\"\nupload:\n  ip_whitelist: [\"198.51.100.0/24\", \"not-an-ip\"]\n"
 	if err := os.MkdirAll(dir+"/root", 0o755); err != nil {

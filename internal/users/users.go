@@ -916,8 +916,12 @@ func (s *Store) AttemptLogin(name, password, ip string, maxFailures int, lockDur
 	}
 	if exists {
 		if snap.Disabled {
-			// Still pay a bcrypt comparison to keep timing uniform.
-			_ = bcrypt.CompareHashAndPassword([]byte(snap.PasswordHash), []byte(password))
+			// Still pay a bcrypt comparison to keep timing uniform. A wrong
+			// password counts toward the source limiter like any other
+			// failure, so a disabled name is no free guessing target.
+			if bcrypt.CompareHashAndPassword([]byte(snap.PasswordHash), []byte(password)) != nil {
+				s.srcFail(ip, maxFailures, lockDur, now)
+			}
 			return Result{Outcome: LoginDisabled, Reason: "账号已禁用"}
 		}
 	}
