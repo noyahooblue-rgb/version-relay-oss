@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -253,5 +254,52 @@ func TestRedesignD5ShareRetentionRemovesOnlyIndexedExpired(t *testing.T) {
 	}
 	if len(e.trashItems()) != 0 {
 		t.Fatal("purged item still listed")
+	}
+}
+
+// Review P1-1: when the final rename of a replacement fails, the old
+// file goes back to its place and leaves no trash record behind.
+func TestRedesignD3ReplaceFailureRestoresOldFile(t *testing.T) {
+	e := newShareEnv(t)
+	if code, _ := e.upload("", "a.txt", "old", false); code != http.StatusOK {
+		t.Fatalf("first upload = %d", code)
+	}
+	orig := shareCommitRename
+	shareCommitRename = func(string, string) error { return os.ErrPermission }
+	defer func() { shareCommitRename = orig }()
+	code, body := e.upload("", "a.txt", "new", true)
+	if code != http.StatusInternalServerError || !strings.Contains(fmt.Sprint(body["error"]), "旧文件已放回原位") {
+		t.Fatalf("failed replace = %d %v", code, body)
+	}
+	got, err := os.ReadFile(filepath.Join(e.cfg.Share.Root, "a.txt"))
+	if err != nil || string(got) != "old" {
+		t.Fatalf("old file not back in place: %q %v", got, err)
+	}
+	idx, err := e.srv.loadShareTrash()
+	if err != nil || len(idx.Items) != 0 {
+		t.Fatalf("trash still lists the undone replacement: %+v %v", idx.Items, err)
+	}
+}
+
+// Review P2-1/P2-4: retention removes a session holding a read-only
+// file; session names with a trailing dot or space are refused.
+func TestRedesignD5PurgeReadOnlyAndSessionNames(t *testing.T) {
+	e := newShareEnv(t)
+	if code, _ := e.upload("", "ro.txt", "x", false); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if err := os.Chmod(filepath.Join(e.cfg.Share.Root, "ro.txt"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.post("/api/share/delete", `{"path":"ro.txt"}`); code != http.StatusOK {
+		t.Fatalf("delete = %d %v", code, body)
+	}
+	if n := e.srv.purgeShareTrash(time.Now().Add(40 * 24 * time.Hour)); n != 1 {
+		t.Fatalf("purge removed %d, want 1", n)
+	}
+	for _, bad := range []string{"x.", "x ", "..", "a/b", `a\b`, "c:x"} {
+		if isSafeTrashSession(bad) {
+			t.Fatalf("isSafeTrashSession(%q) = true", bad)
+		}
 	}
 }

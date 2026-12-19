@@ -125,7 +125,9 @@ func (s *Server) shareMoveToTrash(abs, rel, kind string, op users.Operator) (sha
 	}
 	dst, err := upload.MoveIntoTrashSession(s.shareTrashDir(), sess, abs, rel)
 	if err != nil {
-		_ = os.Remove(filepath.Join(s.shareTrashDir(), sess)) // empty session folder only
+		// Review P2-2: MoveIntoTrashSession created the nested parent
+		// folders first; remove them, but only while they are empty.
+		removeEmptyDirs(filepath.Join(s.shareTrashDir(), sess))
 		return shareTrashItem{}, err
 	}
 	item := shareTrashItem{Session: sess, Rel: rel, Kind: kind, IsDir: fi.IsDir(), Size: size, Op: op, At: time.Now()}
@@ -134,10 +136,66 @@ func (s *Server) shareMoveToTrash(abs, rel, kind string, op users.Operator) (sha
 		if rerr := os.Rename(dst, abs); rerr != nil {
 			return shareTrashItem{}, fmt.Errorf("写回收记录失败（%v），且未能移回原位（%v）；文件在共享区回收区 %s 中，不会被自动清除", err, rerr, sess)
 		}
-		_ = os.RemoveAll(filepath.Join(s.shareTrashDir(), sess)) // now holds only empty folders
+		removeEmptyDirs(filepath.Join(s.shareTrashDir(), sess))
 		return shareTrashItem{}, fmt.Errorf("写回收记录失败，已移回原位，未做任何删除: %w", err)
 	}
 	return item, nil
+}
+
+// shareUndoTrash puts a just-trashed item back at abs and drops its
+// record (review P1-1: a replacement whose final rename failed must
+// not leave the old file only in the trash). The caller holds
+// shareWriteMu.
+func (s *Server) shareUndoTrash(item shareTrashItem, abs string) error {
+	src := filepath.Join(s.shareTrashDir(), item.Session, filepath.FromSlash(item.Rel))
+	if err := os.Rename(src, abs); err != nil {
+		return err
+	}
+	removeEmptyDirs(filepath.Join(s.shareTrashDir(), item.Session))
+	idx, err := s.loadShareTrash()
+	if err != nil {
+		return nil // file is back; a stale record only lists a missing item
+	}
+	keep := idx.Items[:0]
+	for _, it := range idx.Items {
+		if it.Session != item.Session {
+			keep = append(keep, it)
+		}
+	}
+	idx.Items = keep
+	_ = s.saveShareTrash(idx)
+	return nil
+}
+
+// removeEmptyDirs removes dir and its sub-folders bottom-up, but only
+// folders that are empty: a file anywhere keeps its whole chain.
+func removeEmptyDirs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && e.Type()&os.ModeSymlink == 0 {
+			removeEmptyDirs(filepath.Join(dir, e.Name()))
+		}
+	}
+	_ = os.Remove(dir) // fails (and keeps it) while anything is left
+}
+
+// removeAllWritable is os.RemoveAll that first clears the read-only
+// bit (review P2-1: on Windows a read-only file inside the tree makes
+// RemoveAll fail with "Access is denied").
+func removeAllWritable(path string) error {
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if fi, ierr := d.Info(); ierr == nil && fi.Mode().Perm()&0o200 == 0 {
+			_ = os.Chmod(p, fi.Mode().Perm()|0o200)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
 }
 
 // purgeShareTrash removes indexed items older than the retention
@@ -158,7 +216,7 @@ func (s *Server) purgeShareTrash(now time.Time) int {
 	n := 0
 	for _, it := range idx.Items {
 		if it.At.Before(cutoff) && isSafeTrashSession(it.Session) {
-			if os.RemoveAll(filepath.Join(s.shareTrashDir(), it.Session)) == nil {
+			if removeAllWritable(filepath.Join(s.shareTrashDir(), it.Session)) == nil {
 				n++
 				continue
 			}
@@ -177,7 +235,10 @@ func (s *Server) purgeShareTrash(now time.Time) int {
 
 // isSafeTrashSession accepts only a plain session folder name.
 func isSafeTrashSession(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\:`) && filepath.IsLocal(name)
+	// Trailing space / dot are refused explicitly so Linux and Windows
+	// judge a name the same way (review P2-4).
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\:`) &&
+		!strings.HasSuffix(name, " ") && !strings.HasSuffix(name, ".") && filepath.IsLocal(name)
 }
 
 // handleShareTrashList serves POST /api/share/trash/list: the share
@@ -272,7 +333,7 @@ func (s *Server) handleShareTrashRestore(w http.ResponseWriter, r *http.Request)
 		// restore then reports as missing. Never move it again.
 		s.auditOp(ac.User, clientIP(r), "共享区恢复", it.Rel, "已恢复，但回收记录更新失败: "+err.Error())
 	}
-	_ = os.RemoveAll(filepath.Join(s.shareTrashDir(), it.Session)) // only empty folders remain
+	removeEmptyDirs(filepath.Join(s.shareTrashDir(), it.Session))
 	newUsed := s.refreshShareUsed()
 	s.auditOp(ac.User, clientIP(r), "共享区恢复", it.Rel, "操作人 "+ac.Operator(clientIP(r)).Display())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rel": it.Rel, "used_bytes": newUsed, "quota_bytes": s.shareQuota()})

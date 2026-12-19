@@ -66,6 +66,13 @@
   // Redesign v2 D2/D3: names in the current folder (same-name check
   // before upload) and a JSON POST helper that keeps the error code.
   var lastItems = [];
+  // Undo toasts still on screen, by trash session: a manual restore
+  // from the trash card closes the matching one (review P2-5).
+  var undoToasts = {};
+  function failToast(msg) {
+    setMsg(msg, true);
+    if (C.toast) C.toast(msg, { error: true });
+  }
   function postJSON(url, body) {
     return window.fetch(url, {
       method: "POST",
@@ -134,11 +141,12 @@
                   loadList();
                   loadTrash();
                   var undo = function () {
+                    delete undoToasts[d.trash_session];
                     postJSON("/api/share/trash/restore", { session: d.trash_session })
                       .then(function () { setMsg("已恢复 " + rel, false); loadList(); loadTrash(); })
-                      .catch(function (e) { setMsg(e.message, true); });
+                      .catch(function (e) { failToast(e.message); });
                   };
-                  if (C.toast) C.toast("已删除「" + (it ? it.name : rel) + "」", { undo: undo, ms: 10000 });
+                  if (C.toast) undoToasts[d.trash_session] = C.toast("已删除「" + (it ? it.name : rel) + "」", { undo: undo, ms: 10000 });
                   else setMsg("已删除 " + rel + "（可在回收区恢复）", false);
                 })
                 .catch(function (e) { setMsg(e.message, true); });
@@ -159,7 +167,12 @@
       if (!inp || !inp.files || !inp.files.length) { setMsg("请先选择要上传的文件", true); return; }
       var file = inp.files[0];
       // Redesign v2 D3: a same-name file is never replaced silently.
-      var clash = lastItems.some(function (x) { return x.name === file.name; });
+      // A same-name FOLDER cannot be replaced by a file (review P2-3).
+      if (lastItems.some(function (x) { return x.is_dir && x.name === file.name; })) {
+        setMsg("当前目录已有同名文件夹「" + file.name + "」，请先改文件名再上传", true);
+        return;
+      }
+      var clash = lastItems.some(function (x) { return !x.is_dir && x.name === file.name; });
       var askReplace = function () {
         return confirmAsk({
           level: 2,
@@ -243,7 +256,7 @@
         if (!items.length) { box.innerHTML = '<p class="muted">回收区是空的</p>'; return; }
         var h = '<table class="table" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:8px">原位置</th><th style="text-align:left;padding:8px">原因</th><th style="text-align:left;padding:8px">操作人</th><th style="text-align:left;padding:8px">到期</th><th style="text-align:right;padding:8px">操作</th></tr></thead><tbody>';
         items.forEach(function (it) {
-          h += '<tr><td style="padding:8px">' + esc(it.rel) + (it.is_dir ? "/" : "") +
+          h += '<tr class="share-row"><td style="padding:8px">' + esc(it.rel) + (it.is_dir ? "/" : "") +
             '</td><td style="padding:8px">' + (it.kind === "replace" ? "被替换" : "删除") +
             '</td><td style="padding:8px">' + esc(it.operator) +
             '</td><td class="muted" style="padding:8px">' + esc(it.expires_at) +
@@ -253,9 +266,14 @@
         box.querySelectorAll(".share-restore-btn").forEach(function (b) {
           b.addEventListener("click", function () {
             b.disabled = true;
-            postJSON("/api/share/trash/restore", { session: b.getAttribute("data-session") })
-              .then(function (d) { setMsg("已恢复 " + d.rel, false); loadList(); loadTrash(); })
-              .catch(function (e) { setMsg(e.message, true); b.disabled = false; });
+            var sess = b.getAttribute("data-session");
+            postJSON("/api/share/trash/restore", { session: sess })
+              .then(function (d) {
+                if (typeof undoToasts[sess] === "function") undoToasts[sess]();
+                delete undoToasts[sess];
+                setMsg("已恢复 " + d.rel, false); loadList(); loadTrash();
+              })
+              .catch(function (e) { failToast(e.message); b.disabled = false; });
           });
         });
       })

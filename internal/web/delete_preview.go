@@ -115,7 +115,9 @@ func (s *Server) deleteBlockersFor(ctx context.Context, rel string, isDir bool) 
 		return append(s.versionBaseBlockers(rel), guard...)
 	default:
 		// Plain file or deeper folder (fs delete routing).
-		if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
+		if why := s.seals.WindowRefusal(rel); why != "" {
+			out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
+		} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
 			out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenFS})
 		}
 		if task, ok := s.jfrog.HasActiveFor(rel); ok {
@@ -216,7 +218,8 @@ func blockerStatus(code string) int {
 }
 
 // versionBaseBlockers is a version folder's local refusal set — legacy
-// seal, governing-layer freeze, live tasks (the §2.3 classes). The
+// seal, open-unseal-window lock, governing-layer freeze, live tasks
+// (the §2.3 classes). It must stay a superset of refuseIfLayerFrozen. The
 // frozen-layer single-item class (4-1) is here and in the fs branch of
 // deleteBlockersFor: an item inside a sealed / sealing / abnormal layer
 // can never be deleted alone (only via the delete unseal window or the
@@ -227,7 +230,12 @@ func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
 	if s.seals.Status(rel).Sealed {
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: "该版本已封版，禁止删除；如确需删除请先解封"})
 	}
-	if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
+	if why := s.seals.WindowRefusal(rel); why != "" {
+		// Review P0-1: inside an open unseal window the layer is not
+		// "frozen", but the versions that existed at unseal time stay
+		// locked — the same rule refuseIfLayerFrozen applies.
+		out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
+	} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenV})
 	}
 	if task, ok := s.jfrog.HasActiveFor(rel); ok {

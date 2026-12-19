@@ -626,16 +626,33 @@ func (s *Server) commitShareUpload(targetRel, tmpName string, written int64, ove
 	if _, ok := s.resolveSharePath(targetRel); !ok {
 		return 0, quota, http.StatusBadRequest, "目标路径不合法"
 	}
+	var replaced *shareTrashItem
 	if exists {
-		if _, err := s.shareMoveToTrash(abs, targetRel, shareTrashReplaced, op); err != nil {
+		item, err := s.shareMoveToTrash(abs, targetRel, shareTrashReplaced, op)
+		if err != nil {
 			return 0, quota, http.StatusInternalServerError, "旧文件移入回收区失败，未做替换: " + s.sanitizePublic(err.Error())
 		}
+		replaced = &item
 	}
-	if err := os.Rename(tmpName, abs); err != nil {
-		return 0, quota, http.StatusInternalServerError, s.sanitizePublic(err.Error())
+	if err := shareCommitRename(tmpName, abs); err != nil {
+		msg := "保存新文件失败: " + s.sanitizePublic(err.Error())
+		if replaced != nil {
+			// Review P1-1: put the old file back rather than leave
+			// it only in the trash.
+			if uerr := s.shareUndoTrash(*replaced, abs); uerr != nil {
+				msg += "；旧文件已保留在共享区回收区，可在那里恢复"
+			} else {
+				msg += "；旧文件已放回原位，未做替换"
+			}
+		}
+		s.refreshShareUsed()
+		return 0, quota, http.StatusInternalServerError, msg
 	}
 	return s.refreshShareUsed(), quota, http.StatusOK, ""
 }
+
+// shareCommitRename is a seam for fault-injection tests (review P1-1).
+var shareCommitRename = os.Rename
 
 func (s *Server) handleShareMkdir(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardWrite(w, r)
