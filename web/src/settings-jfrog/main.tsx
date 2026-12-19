@@ -1,20 +1,22 @@
 // Redesign v2 visual pass: JFrog 仓库路径 (/settings/jfrog).
 //
 // Follows docs/design-system.md:
-// - Single unified workspace card (.jf-main): header with live status capsule
-//   + last modified + sole .btn-primary (保存设置), embedded current-effective
-//   strip (--bg-card-sub), template editor with .field .suffix + variable
-//   insert pills + collapsible per-type overrides, and integrated live preview.
-// - No untouched red invalid border on initial load (§6b): validation errors
-//   appear only after user interaction (input, blur, explicit preview, or save).
-// - Preserves full backend parity: server-side /api/jfrog/targets/preview
-//   expansion, 409 optimistic-concurrency refresh without overwriting draft,
-//   401 isAuthError recovery, and manager read-only view with admin display names.
+// - Single unified workspace card (.jf-main) with embedded current-effective
+//   strip, template editor (.field .suffix + variable pills + permanent
+//   collision warning + collapsible per-type overrides), live preview panel,
+//   and dirty action bar (#set-bar) carrying the sole .btn-primary (demoted
+//   when authExpired so only 重新登录 is primary).
+// - No untouched red invalid border on initial empty load (§6b); preview
+//   errors on non-empty templates surface visibly in #settings-result.
+// - Full backend parity: server-side /api/jfrog/targets/preview, 409 conflict
+//   refresh without overwriting draft, 401 isAuthError recovery, manager
+//   read-only view naming system administrators' display names only.
 
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, errorCode, errorMessage, isAuthError, postJSON } from "../lib/api";
 import { Icon } from "../lib/icons";
+import { toast } from "../lib/vr";
 
 type TargetsSnapshot = {
   default: string;
@@ -48,22 +50,16 @@ type InitialConfig = {
   updatedAt: string;
   updatedVia: string;
   effectSentence: string;
-  cliLabel: string;
 };
 
 type VRCBridge = {
   fmtTime?: (t?: string) => string;
-  toast?: (msg: string, opts?: { error?: boolean }) => void;
 };
 
-const vrc = (): VRCBridge => (window as unknown as { VRC?: VRCBridge }).VRC || {};
 const fmtTime = (t?: string): string => {
   if (!t) return "";
-  const fn = vrc().fmtTime;
+  const fn = (window as unknown as { VRC?: VRCBridge }).VRC?.fmtTime;
   return fn ? fn(t) : t;
-};
-const toast = (msg: string, opts?: { error?: boolean }): void => {
-  vrc().toast?.(msg, opts);
 };
 
 function loginHref(): string {
@@ -117,16 +113,23 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
   const resultRef = useRef<HTMLParagraphElement | null>(null);
   const pvSeqRef = useRef(0);
   const pvTimerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
 
-  const changedFields = useMemo(() => {
-    const list: string[] = [];
-    if (draftDefault !== saved.default) list.push("默认路径");
-    if (draftFormal !== saved.formal_override) list.push("正式版本单独设置");
-    if (draftFunc !== saved.func_override) list.push("功能版本单独设置");
+  const changedList = useMemo(() => {
+    const list: { key: "default" | "formal_override" | "func_override"; label: string; from: string; to: string }[] = [];
+    if (draftDefault !== saved.default) {
+      list.push({ key: "default", label: "默认路径", from: saved.default, to: draftDefault });
+    }
+    if (draftFormal !== saved.formal_override) {
+      list.push({ key: "formal_override", label: "正式版本单独设置", from: saved.formal_override, to: draftFormal });
+    }
+    if (draftFunc !== saved.func_override) {
+      list.push({ key: "func_override", label: "功能版本单独设置", from: saved.func_override, to: draftFunc });
+    }
     return list;
   }, [draftDefault, draftFormal, draftFunc, saved]);
 
-  const isDirty = changedFields.length > 0;
+  const isDirty = changedList.length > 0;
   const hasAnyOverride = Boolean(draftFormal.trim() || draftFunc.trim());
   const isConfigured = Boolean(saved.default.trim());
 
@@ -162,7 +165,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
         setAuthExpired(false);
         setPreviewData(resp);
         setInvalidMsg("");
-        if (opts.showBusy) setStatusMsg(null);
+        setStatusMsg((prev) => (prev && prev.tone === "err" ? null : prev));
       } catch (e) {
         if (mine !== pvSeqRef.current) return;
         setPreviewData(null);
@@ -174,14 +177,10 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
         const msg = errorMessage(e) || "模板格式不正确";
         if (isBad) {
           setInvalidMsg(msg);
-          if (opts.userInitiated) {
-            setStatusMsg({ tone: "err", text: msg });
-          }
+          setStatusMsg({ tone: "err", text: msg });
         } else {
           setInvalidMsg("");
-          if (opts.userInitiated) {
-            setStatusMsg({ tone: "err", text: "预览失败：" + msg });
-          }
+          setStatusMsg({ tone: "err", text: "预览失败：" + msg });
         }
       } finally {
         if (mine === pvSeqRef.current && opts.showBusy) {
@@ -192,7 +191,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
     [cfg.csrf],
   );
 
-  // Silent initial preview when a saved path is already configured
+  // Initial preview when a saved path is already configured
   useEffect(() => {
     if (!cfg.isAdmin) return;
     if (cfg.defaultTpl.trim() || cfg.formalOverride.trim() || cfg.funcOverride.trim()) {
@@ -267,7 +266,8 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
   };
 
   const handleSave = async () => {
-    if (saving || !isDirty) return;
+    if (savingRef.current || !isDirty) return;
+    savingRef.current = true;
     setTouched(true);
     setSaving(true);
     setStatusMsg(null);
@@ -294,7 +294,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
       setDraftFunc(nextSaved.func_override);
       setConflictNote(false);
       setInvalidMsg("");
-      setStatusMsg({ tone: "ok", text: "已保存并生效，仅影响之后发起的上传。" });
+      setStatusMsg({ tone: "ok", text: "已生效，只影响之后发起的上传。" });
       toast("JFrog 仓库路径已保存");
       void runPreview(nextSaved.default, nextSaved.formal_override, nextSaved.func_override, sampleBatch, {
         userInitiated: false,
@@ -328,7 +328,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
             text:
               "保存失败：" +
               msg +
-              " 上方「当前生效值」已刷新为对方保存的配置；你的草稿仍保留在输入框中，确认后再点「保存设置」才会覆盖。",
+              " 上面「当前生效值」已更新为对方保存的值；你的修改还在输入框里，确认后再点「保存」才会覆盖。",
           });
         } catch {
           // keep conflict message
@@ -339,6 +339,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
       }
       requestAnimationFrame(() => resultRef.current?.focus());
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -363,6 +364,7 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
 
   const formalOwn = Boolean(draftFormal.trim());
   const funcOwn = Boolean(draftFunc.trim());
+  const showBar = cfg.isAdmin && (isDirty || saving);
 
   return (
     <div>
@@ -376,12 +378,11 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
               >
                 <Icon name={isDirty ? "alert" : isConfigured ? "check-circle" : "info"} />
                 {isDirty
-                  ? `有 ${changedFields.length} 处未保存修改`
+                  ? `有 ${changedList.length} 处未保存的修改`
                   : isConfigured
                     ? "已配置"
                     : "未配置"}
               </span>
-              {cfg.cliLabel && <span class="jf-cli-pill">{cfg.cliLabel}</span>}
             </div>
             {updatedText && (
               <p class="muted t12 jf-updated" id="cur-updated">
@@ -389,31 +390,6 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
               </p>
             )}
           </div>
-
-          {cfg.isAdmin && (
-            <div class="jf-head-acts">
-              {isDirty && (
-                <button
-                  type="button"
-                  id="btn-discard"
-                  class="btn btn-ghost"
-                  disabled={saving}
-                  onClick={handleDiscard}
-                >
-                  放弃修改
-                </button>
-              )}
-              <button
-                type="button"
-                id="btn-save"
-                class="btn btn-primary"
-                disabled={saving || !isDirty || Boolean(showInvalid)}
-                onClick={() => void handleSave()}
-              >
-                {saving ? "保存中…" : "保存设置"}
-              </button>
-            </div>
-          )}
         </div>
 
         {authExpired && (
@@ -445,21 +421,21 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
               </span>
             </div>
             <div class="jf-cur-item">
-              <span class="jf-cur-k">正式版本覆盖</span>
+              <span class="jf-cur-k">正式版本单独设置</span>
               <span
                 class={"mono jf-cur-v" + (saved.formal_override ? "" : " muted")}
                 id="cur-formal"
               >
-                {saved.formal_override || "跟随默认"}
+                {saved.formal_override || "（空，用默认）"}
               </span>
             </div>
             <div class="jf-cur-item">
-              <span class="jf-cur-k">功能版本覆盖</span>
+              <span class="jf-cur-k">功能版本单独设置</span>
               <span
                 class={"mono jf-cur-v" + (saved.func_override ? "" : " muted")}
                 id="cur-func"
               >
-                {saved.func_override || "跟随默认"}
+                {saved.func_override || "（空，用默认）"}
               </span>
             </div>
           </div>
@@ -487,11 +463,13 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
                   <label for="in-default" class="jf-label">
                     默认路径（正式版本与功能版本共用）
                   </label>
-                  {draftDefault !== saved.default && (
-                    <span class="set-unsaved" data-unsaved-for="in-default">
-                      未保存
-                    </span>
-                  )}
+                  <span
+                    class="set-unsaved"
+                    data-unsaved-for="in-default"
+                    hidden={draftDefault === saved.default}
+                  >
+                    未保存
+                  </span>
                 </div>
                 <span class={"field" + (defaultInvalid ? " is-invalid" : "")}>
                   <input
@@ -535,6 +513,10 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
                 <p class="muted t12 jf-helper" id="set-vars-note">
                   仅支持 <code>{"{批次}"}</code> 与 <code>{"{类型}"}</code>，版本文件夹名会自动拼在末尾（无需写{" "}
                   <code>{"{版本号}"}</code>）。
+                </p>
+
+                <p class="msg warn jf-collision-warn">
+                  默认路径不含 {"{类型}"} 时，正式版本与功能版本若版本文件夹同名会落到同一目录，靠预检拦截兜底（内容不同会被拦下，不会静默覆盖）；需要区分时在路径里加 {"{批次}"} 或 {"{类型}"}。
                 </p>
 
                 {previewData && (
@@ -583,11 +565,13 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
                       <label for="in-formal" class="jf-label">
                         正式版本单独设置（留空 = 用默认路径）
                       </label>
-                      {draftFormal !== saved.formal_override && (
-                        <span class="set-unsaved" data-unsaved-for="in-formal">
-                          未保存
-                        </span>
-                      )}
+                      <span
+                        class="set-unsaved"
+                        data-unsaved-for="in-formal"
+                        hidden={draftFormal === saved.formal_override}
+                      >
+                        未保存
+                      </span>
                     </div>
                     <span class={"field" + (formalInvalid ? " is-invalid" : "")}>
                       <input
@@ -623,11 +607,13 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
                       <label for="in-func" class="jf-label">
                         功能版本单独设置（留空 = 用默认路径）
                       </label>
-                      {draftFunc !== saved.func_override && (
-                        <span class="set-unsaved" data-unsaved-for="in-func">
-                          未保存
-                        </span>
-                      )}
+                      <span
+                        class="set-unsaved"
+                        data-unsaved-for="in-func"
+                        hidden={draftFunc === saved.func_override}
+                      >
+                        未保存
+                      </span>
                     </div>
                     <span class={"field" + (funcInvalid ? " is-invalid" : "")}>
                       <input
@@ -737,34 +723,82 @@ function JFrogSettingsApp({ cfg }: { cfg: InitialConfig }) {
                 ) : null}
               </div>
 
-              {statusMsg && (
-                <p
-                  ref={resultRef}
-                  tabIndex={-1}
-                  id="settings-result"
-                  role={statusMsg.tone === "err" ? "alert" : "status"}
-                  class={
-                    "msg " +
-                    (statusMsg.tone === "err"
-                      ? "err"
-                      : statusMsg.tone === "ok"
-                        ? "ok"
-                        : "info")
-                  }
-                >
-                  {statusMsg.text}
-                </p>
-              )}
+              <p
+                ref={resultRef}
+                tabIndex={-1}
+                id="settings-result"
+                role={statusMsg?.tone === "err" ? "alert" : "status"}
+                class={
+                  "msg " +
+                  (statusMsg?.tone === "err"
+                    ? "err"
+                    : statusMsg?.tone === "ok"
+                      ? "ok"
+                      : "info")
+                }
+              >
+                {statusMsg ? statusMsg.text : ""}
+              </p>
 
               {conflictNote && (
                 <p class="msg warn">
-                  提示：再次点击右上角「保存设置」将以当前草稿覆盖最新配置。
+                  提示：再次点击下方「保存」将以当前草稿覆盖最新配置。
                 </p>
               )}
             </div>
           </>
         )}
       </section>
+
+      {cfg.isAdmin && (
+        <div
+          class="actionbar glass glass-strong set-bar"
+          id="set-bar"
+          role="region"
+          aria-label="未保存的修改"
+          hidden={!showBar}
+        >
+          <span class="grow t13" id="set-bar-txt" aria-live="polite">
+            {invalidMsg ? (
+              <>
+                <b class="set-bar-why">路径有误，修正后才能保存</b>
+                <span class="muted">：{invalidMsg}</span>
+              </>
+            ) : (
+              <>
+                <b>有 {changedList.length} 处未保存的修改</b>
+                {changedList.length === 1 && (
+                  <span class="muted">
+                    ：{changedList[0].label} {changedList[0].from || "（空）"} →{" "}
+                    <span class="mono">{changedList[0].to || "（空）"}</span>
+                  </span>
+                )}
+                {conflictNote && (
+                  <span class="muted">（对方的修改已在上面「当前生效值」里，再点「保存」才会覆盖）</span>
+                )}
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            id="btn-discard"
+            class="btn"
+            disabled={saving}
+            onClick={handleDiscard}
+          >
+            放弃修改
+          </button>
+          <button
+            type="button"
+            id="btn-save"
+            class={"btn " + (authExpired ? "" : "btn-primary")}
+            disabled={saving || !isDirty || Boolean(invalidMsg)}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "保存中…" : "保存"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -789,7 +823,6 @@ if (mount) {
     updatedAt: d.updatedAt || "",
     updatedVia: d.updatedVia || "",
     effectSentence: d.effect || "",
-    cliLabel: d.cliLabel || "",
   };
   mount.textContent = "";
   render(<JFrogSettingsApp cfg={cfg} />, mount);

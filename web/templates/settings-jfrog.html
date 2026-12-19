@@ -28,6 +28,10 @@
     </div>
     {{end}}
 
+    {{if .CLIPath}}
+    <p class="meta jf-cli-line" id="set-cli-line"><span>JFrog CLI：{{if .CLIBundled}}发布包自带（tools\jfrog，v1 1.39.7）{{else}}部署机上另装的 jfrog（配置项 jfrog.cli_path 或 PATH）{{end}}</span></p>
+    {{end}}
+
     <div
       id="jfrog-settings-app"
       data-admin="{{if .IsAdmin}}true{{else}}false{{end}}"
@@ -38,38 +42,49 @@
       data-updated-at="{{.UpdatedAt}}"
       data-updated-via="{{.UpdatedVia}}"
       data-effect="{{.EffectSentence}}"
-      data-cli-label="{{if .CLIPath}}{{if .CLIBundled}}JFrog CLI：发布包自带（v1 1.39.7）{{else}}JFrog CLI：外部安装{{end}}{{end}}"
     >
-      <section class="card jf-main">
-        <div class="jf-current">
-          <span class="jf-section-label">当前生效值</span>
-          <span class="mono">{{if .Default}}{{.Default}}{{else}}（未配置）{{end}}</span>
+      <section class="card jf-main" aria-label="JFrog 仓库路径配置">
+        <div class="jf-current" id="cur-values" aria-live="polite">
+          <div class="jf-current-head">
+            <span class="jf-section-label">当前生效值</span>
+            <span class="jf-effect-text" id="cur-effect">{{.EffectSentence}}</span>
+          </div>
+          <div class="jf-cur-grid">
+            <div class="jf-cur-item">
+              <span class="jf-cur-k">默认路径</span>
+              <span class="mono jf-cur-v" id="cur-default">{{if .Default}}{{.Default}}{{else}}（未配置）{{end}}</span>
+            </div>
+            <div class="jf-cur-item">
+              <span class="jf-cur-k">正式版本单独设置</span>
+              <span class="mono jf-cur-v" id="cur-formal">{{if .FormalOverride}}{{.FormalOverride}}{{else}}（空，用默认）{{end}}</span>
+            </div>
+            <div class="jf-cur-item">
+              <span class="jf-cur-k">功能版本单独设置</span>
+              <span class="mono jf-cur-v" id="cur-func">{{if .FuncOverride}}{{.FuncOverride}}{{else}}（空，用默认）{{end}}</span>
+            </div>
+          </div>
+          <p class="muted t12 jf-updated" id="cur-updated">上次修改：{{.UpdatedBy}}{{if .UpdatedAt}} · <span data-t="table">{{.UpdatedAt}}</span>{{end}}{{if .UpdatedVia}} · 来源 {{.UpdatedVia}}{{end}}</p>
           {{if not .IsAdmin}}
-          <p class="muted t13">只有系统管理员可以修改。你可以查看当前生效的路径；需要调整请联系系统管理员。</p>
+          <div class="jf-ro-notice" id="set-ro-banner">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+            <p><b>只有系统管理员可以修改。</b>你可以查看当前生效的路径；需要调整请联系系统管理员<span id="set-ro-admin"></span>。</p>
+          </div>
           {{end}}
         </div>
         {{if .IsAdmin}}
         <div class="jf-editor">
-          <span class="field"><input type="text" id="in-default" value="{{.Default}}" readonly></span>
+          <span class="field"><input type="text" id="in-default" value="{{.Default}}" readonly><span class="suffix">〈版本文件夹名〉/</span></span>
+          <p class="msg warn">默认路径不含 {类型} 时，正式版本与功能版本若版本文件夹同名会落到同一目录，靠预检拦截兜底（内容不同会被拦下，不会静默覆盖）；需要区分时在路径里加 {批次} 或 {类型}。</p>
           <button type="button" id="btn-save" class="btn btn-primary" disabled>保存设置</button>
         </div>
         {{end}}
       </section>
     </div>
 
-    <details class="card section jf-note">
-      <summary>
-        <span class="jf-note-sum">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
-          <span>变更影响说明：已有文件不会被移动或删除</span>
-        </span>
-        <svg class="i jf-adv-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-      </summary>
-      <div class="jf-note-body muted t13">
-        <p>修改只影响之后发起的上传。JFrog 上已有的文件<b>不会被移动或删除</b>；已上传的历史记录仍按当时路径显示，进行中的任务继续用它发起时的路径。</p>
-        <p>默认路径不含 {类型} 时，正式版本与功能版本若版本文件夹同名会落到同一目录，靠预检拦截兜底（内容不同会被拦下，不会静默覆盖）；需要区分时在路径里加 {批次} 或 {类型}。</p>
-      </div>
-    </details>
+    <div class="banner section jf-note" data-tone="primary">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg>
+      <p class="grow">修改只影响之后发起的上传。JFrog 上已有的文件<b>不会被移动或删除</b>；已上传的历史记录仍按当时路径显示，进行中的任务继续用它发起时的路径。</p>
+    </div>
 
     <footer class="jf-foot">VersionRelay {{.Version}} · JFrog 仓库路径 · {{if .IsAdmin}}仅系统管理员可修改，修改会记入审计日志{{else}}只有系统管理员可以修改{{end}}</footer>
   </div>

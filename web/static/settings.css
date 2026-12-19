@@ -1,6 +1,7 @@
 /* ==========================================================================
    settings.css — JFrog 仓库路径 (/settings/jfrog) Redesign v2
-   Token-only CSS aligned with docs/design-system.md (no hardcoded hex).
+   Strictly uses tokens.css variables (zero hardcoded hex, px font-size, or
+   numeric font-weight; --text-2 for all mandatory readable text).
    ========================================================================== */
 
 .jf-page .jf-tile { --_c: var(--c-primary); }
@@ -10,9 +11,12 @@
   margin: 0 auto;
 }
 
-/* Optional proxy warning banner */
 .jf-proxy-banner {
   margin-bottom: var(--sp-4);
+}
+
+.jf-cli-line {
+  margin: 0 0 var(--sp-3);
 }
 
 /* Single unified workspace card */
@@ -33,7 +37,7 @@
 .jf-head-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
@@ -44,27 +48,9 @@
   gap: var(--sp-2);
 }
 
-.jf-cli-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: var(--r-pill);
-  font-size: 11.5px;
-  color: var(--text-2);
-  background: var(--bg-card-sub);
-  border: 1px solid var(--line);
-}
-
 .jf-updated {
   margin: 0;
   font-variant-numeric: tabular-nums;
-}
-
-.jf-head-acts {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex: none;
 }
 
 /* Auth expired banner */
@@ -74,7 +60,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: 12px var(--sp-5);
+  padding: var(--sp-3) var(--sp-5);
   background: color-mix(in srgb, var(--c-danger) 8%, var(--bg-card));
   border-bottom: 1px solid color-mix(in srgb, var(--c-danger) 24%, transparent);
 }
@@ -82,8 +68,8 @@
 .jf-auth-copy {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13.5px;
+  gap: var(--sp-2);
+  font-size: var(--fs-13);
   color: var(--text-1);
 }
 
@@ -111,17 +97,16 @@
 }
 
 .jf-section-label {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.02em;
-  color: var(--text-3);
-  text-transform: uppercase;
+  color: var(--text-2);
 }
 
 .jf-effect-text {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--text-2);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 
 .jf-cur-grid {
@@ -133,8 +118,8 @@
 .jf-cur-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: var(--sp-1);
+  padding: 10px var(--sp-3);
   border-radius: var(--r-ctl);
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -142,13 +127,13 @@
 }
 
 .jf-cur-k {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--text-2);
 }
 
 .jf-cur-v {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--text-1);
   overflow-wrap: anywhere;
 }
@@ -158,11 +143,11 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 14px;
+  padding: var(--sp-3) 14px;
   border-radius: var(--r-ctl);
   background: color-mix(in srgb, var(--c-primary) 7%, var(--bg-card));
   border: 1px solid color-mix(in srgb, var(--c-primary) 20%, transparent);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--text-1);
 }
 
@@ -176,7 +161,7 @@
 
 .jf-ro-notice p {
   margin: 0;
-  line-height: 1.5;
+  line-height: var(--lh);
 }
 
 /* Template editor */
@@ -191,24 +176,24 @@
 .jf-field-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .jf-label-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .jf-label {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
   color: var(--text-1);
 }
 
 .jf-narrow .field .suffix {
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 
@@ -216,8 +201,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   color: var(--ink-pending);
 }
 
@@ -229,24 +214,32 @@
   background: var(--c-pending);
 }
 
+.set-unsaved[hidden] {
+  display: none;
+}
+
 .jf-vars-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .jf-helper {
   margin: 0;
-  line-height: 1.5;
+  line-height: var(--lh);
+}
+
+.jf-collision-warn {
+  margin: 0;
 }
 
 .set-pv-inline {
   margin: 2px 0 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
   color: var(--text-2);
 }
 
@@ -260,7 +253,7 @@
 .set-pv-inline .i {
   width: 14px;
   height: 14px;
-  color: var(--text-3);
+  color: var(--text-2);
   flex: none;
 }
 
@@ -285,8 +278,8 @@
   padding: 11px 14px;
   cursor: pointer;
   list-style: none;
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
   color: var(--text-1);
 }
 
@@ -297,14 +290,14 @@
 .jf-adv-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .jf-adv-badge {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
   color: var(--text-2);
-  padding: 1px 8px;
+  padding: 1px var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -313,13 +306,12 @@
 .jf-adv-chev {
   width: 16px;
   height: 16px;
-  color: var(--text-3);
+  color: var(--text-2);
   transform: rotate(90deg);
   transition: transform var(--dur-s) var(--ease-enter);
 }
 
-.jf-adv[open] .jf-adv-chev,
-.jf-note[open] .jf-adv-chev {
+.jf-adv[open] .jf-adv-chev {
   transform: rotate(-90deg);
 }
 
@@ -364,18 +356,18 @@
 .jf-batch-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .jf-batch-field {
   width: 148px;
-  min-height: 32px;
+  min-height: var(--ctl-h-sm);
   padding: 0 10px;
 }
 
 .jf-batch-field input {
-  font-size: 12.5px;
-  padding: 4px 0;
+  font-size: var(--fs-12);
+  padding: var(--sp-1) 0;
 }
 
 .jf-pv-list {
@@ -385,19 +377,19 @@
 }
 
 .jf-pv-card {
-  padding: 12px 14px;
+  padding: var(--sp-3) 14px;
   border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 
 .jf-pv-kind {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
   color: var(--text-1);
 }
 
@@ -416,27 +408,27 @@
 
 .jf-tpl-hl,
 .jf-pv-sample {
-  font-size: 12.5px;
+  font-size: var(--fs-12);
   color: var(--text-1);
   overflow-wrap: anywhere;
-  line-height: 1.45;
+  line-height: var(--lh);
 }
 
 .jf-tpl-hl mark {
   background: color-mix(in srgb, var(--c-primary) 16%, transparent);
   color: var(--ink-primary);
-  padding: 0 4px;
-  border-radius: 4px;
-  font-weight: 600;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-sm);
+  font-weight: var(--fw-semibold);
 }
 
 .jf-auto {
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .jf-pv-empty {
   margin: 0;
-  padding: 14px 16px;
+  padding: 14px var(--sp-4);
   border-radius: var(--r-ctl);
   background: var(--bg-card-sub);
   border: 1px dashed var(--line);
@@ -446,60 +438,27 @@
   margin: 0;
 }
 
-/* Collapsible safety note */
-.jf-note {
-  overflow: hidden;
-}
-
-.jf-note summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: 12px var(--sp-5);
-  cursor: pointer;
-  list-style: none;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--text-2);
-}
-
-.jf-note summary::-webkit-details-marker {
+#settings-result:empty {
   display: none;
 }
 
-.jf-note-sum {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.set-bar .set-bar-why {
+  color: var(--ink-danger);
 }
 
-.jf-note-sum .i {
-  width: 16px;
-  height: 16px;
-  color: var(--ink-primary);
-  flex: none;
+.set-bar .muted .mono {
+  font-size: var(--fs-12);
 }
 
-.jf-note-body {
-  padding: 0 var(--sp-5) var(--sp-4);
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: var(--sp-3);
-  line-height: 1.6;
-}
-
-.jf-note-body p {
-  margin: 0;
+.jf-note {
+  margin-top: var(--sp-4);
 }
 
 .jf-foot {
-  margin-top: 28px;
-  padding-bottom: 16px;
-  font-size: 12.5px;
-  color: var(--text-3);
+  margin-top: var(--sp-8);
+  padding-bottom: var(--sp-4);
+  font-size: var(--fs-12);
+  color: var(--text-2);
 }
 
 /* Responsive */
@@ -514,15 +473,9 @@
   .jf-head,
   .jf-current,
   .jf-editor,
-  .jf-preview,
-  .jf-note summary,
-  .jf-note-body {
+  .jf-preview {
     padding-left: var(--sp-4);
     padding-right: var(--sp-4);
-  }
-  .jf-head-acts {
-    width: 100%;
-    justify-content: flex-end;
   }
   .jf-preview-ctrl {
     width: 100%;

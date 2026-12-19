@@ -28,8 +28,12 @@ func TestRedesignV2JFrogSettingsUI(t *testing.T) {
 		`<nav class="crumbs"`,
 		`class="tile tile-lg tile-solid jf-tile"`,
 		`id="jfrog-settings-app"`,
+		`id="cur-default"`,
+		`id="cur-effect"`,
 		`id="in-default"`,
 		`id="btn-save"`,
+		`默认路径不含 {类型} 时`,
+		`修改只影响之后发起的上传`,
 		`<script src="/static/dist/settings-jfrog.js"></script>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -80,6 +84,10 @@ func TestRedesignV2JFrogSettingsUI(t *testing.T) {
 	hexRe := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
 	if m := hexRe.FindString(css); m != "" {
 		t.Fatalf("settings.css must use tokens.css vars only, found hardcoded color %q", m)
+	}
+	pxFontRe := regexp.MustCompile(`font-size:\s*\d`)
+	if m := pxFontRe.FindString(css); m != "" {
+		t.Fatalf("settings.css must use --fs-* tokens only, found %q", m)
 	}
 
 	// 4. Compiled bundle under 50KB with endpoints, conflict handling, and 401 recovery.
