@@ -1,84 +1,707 @@
-/* 0.9 Batch 3 (N9-05 / N9-06 / N9-07): Apple-style diff report & snapshot console.
-   Strictly uses tokens.css tinted palette variables (no neutral gray, G6). */
+/* ==========================================================================
+   diff.css — 版本比对 (/diff, /diff/{id}) Redesign v2
+   Token-only CSS aligned with docs/design-system.md (no hardcoded hex).
+   ========================================================================== */
 
-.diff-page { padding-bottom: 48px; }
-
-.diff-summary-card { padding: 20px 24px; }
-.diff-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.diff-summary-row h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.01em; }
-.diff-kpis { display: flex; gap: 8px; flex-wrap: wrap; }
-.diff-kpi {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
-  background: var(--bg-card-sub); color: var(--text-1);
+.diff-page {
+  padding-bottom: 48px;
 }
-.diff-kpi.is-add { background: rgba(40, 167, 69, 0.12); color: #1b7a38; }
-.diff-kpi.is-mod { background: rgba(0, 113, 227, 0.12); color: #0058b0; }
-.diff-kpi.is-del { background: rgba(217, 45, 32, 0.12); color: #b42318; }
-.diff-kpi.is-sql-hot { background: rgba(245, 158, 11, 0.18); color: #9a5400; border: 1px solid rgba(245, 158, 11, 0.35); }
-.diff-conclusion { margin: 12px 0 0; font-size: 14px; color: var(--text-2); }
 
-.diff-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; flex-wrap: wrap; }
-.diff-tab {
-  appearance: none; border: 0; background: transparent; cursor: pointer;
-  padding: 8px 14px; border-radius: 10px; font-size: 14px; font-weight: 500;
-  color: var(--text-2); transition: background .15s ease, color .15s ease;
+.diff-page .df-tile { --_c: var(--c-primary); }
+
+/* Primary workspace card */
+.df-main {
+  overflow: hidden;
 }
-.diff-tab:hover { background: var(--bg-card-sub); color: var(--text-1); }
-.diff-tab.is-active { background: var(--btn-primary-bg); color: var(--on-accent); }
 
-.diff-three-cols { display: flex; flex-direction: column; gap: 16px; }
-.diff-group-card { padding: 16px 20px; }
-.diff-group-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.diff-group-head h3 { margin: 0; font-size: 15px; }
-
-.diff-file-item { border-top: 1px solid var(--line); padding: 10px 0; }
-.diff-file-item:first-child { border-top: 0; }
-.diff-file-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.diff-file-path { font-family: var(--font-mono); font-size: 13px; word-break: break-all; flex: 1; }
-.diff-badge {
-  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+/* Report summary header inside workspace */
+.df-summary {
+  padding: var(--sp-5);
+  background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
 }
-.diff-badge.add { background: rgba(40,167,69,.14); color: #1b7a38; }
-.diff-badge.mod { background: rgba(0,113,227,.14); color: #0058b0; }
-.diff-badge.del { background: rgba(217,45,32,.14); color: #b42318; }
-.diff-badge.src { background: rgba(99,102,241,.12); color: #4338ca; }
-.diff-badge.prod { background: rgba(245,158,11,.18); color: #9a5400; }
 
-.diff-lines {
-  margin: 8px 0 0; padding: 10px 12px; border-radius: 10px;
-  background: var(--bg-card-sub); font-family: var(--font-mono);
-  font-size: 12px; line-height: 1.55; overflow-x: auto; max-height: 360px; overflow-y: auto;
+.df-recycled {
+  margin: 0;
 }
-.diff-line { white-space: pre; padding: 0 6px; border-radius: 4px; }
-.diff-line.is-add { background: rgba(40,167,69,.13); color: #14532d; }
-.diff-line.is-del { background: rgba(217,45,32,.12); color: #7f1d1d; }
 
-.diff-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.diff-table th, .diff-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.diff-table th { font-weight: 600; color: var(--text-2); }
-.diff-sql-pre {
-  margin: 0; white-space: pre-wrap; word-break: break-word;
-  font-family: var(--font-mono); font-size: 12px;
-  padding: 6px 8px; border-radius: 8px; background: var(--bg-card-sub);
+.df-summary-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
 }
-.diff-sql-pre.is-before { background: rgba(217,45,32,.08); }
-.diff-sql-pre.is-after { background: rgba(40,167,69,.09); }
 
-.diff-manual-box { padding: 18px 20px; }
-.diff-manual-box h3 { margin: 0 0 12px; font-size: 15px; }
-.diff-form-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
-.diff-form-col { display: flex; flex-direction: column; gap: 12px; }
-.diff-form-row label, .diff-form-col label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
-.diff-list-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
-.diff-list-head h3 { margin: 0; font-size: 15px; }
+.df-summary-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
 
-/* rc5 §4.3: SQL tab folds, module list and scope note */
-.diff-table .diff-badge { white-space: nowrap; }
-.diff-sql-more { padding: 12px 16px 16px; display: grid; gap: 8px; font-size: var(--fs-13); }
-.diff-sql-more summary { cursor: pointer; font-weight: 600; }
-.diff-sql-more ul { margin: 6px 0 0 18px; }
+.df-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
 
-/* rc5 §6.2: hunk headers and line numbers */
-.diff-line.is-hunk { color: var(--text-2); background: var(--bg-card-sub); margin-top: 4px; }
-.diff-ln { display: inline-block; min-width: 5ch; margin-right: 8px; text-align: right; color: var(--text-2); user-select: none; }
+.df-pair-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.df-line-switch {
+  margin-top: 4px;
+  width: fit-content;
+}
+
+.df-line-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: calc(var(--r-ctl) - 2px);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+.df-line-link.is-cur {
+  background: var(--bg-card);
+  color: var(--text-1);
+  box-shadow: var(--shadow-card);
+}
+
+.df-kpis {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.df-kpi {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.df-kpi.is-add {
+  background: color-mix(in srgb, var(--c-sealed) 12%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--c-sealed) 28%, transparent);
+  color: var(--ink-sealed);
+}
+
+.df-kpi.is-mod {
+  background: color-mix(in srgb, var(--c-primary) 12%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--c-primary) 28%, transparent);
+  color: var(--ink-primary);
+}
+
+.df-kpi.is-del {
+  background: color-mix(in srgb, var(--c-danger) 12%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--c-danger) 28%, transparent);
+  color: var(--ink-danger);
+}
+
+.df-kpi.is-sql-hot {
+  background: color-mix(in srgb, var(--c-pending) 16%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--c-pending) 34%, transparent);
+  color: var(--ink-pending);
+}
+
+.df-conclusion {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+/* Underline tabs inside workspace card */
+.df-tabs-bar {
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-card);
+}
+
+.df-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  overflow-x: auto;
+}
+
+.df-tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  padding: 13px 14px 11px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: color var(--dur-s) var(--ease-enter), border-color var(--dur-s) var(--ease-enter);
+}
+
+.df-tab:hover {
+  color: var(--text-1);
+}
+
+.df-tab.is-active {
+  color: var(--ink-primary);
+  font-weight: 600;
+  border-bottom-color: var(--c-primary);
+}
+
+.df-tab-num {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-card-sub);
+  color: var(--text-2);
+}
+
+.df-tab.is-active .df-tab-num {
+  background: color-mix(in srgb, var(--c-primary) 14%, transparent);
+  color: var(--ink-primary);
+}
+
+/* Badges (token-only) */
+.df-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.df-badge.is-add {
+  background: color-mix(in srgb, var(--c-sealed) 14%, transparent);
+  color: var(--ink-sealed);
+}
+
+.df-badge.is-mod {
+  background: color-mix(in srgb, var(--c-primary) 14%, transparent);
+  color: var(--ink-primary);
+}
+
+.df-badge.is-del {
+  background: color-mix(in srgb, var(--c-danger) 14%, transparent);
+  color: var(--ink-danger);
+}
+
+.df-badge.is-src {
+  background: color-mix(in srgb, var(--c-uploaded) 14%, transparent);
+  color: var(--ink-uploaded);
+}
+
+.df-badge.is-prod {
+  background: color-mix(in srgb, var(--c-pending) 16%, transparent);
+  color: var(--ink-pending);
+}
+
+/* Empty / loading states */
+.df-empty {
+  padding: 44px var(--sp-5);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.df-empty-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-card-sub);
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+
+.df-empty-ic .i {
+  width: 22px;
+  height: 22px;
+}
+
+.df-empty h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.df-empty p {
+  margin: 0;
+  max-width: 440px;
+}
+
+/* File groups & unified line diff */
+.df-groups {
+  display: flex;
+  flex-direction: column;
+}
+
+.df-group {
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.df-group:last-child {
+  border-bottom: 0;
+}
+
+.df-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: 10px;
+}
+
+.df-group-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.df-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.df-group-empty {
+  margin: 0;
+}
+
+.df-file-item {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.df-file-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.df-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.df-file-path {
+  font-size: 13px;
+  word-break: break-all;
+  flex: 1 1 240px;
+}
+
+.df-note-line {
+  margin: 4px 0 0;
+}
+
+.df-lines {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--bg-card-sub);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.df-line {
+  white-space: pre;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+
+.df-line.is-add {
+  background: color-mix(in srgb, var(--c-sealed) 13%, transparent);
+  color: var(--ink-sealed);
+}
+
+.df-line.is-del {
+  background: color-mix(in srgb, var(--c-danger) 12%, transparent);
+  color: var(--ink-danger);
+}
+
+.df-line.is-hunk {
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--c-primary) 6%, transparent);
+  margin-top: 4px;
+}
+
+.df-ln {
+  display: inline-block;
+  min-width: 5ch;
+  margin-right: 10px;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* Tables (JARs, SQL, Snapshots) */
+.df-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.df-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.df-table thead th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 10px var(--sp-3);
+  background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.df-table thead th:first-child,
+.df-table tbody td:first-child {
+  padding-left: var(--sp-5);
+}
+
+.df-table thead th:last-child,
+.df-table tbody td:last-child {
+  padding-right: var(--sp-5);
+}
+
+.df-table tbody td {
+  padding: 11px var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.df-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.df-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.df-col-ops {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* SQL tab */
+.df-sql-wrap {
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.df-sql-stat {
+  margin: 0 0 var(--sp-2);
+}
+
+.df-sql-group {
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  overflow: hidden;
+  margin-bottom: var(--sp-3);
+}
+
+.df-sql-group-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 10px 14px;
+  background: var(--bg-card-sub);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.df-sql-group-badges {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.df-sql-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-card-sub);
+}
+
+.df-sql-pre.is-before {
+  background: color-mix(in srgb, var(--c-danger) 9%, transparent);
+}
+
+.df-sql-pre.is-after {
+  background: color-mix(in srgb, var(--c-sealed) 10%, transparent);
+}
+
+.df-sql-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+
+.df-sql-more summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.df-sql-more ul {
+  margin: 6px 0 0 18px;
+}
+
+.df-scope-note {
+  margin: 4px 0 0;
+}
+
+/* Snapshots tab: manual compare strip + list */
+.df-compare-bar {
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--bg-card-sub);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.df-compare-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: end;
+}
+
+.df-select-field select {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 8px 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.df-compare-btn {
+  min-height: 40px;
+}
+
+.df-manual-msg {
+  margin: 0;
+}
+
+.df-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+}
+
+.df-list-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.df-space-stat {
+  font-variant-numeric: tabular-nums;
+}
+
+.df-snap-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.df-retain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Secondary collapsible folds (baseline upload & admin config) */
+.df-fold {
+  overflow: hidden;
+}
+
+.df-fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 13px var(--sp-5);
+  cursor: pointer;
+  list-style: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.df-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.df-fold-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.df-fold-title .i {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-primary);
+  flex: none;
+}
+
+.df-fold-chev {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  transform: rotate(90deg);
+  transition: transform var(--dur-s) var(--ease-enter);
+}
+
+.df-fold[open] .df-fold-chev {
+  transform: rotate(-90deg);
+}
+
+.df-fold-body {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.df-upload-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: end;
+}
+
+.df-file-field {
+  padding: 5px 10px;
+}
+
+.df-file-field input[type="file"] {
+  font-size: 12.5px;
+  padding: 2px 0;
+}
+
+.df-fold-btn {
+  min-height: 40px;
+}
+
+.df-cfg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(120px, 0.7fr) minmax(120px, 0.7fr) minmax(0, 1.2fr);
+  gap: var(--sp-3);
+  align-items: start;
+}
+
+.df-cfg-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.df-foot {
+  margin-top: 28px;
+  padding-bottom: 16px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+  .df-compare-grid,
+  .df-upload-grid {
+    grid-template-columns: 1fr;
+  }
+  .df-cfg-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .df-summary,
+  .df-tabs-bar,
+  .df-compare-bar,
+  .df-list-head,
+  .df-group,
+  .df-sql-wrap,
+  .df-fold summary,
+  .df-fold-body {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+  .df-cfg-grid {
+    grid-template-columns: 1fr;
+  }
+  .df-table thead th:first-child,
+  .df-table tbody td:first-child {
+    padding-left: var(--sp-4);
+  }
+  .df-table thead th:last-child,
+  .df-table tbody td:last-child {
+    padding-right: var(--sp-4);
+  }
+}

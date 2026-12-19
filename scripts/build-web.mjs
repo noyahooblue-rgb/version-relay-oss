@@ -15,6 +15,7 @@ const pages = {
   audit: "web/src/audit/main.tsx",
   admin: "web/src/admin/main.tsx",
   "settings-jfrog": "web/src/settings-jfrog/main.tsx",
+  diff: "web/src/diff/main.tsx",
 };
 const check = process.argv.includes("--check");
 let stale = [];

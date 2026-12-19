@@ -1,3 +1,6 @@
+/* DEPRECATED (Redesign v2): /diff now loads /static/dist/diff.js
+   (built from web/src/diff/main.tsx). This legacy file stays on disk only
+   for pre-redesign static source tests (rc2/rc5/rc6). */
 /* 0.9 Batch 3 (N9-05 / N9-06 / N9-07): Diff report & snapshot console script. */
 (function () {
   "use strict";
