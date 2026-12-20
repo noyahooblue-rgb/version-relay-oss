@@ -236,10 +236,69 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	_ = s.tmpl.ExecuteTemplate(w, "login.html", loginData{Next: sanitizeNext(r.URL.Query().Get("next"))})
 }
 
-// sanitizeNext keeps post-login redirects on this site.
+// sanitizeNext keeps post-login redirects strictly on this site.
+// Only a single-leading-slash relative path is accepted; //, /\, backslashes
+// in the path, control characters, percent-encoded path bypasses (%2F%2F, %5C,
+// multi-encoded forms), malformed escapes in the raw input, and scheme/host
+// URLs fall back to /browse/. Query strings and fragments are preserved so
+// legitimate parameters (e.g. /share/?dir=a%2F%2Fb) and literal percent paths
+// (e.g. /browse/DEMO-P/50%25off/) are not falsely rejected.
 func sanitizeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		return "/browse/"
+	const fallback = "/browse/"
+	if next == "" || !strings.HasPrefix(next, "/") {
+		return fallback
+	}
+	for i := 0; i < len(next); i++ {
+		b := next[i]
+		if b < 0x20 || b == 0x7f {
+			return fallback
+		}
+	}
+	checkPathBytes := func(s string) bool {
+		if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b < 0x20 || b == 0x7f || b == '\\' {
+				return false
+			}
+		}
+		return true
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return fallback
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return fallback
+	}
+	pathPart := next
+	if idx := strings.IndexAny(next, "?#"); idx >= 0 {
+		pathPart = next[:idx]
+	}
+	if !checkPathBytes(pathPart) {
+		return fallback
+	}
+	lowerPath := strings.ToLower(pathPart)
+	if strings.Contains(lowerPath, "%2f%2f") || strings.Contains(lowerPath, "%5c") {
+		return fallback
+	}
+	cur := pathPart
+	for round := 0; round < 5; round++ {
+		dec, err := url.PathUnescape(cur)
+		if err != nil {
+			// Literal '%' after decoding (e.g. 50%25off -> 50%off) cannot be
+			// decoded further; stop instead of rejecting a valid path.
+			break
+		}
+		if dec == cur {
+			break
+		}
+		if !checkPathBytes(dec) {
+			return fallback
+		}
+		cur = dec
 	}
 	return next
 }

@@ -27,8 +27,12 @@ const (
 	FeaturePkgDownload = "pkg_download"
 	FeaturePkgPreview  = "pkg_preview"
 	FeaturePkgSearch   = "pkg_search"
-	FeatureDiff        = "diff"     // 预留：第 3 批比对
-	FeatureSQLList     = "sql_list" // 预留：第 3 批 SQL 清单
+	FeatureDiff        = "diff" // 版本比对（文件级与目录级差异报告）
+	// FeatureSQLList controls access to the structured SQL change list
+	// (/api/diff/sql and SQL change-list fields in diff reports). It hides the
+	// SQL change list only; file-level line_diff for callers with FeatureDiff
+	// continues to show raw file diff lines as-is.
+	FeatureSQLList = "sql_list"
 )
 
 // AllFeatures lists every known feature key in display order.

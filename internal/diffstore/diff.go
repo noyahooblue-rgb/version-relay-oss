@@ -77,11 +77,13 @@ type Report struct {
 
 // FormatCardSummary produces the canonical N9-07 version card conclusion text.
 func FormatCardSummary(added, modified, deleted, sqlChanges int) string {
-	if added == 0 && modified == 0 && deleted == 0 && sqlChanges == 0 {
-		return "比上一版：无变化"
-	}
-	return fmt.Sprintf("比上一版：新增 %d、修改 %d、删除 %d 个文件；SQL 变化 %d 条",
-		added, modified, deleted, sqlChanges)
+	return CardLine("", added, modified, deleted, sqlChanges, true)
+}
+
+// FormatCardSummaryWithoutSQL produces the same canonical conclusion text with
+// the SQL change count omitted (for callers without FeatureSQLList permission).
+func FormatCardSummaryWithoutSQL(added, modified, deleted int) string {
+	return CardLine("", added, modified, deleted, 0, false)
 }
 
 // Compare computes a complete file-level + third-party jar + SQL diff between two
