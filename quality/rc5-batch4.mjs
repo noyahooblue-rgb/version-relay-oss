@@ -58,6 +58,13 @@ if (card) {
 // §4.3(1): the excluded-packages rule is a setting on the page.
 await page.goto(base + "/diff", { waitUntil: "networkidle" });
 const exclSel = "#inp-cfg-sqlexcl";
+// 管理区默认折叠（details），每次交互前展开并等元素可见；reload 后会重新折叠。
+const openAdminBox = async () => {
+  await page.waitForSelector("#diff-admin-box", { state: "attached" });
+  await page.evaluate(() => { const d = document.querySelector("#diff-admin-box"); if (d) d.open = true; });
+  await page.waitForSelector(exclSel, { state: "visible" });
+};
+await openAdminBox();
 const hasExcl = (await page.$(exclSel)) !== null;
 check(hasExcl, "SQL 清单排除包 setting on the page");
 if (hasExcl) {
@@ -66,6 +73,7 @@ if (hasExcl) {
   await page.click("#btn-save-diff-cfg");
   await page.waitForTimeout(400);
   await page.reload({ waitUntil: "networkidle" });
+  await openAdminBox();
   check((await page.inputValue(exclSel)).includes("demo-ddl-*.jar"), "exclude rule saved and shown after reload");
   await page.fill(exclSel, "database-*.zip");
   await page.click("#btn-save-diff-cfg");
