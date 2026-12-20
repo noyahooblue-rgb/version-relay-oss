@@ -24,8 +24,15 @@ func TestSanitizeNextRejectsOpenRedirectsAndEncodedBypass(t *testing.T) {
 		"/admin/users",
 		"/settings/jfrog",
 		"/browse/DEMO-P/DEMO-B/%E6%AD%A3%E5%BC%8F%E7%89%88%E6%9C%AC/",
+		"/browse/演示项目/正式版本/",
+		"/admin/audit#top",
+		"/／example.invalid",
+		"/browse/／demo",
+		"/browse/DEMO-P/50%25off/",
 		"/diff?target=DEMO-P/DEMO-B/V1",
+		"/diff?target=a%5Cb",
 		"/share/?dir=a/b",
+		"/share/?dir=a%2F%2Fb",
 	}
 	for _, in := range allowed {
 		if got := sanitizeNext(in); got != in {
@@ -54,11 +61,17 @@ func TestSanitizeNextRejectsOpenRedirectsAndEncodedBypass(t *testing.T) {
 		"%5Cexample.invalid/",
 		"/%255Cexample.invalid/",
 		"/%252F%252Fexample.invalid/",
+		"/%25252F%25252F/example.invalid/",
+		"/%2525252F%2525252F/example.invalid/",
+		"/%25255C/example.invalid/",
+		"/%2525255C/example.invalid/",
 		"/browse/\r\nLocation: http://example.invalid/",
 		"/browse/\x00evil",
 		"/\texample.invalid/",
 		"/%0d%0aSet-Cookie:a=1",
 		"/%09example.invalid/",
+		"/%00/x",
+		"/%7f/x",
 		"/browse/%zzinvalid",
 	}
 	for _, in := range rejected {
@@ -202,7 +215,44 @@ func TestDiffCompareStripsSQLWhenNoPermission(t *testing.T) {
 		t.Fatalf("POST /api/diff/compare summary_text leaked SQL info: %q", parsed.Report.SummaryText)
 	}
 
-	// Re-enable FeatureSQLList: persisted report must still have its full SQL changes.
+	// POST /api/diff/baseline with pair IDs must also strip SQL fields when FeatureSQLList=false.
+	baseBody := `{"baseline_id":"` + oldID + `","target_id":"` + newID + `"}`
+	baseRec := doAuthPOST(t, srv, "/api/diff/baseline", baseBody, ck, csrf)
+	if baseRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/diff/baseline = %d: %s", baseRec.Code, baseRec.Body.String())
+	}
+	var baseParsed struct {
+		OK     bool `json:"ok"`
+		CanSQL bool `json:"can_sql"`
+		Report struct {
+			SQLChanges    []any  `json:"sql_changes"`
+			SQLGroups     []any  `json:"sql_groups"`
+			SQLDDLChanges []any  `json:"sql_ddl_changes"`
+			SQLModules    []any  `json:"sql_modules"`
+			SQLUnparsable []any  `json:"sql_unparsable"`
+			SQLUnscanned  []any  `json:"sql_unscanned"`
+			SQLPartial    bool   `json:"sql_partial"`
+			SQLLegacy     bool   `json:"sql_legacy"`
+			SummaryText   string `json:"summary_text"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(baseRec.Body.Bytes(), &baseParsed); err != nil {
+		t.Fatalf("unmarshal baseline response: %v", err)
+	}
+	if !baseParsed.OK || baseParsed.CanSQL {
+		t.Fatalf("baseline returned ok=%v can_sql=%v when FeatureSQLList=false", baseParsed.OK, baseParsed.CanSQL)
+	}
+	if len(baseParsed.Report.SQLChanges) != 0 || len(baseParsed.Report.SQLGroups) != 0 ||
+		len(baseParsed.Report.SQLDDLChanges) != 0 || len(baseParsed.Report.SQLModules) != 0 ||
+		len(baseParsed.Report.SQLUnparsable) != 0 || len(baseParsed.Report.SQLUnscanned) != 0 ||
+		baseParsed.Report.SQLPartial || baseParsed.Report.SQLLegacy {
+		t.Fatalf("POST /api/diff/baseline leaked SQL fields when FeatureSQLList=false: %+v", baseParsed.Report)
+	}
+	if strings.Contains(baseParsed.Report.SummaryText, "SQL") {
+		t.Fatalf("POST /api/diff/baseline summary_text leaked SQL info: %q", baseParsed.Report.SummaryText)
+	}
+
+	// Re-enable FeatureSQLList: both /api/diff/report and /api/diff/compare itself must preserve sql_changes.
 	pol.Features[access.FeatureSQLList] = true
 	if _, err := srv.AccessPolicy().Set(pol); err != nil {
 		t.Fatalf("re-enable policy: %v", err)
@@ -213,5 +263,27 @@ func TestDiffCompareStripsSQLWhenNoPermission(t *testing.T) {
 	}
 	if !strings.Contains(repRec.Body.String(), "createOrder") {
 		t.Fatalf("persisted report lost SQL changes after re-enabling FeatureSQLList: %s", repRec.Body.String())
+	}
+
+	cmpWithSQLRec := doAuthPOST(t, srv, "/api/diff/compare", body, ck, csrf)
+	if cmpWithSQLRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/diff/compare (with SQL) = %d: %s", cmpWithSQLRec.Code, cmpWithSQLRec.Body.String())
+	}
+	var withSQL struct {
+		CanSQL bool `json:"can_sql"`
+		Report struct {
+			SQLChanges  []any  `json:"sql_changes"`
+			SummaryText string `json:"summary_text"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(cmpWithSQLRec.Body.Bytes(), &withSQL); err != nil {
+		t.Fatalf("unmarshal compare (with SQL): %v", err)
+	}
+	if !withSQL.CanSQL || len(withSQL.Report.SQLChanges) == 0 || !strings.Contains(cmpWithSQLRec.Body.String(), "createOrder") {
+		t.Fatalf("POST /api/diff/compare (with SQL) missing sql_changes: can_sql=%v len=%d body=%s",
+			withSQL.CanSQL, len(withSQL.Report.SQLChanges), cmpWithSQLRec.Body.String())
+	}
+	if !strings.Contains(withSQL.Report.SummaryText, "SQL 变化") {
+		t.Fatalf("POST /api/diff/compare (with SQL) summary_text missing SQL count: %q", withSQL.Report.SummaryText)
 	}
 }

@@ -165,8 +165,10 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // filterDiffReportForCaller enforces FeatureSQLList on any Report returned to
-// a caller. When the caller lacks SQL permission, all SQL-related fields are
-// cleared on a shallow copy so the persisted Report is never mutated.
+// a caller. When the caller lacks SQL permission, all SQL-change-list fields
+// are cleared on a shallow copy so the persisted Report is never mutated.
+// Note: FeatureSQLList scopes the structured SQL change list only; file-level
+// line_diff content for callers with FeatureDiff remains unchanged.
 func (s *Server) filterDiffReportForCaller(r *http.Request, rep *diffstore.Report) (*diffstore.Report, bool) {
 	canSQL := s.canReadFeature(r, access.FeatureSQLList)
 	if rep == nil || canSQL {
@@ -181,7 +183,7 @@ func (s *Server) filterDiffReportForCaller(r *http.Request, rep *diffstore.Repor
 	cp.SQLUnscanned = nil
 	cp.SQLPartial = false
 	cp.SQLLegacy = false
-	cp.SummaryText = diffstore.CardLine("比上一版", len(cp.Added), len(cp.Modified), len(cp.Deleted), 0, false)
+	cp.SummaryText = diffstore.FormatCardSummaryWithoutSQL(len(cp.Added), len(cp.Modified), len(cp.Deleted))
 	if cp.DecompileTimedOut > 0 {
 		cp.SummaryText += fmt.Sprintf("（%d 个类反编译超时，已退回摘要比对）", cp.DecompileTimedOut)
 	}

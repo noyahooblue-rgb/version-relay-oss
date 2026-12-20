@@ -237,15 +237,24 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // sanitizeNext keeps post-login redirects strictly on this site.
-// Only a single-leading-slash relative path is accepted; //, /\, backslashes,
-// control characters, percent-encoded bypasses (%2F%2F, %5C, multi-encoded
-// forms, malformed escapes), and scheme/host URLs fall back to /browse/.
+// Only a single-leading-slash relative path is accepted; //, /\, backslashes
+// in the path, control characters, percent-encoded path bypasses (%2F%2F, %5C,
+// multi-encoded forms), malformed escapes in the raw input, and scheme/host
+// URLs fall back to /browse/. Query strings and fragments are preserved so
+// legitimate parameters (e.g. /share/?dir=a%2F%2Fb) and literal percent paths
+// (e.g. /browse/DEMO-P/50%25off/) are not falsely rejected.
 func sanitizeNext(next string) string {
 	const fallback = "/browse/"
 	if next == "" || !strings.HasPrefix(next, "/") {
 		return fallback
 	}
-	check := func(s string) bool {
+	for i := 0; i < len(next); i++ {
+		b := next[i]
+		if b < 0x20 || b == 0x7f {
+			return fallback
+		}
+	}
+	checkPathBytes := func(s string) bool {
 		if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
 			return false
 		}
@@ -255,32 +264,38 @@ func sanitizeNext(next string) string {
 				return false
 			}
 		}
-		u, err := url.Parse(s)
-		if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
-			return false
-		}
-		if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
-			return false
-		}
 		return true
 	}
-	if !check(next) {
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
 		return fallback
 	}
-	lower := strings.ToLower(next)
-	if strings.Contains(lower, "%2f%2f") || strings.Contains(lower, "%5c") {
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
 		return fallback
 	}
-	cur := next
-	for round := 0; round < 4; round++ {
+	pathPart := next
+	if idx := strings.IndexAny(next, "?#"); idx >= 0 {
+		pathPart = next[:idx]
+	}
+	if !checkPathBytes(pathPart) {
+		return fallback
+	}
+	lowerPath := strings.ToLower(pathPart)
+	if strings.Contains(lowerPath, "%2f%2f") || strings.Contains(lowerPath, "%5c") {
+		return fallback
+	}
+	cur := pathPart
+	for round := 0; round < 5; round++ {
 		dec, err := url.PathUnescape(cur)
 		if err != nil {
-			return fallback
+			// Literal '%' after decoding (e.g. 50%25off -> 50%off) cannot be
+			// decoded further; stop instead of rejecting a valid path.
+			break
 		}
 		if dec == cur {
 			break
 		}
-		if !check(dec) {
+		if !checkPathBytes(dec) {
 			return fallback
 		}
 		cur = dec
