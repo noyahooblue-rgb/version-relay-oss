@@ -6,23 +6,11 @@ package web
 // protects the version folders under it (delete / layer unseal).
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 )
-
-// seedStubRemote writes the stub's state file directly (the web
-// fixture points JFROG_STUB_STATE at a per-server temp file).
-func seedStubRemote(t *testing.T, files map[string]string) {
-	t.Helper()
-	data, _ := json.Marshal(map[string]any{"files": files, "uploads": 0})
-	if err := os.WriteFile(os.Getenv("JFROG_STUB_STATE"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestStage1cPlanAndLatestShape(t *testing.T) {
 	srv, _, _ := newM4Server(t)

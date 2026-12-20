@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"version-relay/internal/seal"
 	"version-relay/internal/users"
 )
@@ -27,24 +28,33 @@ func previewCodes(t *testing.T, body map[string]any) []string {
 	return out
 }
 
-func TestRedesignD1PreviewShowsProductionMark(t *testing.T) {
-	e := newP1aEnv(t)
-	tok := e.token("demo-bot", `"ingest","read"`)
-	y := p1aLayer + "/DEMO-G-APP_V01.1Y_B10.01"
-	e.ingest(tok, y, "a.jar", "DEMO-Y")
-	if _, _, err := e.srv.Seals().SealLayer(p1aLayer, "demo-admin"); err != nil {
+// Since 12-20 the 删除守卫 keeps one class: a layer being published.
+// The preview lists it up front (and issues no token); 已上生产 and
+// anything about JFrog no longer block (jfrog_kept_delete_test.go).
+func TestRedesignD1PreviewShowsPublishing(t *testing.T) {
+	srv, _, _ := newM4Server(t)
+	promoteTestAdmin(t, srv)
+	cookie := login(t, srv)
+	csrf := csrfFor(t, srv, cookie)
+	seedLayerSeal(t, srv, layerRelOf)
+	t.Setenv("JFROG_STUB_UPLOAD_DELAY_MS", "3000")
+	op := users.Operator{Login: "demo-admin", IP: "192.0.2.1"}
+	if _, _, err := srv.jfrog.StartOneClickPublish(op, "192.0.2.1", layerRelOf, nil); err != nil {
 		t.Fatal(err)
 	}
-	e.srv.triggerSealedLayerDiffs(p1aLayer)
-	card := waitForCardReady(t, e.srv, y)
-	if _, err := e.srv.DiffStore().SetProduction(card.SnapshotID, true, "demo-admin"); err != nil {
-		t.Fatal(err)
+	defer func() {
+		deadline := time.Now().Add(90 * time.Second)
+		for srv.jfrog.LayerPublishing(layerRelOf) && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	if !srv.jfrog.LayerPublishing(layerRelOf) {
+		t.Fatal("setup: the layer is not publishing")
 	}
-	prep := doAuthPOST(t, e.srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, y), e.ck, e.csrf)
+	prep := authedReq(t, srv, "/api/delete/prepare", strings.NewReader(fmt.Sprintf(`{"path":%q}`, versionRel)), cookie, writeHeaders(cookie, csrf))
 	body := decodeJSON(t, prep)
-	codes := strings.Join(previewCodes(t, body), ",")
-	if !strings.Contains(codes, "production") {
-		t.Fatalf("preview of a 已上生产 version must list the production blocker, got %q (%s)", codes, prep.Body.String())
+	if codes := strings.Join(previewCodes(t, body), ","); !strings.Contains(codes, "publishing") {
+		t.Fatalf("preview during publishing must list the publishing blocker, got %q (%s)", codes, prep.Body.String())
 	}
 	if body["token"] != nil {
 		t.Fatalf("a blocked preview must not issue a delete token: %s", prep.Body.String())

@@ -645,10 +645,10 @@ func (s *Server) handleUnseal(w http.ResponseWriter, r *http.Request) {
 	}
 	remoteNote := ""
 	if mode == seal.UnsealDelete && target != "" {
-		// v1.5 删除守卫 runs before the window opens: 已上生产,
-		// publishing, and the read-only JFrog 0-file recheck.
+		// 删除守卫 runs before the window opens: only a layer being
+		// published is refused; JFrog is not queried (12-20 用户规矩).
 		if lr := s.seals.LayerRecordOf(rel); lr != nil && lr.State == seal.StateSealed && lr.HasFolder(target) {
-			st, code, msg, note := s.deleteGuard(r.Context(), rel, target)
+			st, code, msg, note := s.deleteGuard(rel)
 			if st != http.StatusOK {
 				s.auditOp(ac.User, clientIP(r), "解封拒绝", rel, "删除解封 "+target+"："+msg)
 				writeCodedError(w, st, code, msg, "")
@@ -1038,7 +1038,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	folder := baseName(rel)
 	beforeState := layerStateText(s.seals.LayerRecordOf(layerRel))
 	packing := s.packingDigestOf(layerRel, folder)
-	guard, remoteNote := s.deleteGuardBlockers(r.Context(), rel)
+	guard, remoteNote := s.deleteGuardBlockers(rel)
 	blockers := append(s.versionBaseBlockers(rel), guard...)
 	if len(blockers) > 0 {
 		b := blockers[0]
