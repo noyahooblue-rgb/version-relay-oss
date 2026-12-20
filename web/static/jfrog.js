@@ -819,7 +819,7 @@
       // was produced under a manifest the unseal voided — say so;
       // a folder without one reads 「上次结果：无」.
       var lr = fs.last_result
-        ? (String(fs.last_result).indexOf("上次结果") === 0 ? fs.last_result : "上次结果：" + fs.last_result) + "（依据的清单已作废）"
+        ? fs.last_result + "（依据的清单已作废）"
         : "上次结果：无";
       facts.push("<span>" + esc(lr) + "</span>");
     } else if (fs.last_result) {
