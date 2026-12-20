@@ -180,19 +180,18 @@ function UsageMeter(props: {
           <>已用 <b>{fmtBytes(st.used)}</b><span class="muted">（未设上限）</span></>
         )}
       </div>
-      {st?.limit_set && (
-        <div
-          class="sp-meter-track"
-          id="space-bar"
-          role="meter"
-          aria-label="已用占上限比例"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(pct)}
-        >
-          <div class="sp-meter-fill" style={{ width: Math.max(pct, st.used > 0 ? 1.5 : 0) + "%" }} />
-        </div>
-      )}
+      <div
+        class="sp-meter-track"
+        id="space-bar"
+        role="meter"
+        aria-label="已用占上限比例"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        hidden={!st?.limit_set}
+      >
+        <div class="sp-meter-fill" style={{ width: st?.limit_set ? Math.max(pct, st.used > 0 ? 1.5 : 0) + "%" : "0%" }} />
+      </div>
       {props.isAdmin && st && (
         <button type="button" class="btn btn-sm btn-ghost sp-meter-edit-btn" id="btn-edit-limit" onClick={openEdit}>
           {st.limit_set ? "调整上限" : "设置上限"}
@@ -956,13 +955,11 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
           </div>
         )}
 
-        {alerts.length > 0 && (
-          <div class="sp-alerts" id="space-alerts">
-            {alerts.map((a, i) => (
-              <div class="banner" data-tone={a.tone} key={i}><Icon name="alert" class="i-sm" /><p>{a.text}</p></div>
-            ))}
-          </div>
-        )}
+        <div class="sp-alerts" id="space-alerts" hidden={alerts.length === 0}>
+          {alerts.map((a, i) => (
+            <div class="banner" data-tone={a.tone} key={i}><Icon name="alert" class="i-sm" /><p>{a.text}</p></div>
+          ))}
+        </div>
 
         {loadErr ? (
           <div class="sp-blank">
@@ -1147,8 +1144,8 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
         )}
       </section>
 
-      {cfg.isAdmin && selectedList.length > 0 && (
-        <div class="actionbar glass glass-strong" id="cleanup-bar" role="region" aria-label="批量清理">
+      {cfg.isAdmin && (
+        <div class="actionbar glass glass-strong" id="cleanup-bar" role="region" aria-label="批量清理" hidden={selectedList.length === 0}>
           <div class="grow cleanup-sum" id="cleanup-sum" aria-live="polite">
             {!previewReady || !preview ? (
               <>

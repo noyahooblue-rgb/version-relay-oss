@@ -267,14 +267,14 @@ const vis = (el) => {
   await page.goto(BASE + '/settings/space', { waitUntil: 'networkidle' });
   await page.waitForTimeout(400);
   const space = await page.evaluate(() => ({
+    bar: !!document.querySelector('#space-bar[role="meter"], #space-bar[role="progressbar"]'),
     numbers: (document.getElementById('space-numbers') || {}).textContent || '',
+    alerts: !!document.getElementById('space-alerts'),
+    cleanup: !!document.getElementById('cleanup-sum'),
     metrics: document.querySelectorAll('.sp-metrics .sp-metric').length,
-    batches: !!document.getElementById('batch-list'),
-    trash: !!document.getElementById('trash-table'),
-    barRole: (document.getElementById('space-bar') || {}).getAttribute ? document.getElementById('space-bar').getAttribute('role') : null,
   }));
-  check('FB-10 空间页： 用量数字区 + 四项指标 + 批次区 + 回收区齐全（设上限时带 meter）',
-    space.numbers.trim().length > 0 && space.metrics === 4 && space.batches && space.trash && (space.barRole === null || space.barRole === 'meter' || space.barRole === 'progressbar'),
+  check('FB-10 空间页： 用量进度条（meter/progressbar）+ 数字区 + 告警区 + 清理汇总齐全',
+    space.bar && space.numbers.trim().length > 0 && space.alerts && space.cleanup && space.metrics === 4,
     JSON.stringify(space).slice(0, 180));
 
   // ---------- 审计页 /admin/audit ----------

@@ -131,12 +131,17 @@ async function typed(page, text) {
         return c && c.rows.length === (b.layers || []).length && (b.layers || []).every(l => {
           const r = c.rows.find(x => x.rel === l.rel);
           return r && r.name === l.name && r.cap === SEAL[l.seal_state || 'unsealed'] && r.href === href(l.rel) &&
-            (r.sub.includes('个版本') || r.sub === (l.jfrog_summary ? 'JFrog：' + l.jfrog_summary : ''));
+            /^\d+ 个版本/.test(r.sub);
         });
       }), JSON.stringify(mine).slice(0, 300));
     await shot(page, 'g1-project');
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click(`.type-row[data-layer="${A}/功能版本"]`)]);
     check('B1 a type row opens that type layer\'s page', decodeURIComponent(new URL(page.url()).pathname) === '/browse/' + A + '/功能版本', page.url());
+    // Also verify JFrog status capsule on a type-layer row with active JFrog status (走查项目/B2026/功能版本).
+    await page.goto(BASE + href('走查项目'), { waitUntil: 'networkidle' });
+    await waitFor(page, () => document.querySelectorAll(`.type-row[data-layer="${FUNC_REL}"] .br-caps .cap`).length >= 2, null, 8000);
+    const jfCaps = await page.evaluate((rel) => [...document.querySelectorAll(`.type-row[data-layer="${rel}"] .br-caps .cap`)].map(c => c.textContent.trim()), FUNC_REL);
+    check('B1 type row renders JFrog status capsule alongside seal capsule', jfCaps.some(t => t.includes('已封版')) && jfCaps.some(t => t.includes('JFrog')), JSON.stringify(jfCaps));
     await page.goto(BASE + href(A), { waitUntil: 'networkidle' });
     const layersA = (mine.find(b => b.rel === A) || {}).layers || [];
     await waitFor(page, (n) => document.querySelectorAll('#br-cards .br-type .br-seal .cap').length >= n, layersA.length);
@@ -405,14 +410,9 @@ async function typed(page, text) {
       const src = kind === 'http'
         ? await page.evaluate(async (u) => (await fetch(u)).text(), filePath)
         : fs.readFileSync(filePath, 'utf8');
-      if (kind !== 'audit-src') {
-        const bad = src.split('\n').filter(l =>
-          !l.trim().startsWith('//') &&
-          !l.includes('indexOf("上次结果")') &&
-          /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l)
-        );
-        check(`static: ${label} has no Chinese message-text matching`, bad.length === 0, bad.join(' || ').slice(0, 200));
-      } else {
+      const bad = src.split('\n').filter(l => !l.trim().startsWith('//') && /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l));
+      check(`static: ${label} has no Chinese message-text matching`, bad.length === 0, bad.join(' || ').slice(0, 200));
+      if (kind === 'audit-src') {
         check('static: audit/main.tsx never assigns innerHTML or dangerouslySetInnerHTML', !/\.innerHTML\s*=|dangerouslySetInnerHTML/.test(src));
       }
     }

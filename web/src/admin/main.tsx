@@ -431,7 +431,7 @@ function AdminApp({ csrf }: { csrf: string }) {
     const bodyHtml =
       '<label class="lf">给「' +
       escHtml(display) +
-      '」设置新密码<span class="field"><input id="rp-new" type="password" class="sans" autocomplete="new-password"></span></label>' +
+      '」设置新密码<span class="field"><input id="rp-new" type="password" class="sans" autocomplete="new-password" placeholder="至少 12 位"></span></label>' +
       '<p class="msg info">重置后该账号的全部登录立即失效。</p>';
     try {
       const pw = await confirmValue<string>({
@@ -444,14 +444,14 @@ function AdminApp({ csrf }: { csrf: string }) {
           if (okBtn && inp) {
             okBtn.disabled = true;
             inp.addEventListener("input", () => {
-              okBtn.disabled = inp.value.length < 1;
+              okBtn.disabled = inp.value.length < 12;
             });
           }
         },
         onConfirm: (modal) => {
           const inp = modal.querySelector("#rp-new") as HTMLInputElement | null;
           const val = inp ? inp.value : "";
-          return val ? val : false;
+          return val.length >= 12 ? val : false;
         },
       });
       if (!pw) {

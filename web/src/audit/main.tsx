@@ -80,15 +80,6 @@ function rangeLabel(q: AuditQuery, quick: QuickRange): string {
   return a + " — " + b;
 }
 
-function resultTone(res?: string): string {
-  const s = (res || "").trim();
-  if (!s) return "";
-  if (s.includes("失败") || s.includes("拒绝") || s.includes("错误") || s.includes("不正确") || s.includes("异常")) return "danger";
-  if (s.includes("未就绪") || s.includes("中断") || s.includes("警告")) return "pending";
-  if (s.startsWith("成功") || s.startsWith("已保存") || s.startsWith("已清除")) return "sealed";
-  return "";
-}
-
 function loginHref(): string {
   return "/login?next=" + encodeURIComponent(window.location.pathname || "/admin/audit");
 }
@@ -388,7 +379,6 @@ function AuditApp({ csrf }: { csrf: string }) {
                 const ipVal = blank(e.ip);
                 const objVal = blank(e.object);
                 const whoTip = [blank(e.login), ipVal].filter(Boolean).join(" · ");
-                const rTone = resultTone(e.result);
                 return (
                   <tr class="aud-trow aud-row" key={i}>
                     <td class="aud-col-time aud-time mono-num" data-l="时间">{timeStr}</td>
@@ -400,7 +390,7 @@ function AuditApp({ csrf }: { csrf: string }) {
                     <td class="aud-col-ip mono" data-l="来源 IP">{ipVal}</td>
                     <td class="aud-col-act aud-action" data-l="动作">{blank(e.action)}</td>
                     <td class="aud-col-obj mono" data-l="对象" title={objVal || undefined}>{objVal}</td>
-                    <td class="aud-col-res" data-l="结果" data-tone={rTone}>{blank(e.result)}</td>
+                    <td class="aud-col-res" data-l="结果">{blank(e.result)}</td>
                   </tr>
                 );
               })}
