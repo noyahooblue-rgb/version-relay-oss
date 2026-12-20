@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// DeleteRemoteResult is the JFrog side of the v1.5 delete guard for
-// one version folder.
+// DeleteRemoteResult is the read-only JFrog view of one version folder
+// for the 清理旧功能版 audit line.
 type DeleteRemoteResult struct {
 	// Publishing: the layer has a publish pipeline in progress.
 	Publishing bool
@@ -20,11 +20,11 @@ type DeleteRemoteResult struct {
 	RemoteFiles int
 }
 
-// DeleteRemoteCheck reports whether a version folder may be deleted
-// as far as JFrog is concerned. A published folder is re-checked on
-// the spot with a READ-ONLY search of its target prefix; the caller
-// refuses unless that search finds 0 files. Nothing is ever written
-// to or deleted from JFrog here.
+// DeleteRemoteCheck reports, for the 清理旧功能版 audit line only, what
+// a READ-ONLY search of a published folder's target finds. No delete
+// refuses on its result (the version delete paths do not call it at
+// all since 12-20). Nothing is ever written to or deleted from JFrog
+// here.
 func (m *Manager) DeleteRemoteCheck(ctx context.Context, layerRel, folder string) (DeleteRemoteResult, error) {
 	var res DeleteRemoteResult
 	if p, ok := m.LatestPipelineForLayer(layerRel); ok && p.State == PublishStatePublishing {
@@ -66,4 +66,14 @@ func (m *Manager) DeleteRemoteCheck(ctx context.Context, layerRel, folder string
 	}
 	res.Checked = true
 	return res, nil
+}
+
+// LayerPublishing reports whether the layer's latest publish pipeline
+// is still running. It reads only the relay's own pipeline records:
+// the version delete guard never queries JFrog. A version pushed to
+// JFrog stays there for good (the relay never deletes anything on
+// JFrog); its local copy may still be deleted on the relay (12-20 用户规矩).
+func (m *Manager) LayerPublishing(layerRel string) bool {
+	p, ok := m.LatestPipelineForLayer(layerRel)
+	return ok && p.State == PublishStatePublishing
 }

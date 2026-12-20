@@ -1,44 +1,25 @@
 package web
 
 import (
-	"context"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 
 	"version-relay/internal/seal"
 )
 
-// deleteGuard is the overall design v1.5 删除守卫 for one version
-// folder, run before a delete unseal opens the window and again by
-// the version delete itself. It refuses a version that is being
-// published or carries the 已上生产 mark, and a version this relay
-// published unless a read-only search of its JFrog target finds 0
-// files right now. note is the audit text of the remote recheck.
-func (s *Server) deleteGuard(ctx context.Context, layerRel, folder string) (status int, code, msg, note string) {
-	verRel := layerRel + "/" + folder
-	if s.diffs != nil && s.diffs.ProductionFor(verRel) {
-		return http.StatusConflict, "production", "版本 " + folder + " 标了“已上生产”，须系统管理员先取消该标记再删除", ""
-	}
-	if s.jfrog == nil {
-		return http.StatusOK, "", "", "远端复检：未启用 JFrog"
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	res, err := s.jfrog.DeleteRemoteCheck(ctx, layerRel, folder)
-	switch {
-	case err != nil:
-		return http.StatusConflict, "remote_unknown", "无法确认 JFrog 上该版本是否已清空（" + s.sanitizePublic(err.Error()) + "），删除被拒绝，请稍后重试", ""
-	case res.Publishing:
+// deleteGuard is the 删除守卫 for one version folder, run before a
+// delete unseal opens the window and again by the version delete
+// itself. Since 12-20 (用户规矩) it refuses only a version whose layer
+// is being published. It never queries JFrog: a version pushed to JFrog
+// stays there for good, and its local copy on the relay may be deleted
+// whatever its type or 已上生产 mark. The upload task, op lock, seal
+// window, permission and confirmation checks run elsewhere. note is
+// the audit text.
+func (s *Server) deleteGuard(layerRel string) (status int, code, msg, note string) {
+	if s.jfrog != nil && s.jfrog.LayerPublishing(layerRel) {
 		return http.StatusConflict, "publishing", "类型层正在发布，发布结束前不能删除其中的版本", ""
-	case !res.Published:
-		return http.StatusOK, "", "", "远端复检：本站未发布过该版本，免复检"
-	case res.RemoteFiles > 0:
-		return http.StatusConflict, "remote_not_empty",
-			"该版本已发布到 JFrog，目标 " + res.Target + " 下仍有 " + strconv.Itoa(res.RemoteFiles) + " 个文件；请先由人在 JFrog 上手工删除后再试（中转站不会删除 JFrog 上的任何内容）", ""
 	}
-	return http.StatusOK, "", "", "远端复检：" + res.Target + " 下 0 个文件"
+	return http.StatusOK, "", "", "JFrog 上的内容保留（中转站不删除 JFrog）"
 }
 
 // supersedeV1SessionsFor marks the open API ingest sessions bound to a

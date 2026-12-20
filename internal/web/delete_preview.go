@@ -98,7 +98,7 @@ func deleteTypeOf(rel string, isDir bool) string {
 // and routing rules the fs delete enforces.
 //
 // Redesign v2 (D1): a version folder's list ALSO carries the 删除守卫
-// classes (已上生产, 正在发布, JFrog 上仍有文件, 远端无法确认) — the
+// class (正在发布; since 12-20 nothing about JFrog or 已上生产) — the
 // very checks handleDelete runs — so the confirmation dialog shows
 // every refusal up front and the delete never refuses something the
 // preview called deletable. handleDelete re-judges with this same
@@ -115,7 +115,7 @@ func (s *Server) deleteBlockersFor(ctx context.Context, rel string, isDir bool) 
 		// §14.4 whole-scope deletion.
 		return s.deleteBlockersList(rel)
 	case isDir && depth == 4:
-		guard, _ := s.deleteGuardBlockers(ctx, rel)
+		guard, _ := s.deleteGuardBlockers(rel)
 		return append(s.versionBaseBlockers(rel), guard...)
 	default:
 		// Plain file or deeper folder (fs delete routing).
@@ -202,15 +202,14 @@ func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePrev
 
 // deleteGuardBlockers runs the 删除守卫 (deleteguard.go) for one version
 // folder and returns its refusal as a blocker (none when it passes),
-// plus the guard's audit note of the remote recheck. The blocker code
-// is the guard's own code — production, publishing, remote_not_empty,
-// remote_unknown — the same code the delete answers.
-func (s *Server) deleteGuardBlockers(ctx context.Context, verRel string) ([]deleteBlocker, string) {
+// plus the guard's audit note. The blocker code is the guard's own
+// code (publishing), the same code the delete answers.
+func (s *Server) deleteGuardBlockers(verRel string) ([]deleteBlocker, string) {
 	layerRel, ok := seal.GoverningLayer(verRel)
 	if !ok || layerRel == "" {
 		return nil, ""
 	}
-	st, code, msg, note := s.deleteGuard(ctx, layerRel, baseName(verRel))
+	st, code, msg, note := s.deleteGuard(layerRel)
 	if st == http.StatusOK {
 		return nil, note
 	}

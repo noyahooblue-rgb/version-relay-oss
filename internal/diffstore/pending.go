@@ -199,12 +199,14 @@ func (s *Store) HasLiveSnapshot(versionRel string) bool {
 	return false
 }
 
-// ProductionFor reports whether any snapshot of the version carries
-// the 已上生产 mark (overall design v1.5 delete guard: such a version
-// cannot be deleted until a system admin cancels the mark).
+// ProductionFor reports whether a snapshot of the version that is still
+// in place carries the 已上生产 mark. Snapshots of a deleted upload
+// (source_deleted_at set) do not count, so a same-name version uploaded
+// again does not inherit the old mark; restoring the deleted version
+// clears source_deleted_at and brings the mark back.
 func (s *Store) ProductionFor(versionRel string) bool {
 	for _, m := range s.ListSnapshotsAll("", true) {
-		if m.VersionRel == versionRel && m.Production && m.LayerType == LayerFormal {
+		if m.VersionRel == versionRel && m.Production && m.LayerType == LayerFormal && m.SourceDeletedAt == 0 {
 			return true
 		}
 	}
