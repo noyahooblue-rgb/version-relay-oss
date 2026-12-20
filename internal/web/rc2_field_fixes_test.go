@@ -16,7 +16,7 @@ func TestRC2Field_JSNoUndefinedCVRSha256(t *testing.T) {
 		desc string
 	}{
 		{"../../web/static/app.js", regexp.MustCompile(`\bC\.closeAllMenus\b`), "app.js uses undefined C instead of VR"},
-		{"../../web/static/diff.js", regexp.MustCompile(`\bVR\.getJSON\b|\bwindow\.VR\b`), "diff.js uses undefined VR/window.VR instead of C/window.VRC"},
+		{"../../web/src/diff/main.tsx", regexp.MustCompile(`\bVR\.getJSON\b|\bwindow\.VR\b`), "diff main.tsx uses undefined VR/window.VR instead of C/window.VRC"},
 		{"../../web/static/jfrog.js", regexp.MustCompile(`\bVR\.(getJSON|api)\b|\bwindow\.VR\b`), "jfrog.js uses undefined VR/window.VR instead of C/window.VRC"},
 		{"../../web/static/upload.js", regexp.MustCompile(`new\s+Sha256\(`), "upload.js uses bare Sha256 instead of window.Sha256"},
 	}
@@ -80,7 +80,7 @@ func TestRC2Field_BookmarkTrailingSlashBrowseAndLatest(t *testing.T) {
 }
 
 // /settings/access must wire window.__VR_ACCESS__.csrf into VR.csrf
-// so /api/admin/access/get succeeds with 200 (not 403), and C.toast must receive
+// so /api/admin/access/get succeeds with 200 (not 403), and toast must receive
 // options objects rather than bare "ok"/"err" strings.
 func TestRC2Field_SettingsAccessCSRFAndToastOptions(t *testing.T) {
 	appJS, err := os.ReadFile("../../web/static/app.js")
@@ -90,14 +90,14 @@ func TestRC2Field_SettingsAccessCSRFAndToastOptions(t *testing.T) {
 	if !strings.Contains(string(appJS), "__VR_ACCESS__") {
 		t.Errorf("app.js VR.csrf does not read window.__VR_ACCESS__.csrf (causes /settings/access 403)")
 	}
-	badToast := regexp.MustCompile(`C\.toast\([^)]*,\s*["'](ok|err)["']\s*\)`)
-	for _, f := range []string{"../../web/static/settings-access.js", "../../web/static/pkgview.js"} {
+	badToast := regexp.MustCompile(`(?:C\.)?toast\([^)]*,\s*["'](ok|err)["']\s*\)`)
+	for _, f := range []string{"../../web/src/settings-access/main.tsx", "../../web/static/pkgview.js"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
 		}
 		if badToast.Match(b) {
-			t.Errorf("%s passes bare string ok/err to C.toast instead of options object", f)
+			t.Errorf("%s passes bare string ok/err to toast instead of options object", f)
 		}
 	}
 

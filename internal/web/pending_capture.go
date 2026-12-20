@@ -78,7 +78,7 @@ func (s *Server) trashMove(abs, rel string) (string, error) {
 		dst, merr := moveIntoTrashSession(s.trashDir, sess, abs, rel)
 		if merr != nil {
 			if errors.Is(merr, upload.ErrMoveRollbackFailed) {
-				s.trashIdx.recordReplace(sess, rel, "跨盘移入失败且未能全部移回，请人工核对", users.Operator{})
+				s.trashIdx.recordReplace(sess, rel, trashNoteMoveRollbackFailed, users.Operator{})
 			}
 			return "", merr
 		}
@@ -98,7 +98,7 @@ func (s *Server) trashMove(abs, rel string) (string, error) {
 	if err != nil {
 		s.diffs.DonePending(sess)
 		if errors.Is(err, upload.ErrMoveRollbackFailed) {
-			s.trashIdx.recordReplace(sess, rel, "跨盘移入失败且未能全部移回，请人工核对", users.Operator{})
+			s.trashIdx.recordReplace(sess, rel, trashNoteMoveRollbackFailed, users.Operator{})
 		}
 		return "", err
 	}

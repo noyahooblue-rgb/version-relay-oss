@@ -1,7 +1,7 @@
 // Authentication, sessions and write-path guards (plan §5).
 //
 // Read paths stay login-free (M1 behaviour); every write goes through
-// guardWrite: IP whitelist → session (absolute/idle expiry, IP binding,
+// guardWrite: session (absolute/idle expiry, IP binding,
 // user_version freshness) → CSRF token → same-origin check. Login is
 // rate-limited by the account store (§5.4) and always re-signs the
 // session ID (§5.2). Security-relevant events go to the operation audit
@@ -79,32 +79,21 @@ func isPureIPv6(ip string) bool {
 // ipv6OnlyMsg is the S6 refusal text for pure-IPv6 sources.
 const ipv6OnlyMsg = "当前来源是 IPv6 地址，本站登录与写操作只支持 IPv4，请用 IPv4 地址访问"
 
-// ipAllowed is the global IP gate used by login and every write
-// (0.8.5): config-file whitelist ∪ admin-page bindings, re-read from
-// the account store on each call so page edits apply without restart.
-func (s *Server) ipAllowed(ip string) bool {
-	return effectiveIPAllowed(s.cfg, s.users.List, ip)
-}
-
 // userCheck adapts the account store to session validation: a session
 // dies when its account disappears, is disabled, its immutable ID no
 // longer matches (deleted + name retired, §13.4), its user_version
 // moved on (the §13.4 kill-all changes: administrator password reset,
-// disable, role demotion, rename), or — graded invalidation (§13.4,
-// S4) — its LOGIN IP is no longer in the account's live allowed list.
-// IP-list edits do not bump user_version, so the list membership is
-// re-tested here on every request (IPAllowedFor exempts transition
-// accounts); role is likewise resolved live by guardWrite, which is
-// why promotions need no invalidation at all.
+// disable, role demotion, rename). Role is resolved live by
+// guardWrite, which is why promotions need no invalidation at all.
+// Redesign v2 (12-19): the per-account allowed-IP gate is gone, so the
+// session's login IP is no longer re-tested against a list here
+// (session.bind_ip still pins a session to its login IP).
 func (s *Server) userCheck(userID, username, sessionIP string) (int, bool) {
 	u, ok := s.users.Get(username)
 	if !ok || u.Disabled {
 		return 0, false
 	}
 	if userID != "" && u.ID != userID {
-		return 0, false
-	}
-	if sessionIP != "" && !u.IPAllowedFor(sessionIP) {
 		return 0, false
 	}
 	return u.UserVersion, true
@@ -203,11 +192,6 @@ func (s *Server) guardWrite(w http.ResponseWriter, r *http.Request) (*authContex
 		writeCodedError(w, http.StatusForbidden, "ipv6_readonly", ipv6OnlyMsg, "")
 		return nil, false
 	}
-	if !s.ipAllowed(ip) {
-		s.auditOp("-", ip, "写操作拒绝", r.URL.Path, "IP 不在白名单内")
-		writeCodedError(w, http.StatusForbidden, "ip_not_allowed", "当前 IP 不在写操作白名单内", "")
-		return nil, false
-	}
 	rec, ok := s.currentSession(r)
 	if !ok {
 		writeJSONError(w, http.StatusUnauthorized, "未登录或会话已失效，请先登录")
@@ -252,19 +236,79 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	_ = s.tmpl.ExecuteTemplate(w, "login.html", loginData{Next: sanitizeNext(r.URL.Query().Get("next"))})
 }
 
-// sanitizeNext keeps post-login redirects on this site.
+// sanitizeNext keeps post-login redirects strictly on this site.
+// Only a single-leading-slash relative path is accepted; //, /\, backslashes
+// in the path, control characters, percent-encoded path bypasses (%2F%2F, %5C,
+// multi-encoded forms), malformed escapes in the raw input, and scheme/host
+// URLs fall back to /browse/. Query strings and fragments are preserved so
+// legitimate parameters (e.g. /share/?dir=a%2F%2Fb) and literal percent paths
+// (e.g. /browse/DEMO-P/50%25off/) are not falsely rejected.
 func sanitizeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		return "/browse/"
+	const fallback = "/browse/"
+	if next == "" || !strings.HasPrefix(next, "/") {
+		return fallback
+	}
+	for i := 0; i < len(next); i++ {
+		b := next[i]
+		if b < 0x20 || b == 0x7f {
+			return fallback
+		}
+	}
+	checkPathBytes := func(s string) bool {
+		if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b < 0x20 || b == 0x7f || b == '\\' {
+				return false
+			}
+		}
+		return true
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return fallback
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return fallback
+	}
+	pathPart := next
+	if idx := strings.IndexAny(next, "?#"); idx >= 0 {
+		pathPart = next[:idx]
+	}
+	if !checkPathBytes(pathPart) {
+		return fallback
+	}
+	lowerPath := strings.ToLower(pathPart)
+	if strings.Contains(lowerPath, "%2f%2f") || strings.Contains(lowerPath, "%5c") {
+		return fallback
+	}
+	cur := pathPart
+	for round := 0; round < 5; round++ {
+		dec, err := url.PathUnescape(cur)
+		if err != nil {
+			// Literal '%' after decoding (e.g. 50%25off -> 50%off) cannot be
+			// decoded further; stop instead of rejecting a valid path.
+			break
+		}
+		if dec == cur {
+			break
+		}
+		if !checkPathBytes(dec) {
+			return fallback
+		}
+		cur = dec
 	}
 	return next
 }
 
-// unifiedLoginError is the ONE message every login failure shows
-// (§13.2): it never reveals whether the password or the source IP
-// was at fault, and it tells the user their current IP.
-func unifiedLoginError(ip string) string {
-	return fmt.Sprintf("登录名、密码或来源电脑不符。你当前的 IP 是 %s，换了电脑请联系系统管理员。", ip)
+// unifiedLoginError is the ONE message every bad-credentials login
+// failure shows (§13.2): it never reveals whether the login name
+// exists. Redesign v2: the source computer no longer matters, so the
+// message no longer mentions it.
+func unifiedLoginError() string {
+	return "登录名或密码不正确。忘记密码请联系系统管理员重置。"
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -277,17 +321,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
 		_ = s.tmpl.ExecuteTemplate(w, "login.html", loginData{Error: ipv6OnlyMsg})
-		return
-	}
-	if !s.ipAllowed(ip) {
-		// Global outer layer (§13.2: 先过全局、再过个人） — since
-		// 0.8.5 config-file whitelist ∪ admin-page bindings. The
-		// reason goes to the audit only; the page shows the same
-		// unified message as every other failure.
-		s.auditOp("-", ip, "登录拒绝", "/login", "来源 IP 不在全局白名单内")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		_ = s.tmpl.ExecuteTemplate(w, "login.html", loginData{Error: unifiedLoginError(ip)})
 		return
 	}
 	if !checkSameOrigin(r) {
@@ -369,7 +402,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			}
 			s.rejAgg.add(name, ip, reason, time.Now())
 		}
-		fail(http.StatusUnauthorized, unifiedLoginError(ip))
+		fail(http.StatusUnauthorized, unifiedLoginError())
 		return
 	}
 }

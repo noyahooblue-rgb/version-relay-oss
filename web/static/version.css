@@ -1,10 +1,8 @@
-/* ==========================================================================
-   version.css —— 版本文件夹页（第 4 级，契约 §2）专属样式
-   0.8.2 界面批次第 2 页落地；公共部分先行批从 app.css 原样移出（规则与顺序不变）。
-   只在 browse.html 的版本文件夹级加载（{{if .IsVersionDir}}），其他层级不受影响。
-   依赖 tokens.css + app.css；上传抽屉相关样式属公共部分，留在 app.css。
-   规则同 app.css：过渡只动 transform / opacity，backdrop-filter 只在 .glass 上。
-   ========================================================================== */
+/* Version folder page (level 4+, redesign v2 visual pass).
+   Follows docs/design-system.md: token-only colors, clean workspace table,
+   inline new-folder bar, right-aligned tabular sizes, quiet row actions,
+   and 390px mobile layout. */
+
 .vf-banner { margin-top: var(--sp-4); }
 .vf-banner > .spin-dot { flex: none; }
 .vf-banner p { line-height: 1.5; }
@@ -12,12 +10,34 @@
 .vf-head .vf-id { min-width: 0; }
 .vf-head h1 { overflow-wrap: anywhere; }
 .vf-head .meta .kind { height: 22px; }
-/* B-1（设计一致性批）：页底拖放提示条（与 browse.css 同规则；版本页不加载 browse.css） */
-.drop-hint { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 16px; font-size: var(--fs-13); color: var(--text-2);
-  border: 1.5px dashed color-mix(in srgb, var(--c-primary) 30%, var(--line-strong)); background: color-mix(in srgb, var(--c-primary) 4%, transparent); }
-.drop-hint .tile { width: 36px; height: 36px; border-radius: 11px; }
 .vf-msg { margin-top: var(--sp-3); }
 .vf-msg:empty { display: none; }
+
+/* Workspace card & header for #entries (overflow: visible so .popover
+   row delete confirm is never clipped or auto-closed by scroll-into-view) */
+.vf-main { overflow: visible; margin-top: var(--sp-6); }
+.vf-head-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  margin-bottom: 0; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line);
+  border-radius: var(--r-card) var(--r-card) 0 0;
+}
+.vf-head-title { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
+.vf-filter-field { height: var(--ctl-h-sm); width: 220px; padding: 0 10px; gap: 6px; flex: 0 1 220px; }
+.vf-filter-field .i { color: var(--text-2); flex: none; }
+.vf-filter-field input { font-family: var(--font-sans); font-size: var(--fs-13); }
+.vf-main .ftable { border-radius: 0 0 var(--r-card) var(--r-card); box-shadow: none; overflow: visible; }
+.ftable .frow .size, .ftable .frow .time { font-variant-numeric: tabular-nums; }
+
+/* Quiet row actions on desktop */
+@media (hover: hover) {
+  .ftable .frow .ops .btn-del { opacity: .55; transition: opacity var(--dur-micro) var(--ease-enter); }
+  .ftable .frow:hover .ops .btn-del, .ftable .frow:focus-within .ops .btn-del { opacity: 1; }
+}
+
 @media (max-width: 720px) {
   .vf-head .actions { width: 100%; }
+}
+@media (max-width: 520px) {
+  .vf-head-bar { padding: 12px 14px; }
+  .vf-filter-field { width: 100%; flex: 1 1 100%; }
 }

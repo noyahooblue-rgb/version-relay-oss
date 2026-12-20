@@ -307,24 +307,6 @@ func (m *Manager) localChecks(layerRel string) (map[string]fileCheck, bool, erro
 	return out, src == prepSrcBackfill || src == prepSrcJoined, nil
 }
 
-// folderManifest returns one folder's manifest entries as
-// folder-relative rel → sha256, from the layer's authenticated
-// total manifest.
-func (m *Manager) folderManifest(layerRel, folder string) (map[string]string, error) {
-	pairs, err := m.layerManifestPairs(layerRel)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]string{}
-	prefix := folder + "/"
-	for _, p := range pairs {
-		if strings.HasPrefix(p.Rel, prefix) {
-			out[strings.TrimPrefix(p.Rel, prefix)] = p.Hash
-		}
-	}
-	return out, nil
-}
-
 // layerManifestPairs parses the layer's total manifest after the
 // seal store's body authentication.
 func (m *Manager) layerManifestPairs(layerRel string) ([]hashman.Pair, error) {

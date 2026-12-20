@@ -143,8 +143,6 @@ func validateManifestRel(rel string) error {
 // versionNamePlaceholderMsg is the §2.3 rule 4 verbatim text.
 const versionNamePlaceholderMsg = "路径里不能再写 {版本号}：版本文件夹名会自动追加为目标路径的最后一层（例如 V1.2.0A/），请把路径写到类型层为止。"
 
-var knownPlaceholders = []string{"{批次}", "{类型}"}
-
 // scanPlaceholders validates the brace usage of a template and
 // returns the placeholder names found (without braces).
 func scanPlaceholders(tmpl string) ([]string, error) {

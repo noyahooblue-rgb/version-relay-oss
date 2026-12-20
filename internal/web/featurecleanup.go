@@ -66,6 +66,10 @@ type featureCleanupReq struct {
 // featureCleanupJournal is the crash-recovery record of one folder's
 // cleanup in progress.
 type featureCleanupJournal struct {
+	// Kind: "" for 清理旧功能版, journalKindDelete for a one-step
+	// version delete in a sealed layer (redesign v2 D7). Both share
+	// this journal and its start-up recovery.
+	Kind      string         `json:"kind,omitempty"`
 	Layer     string         `json:"layer"`
 	Folder    string         `json:"folder"`
 	WasSealed bool           `json:"was_sealed"`
@@ -379,7 +383,7 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 		// instead of resealing over a half-moved folder.
 		if errors.Is(err, upload.ErrMoveRollbackFailed) {
 			if session != "" {
-				s.trashIdx.recordReplace(session, verRel, "跨盘移入失败且未能全部移回，请人工核对", op)
+				s.trashIdx.recordReplace(session, verRel, trashNoteMoveRollbackFailed, op)
 			}
 			var abnormalErr error
 			if wasSealed {
@@ -408,7 +412,7 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 		} else {
 			// rc6 B5 P2-1 & P2-2: restore failed -> keep registered in trashIdx
 			// and stop the layer in abnormal ("需要处理") instead of resealing.
-			s.trashIdx.recordReplace(session, verRel, "重封失败且未能移回原位，请人工核对", op)
+			s.trashIdx.recordReplace(session, verRel, trashNoteResealRollbackFailed, op)
 			if wasSealed {
 				r2 = s.seals.MarkAbnormal(layer, "清理旧功能版重封失败且版本未能移回原位，需要人工处理")
 			}
@@ -456,6 +460,11 @@ func (s *Server) resealAfterCleanup(layer string, op users.Operator, wasSealed b
 	_, _, err := s.seals.SealLayerBy(layer, op, nil)
 	if err == nil {
 		s.warmSealedLayerPkgIndexes(layer)
+	}
+	if errors.Is(err, seal.ErrNoVersionFolders) {
+		// The last version left (redesign v2 batch 4 review P1-1):
+		// nothing to reseal, the layer goes back to plain unsealed.
+		return s.seals.ReleaseEmptyAfterDelete(layer, op)
 	}
 	return err
 }
@@ -550,7 +559,11 @@ func (s *Server) recoverFeatureCleanups() {
 				where = "回收区 " + j.Session
 				if _, ok := s.trashIdx.lookup(j.Session); !ok {
 					// Killed between the move and the booking: book it now.
-					s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+					if j.Kind == journalKindDelete {
+						s.afterVersionTrashed(j.Session, verRel, j.Size, j.Op)
+					} else {
+						s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+					}
 					where += "（已补记回收区、空间占用）"
 				}
 			} else if !subtreeHasRegularFile(sessDir) {
@@ -563,16 +576,18 @@ func (s *Server) recoverFeatureCleanups() {
 		if j.WasSealed && lr != nil && lr.Guard != nil && lr.Guard.Mode == seal.UnsealDelete && lr.Guard.Target == j.Folder {
 			if lr.State == seal.StateAbnormal {
 				detail += "；类型层处于“需要处理”，须系统管理员核对后清除"
-			} else if _, _, serr := s.seals.SealLayerBy(j.Layer, users.Operator{Login: "system"}, nil); serr != nil {
+			} else if serr := s.resealAfterCleanup(j.Layer, users.Operator{Login: "system"}, true); serr != nil {
 				detail += "；重封失败：" + s.sanitizePublic(serr.Error()) + "，须系统管理员处理"
-			} else {
+			} else if now := s.seals.LayerRecordOf(j.Layer); now != nil && now.State == seal.StateSealed {
 				detail += "；类型层已重封"
+			} else {
+				detail += "；本层已无版本，回到未封版"
 			}
 		} else {
 			detail += "；类型层状态 " + layerStateText(lr) + "，无需重封"
 		}
 		_ = os.Remove(p)
-		s.auditOp("system", "-", "清理旧功能版", verRel, detail)
+		s.auditOp("system", "-", j.auditAction(), verRel, detail)
 	}
 }
 
@@ -582,7 +597,8 @@ func (s *Server) recoverFeatureCleanups() {
 func (s *Server) purgeFeatureCleanupTrash(now time.Time) int {
 	s.trashMu.Lock()
 	removed := upload.CleanupTrashSessionsSkip(s.trashDir, featureCleanupRetentionDays, now, func(name string) bool {
-		return !isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
+		return !isFeatureCleanupSession(name) || s.trashIdx.needsReview(name) ||
+			(s.diffs != nil && s.diffs.PendingBusy(name))
 	})
 	s.trashMu.Unlock()
 	for _, name := range removed {

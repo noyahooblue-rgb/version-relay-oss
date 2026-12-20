@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 	"testing"
+	"time"
 )
 
 func b7Content(n int) []byte {

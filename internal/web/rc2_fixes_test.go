@@ -20,13 +20,13 @@ func TestRC2_B1_SiteWideDropdownMenusMutuallyExclusive(t *testing.T) {
 		t.Fatal("app.js .menu-wrap click handler must call closeAllMenus(menu) before toggling")
 	}
 
-	adminBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "static", "admin.js"))
+	adminBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "admin", "main.tsx"))
 	if err != nil {
-		t.Fatalf("read admin.js: %v", err)
+		t.Fatalf("read web/src/admin/main.tsx: %v", err)
 	}
 	adminJS := string(adminBytes)
-	if !strings.Contains(adminJS, "C.closeAllMenus") {
-		t.Fatal("admin.js row menu closeMenus must delegate to C.closeAllMenus so topbar #user-menu closes too")
+	if !strings.Contains(adminJS, "vrc().closeAllMenus?.()") {
+		t.Fatal("admin main.tsx row menu toggle must call vrc().closeAllMenus so topbar #user-menu closes too")
 	}
 }
 

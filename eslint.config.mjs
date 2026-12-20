@@ -1,5 +1,5 @@
 // G-E: frontend static gate. Catches ReferenceError-class bugs (rc2: C/VR undefined).
-export default [{
+export default [{ ignores: ["web/static/dist/**"] }, {
   files: ["web/static/**/*.js"],
   languageOptions: { ecmaVersion: 2022, sourceType: "script",
     globals: { window:"readonly", document:"readonly", console:"readonly", fetch:"readonly",

@@ -238,6 +238,9 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/share/mkdir", permUser, s.handleShareMkdir)
 	reg.handle("POST", "/api/share/delete", permUser, s.handleShareDelete)
 	reg.handle("POST", "/api/share/quota", permAdmin, s.handleShareQuota)
+	// Redesign v2 D2: share trash (delete/replace go here first; restorable).
+	reg.handle("POST", "/api/share/trash/list", permUser, s.handleShareTrashList)
+	reg.handle("POST", "/api/share/trash/restore", permUser, s.handleShareTrashRestore)
 
 	// M2.5 (plan-0.8.0 §13.6): the 「版本管理员」 admin API — every
 	// endpoint is sysadmin-only, enforced server-side (§13.5.1).
@@ -248,7 +251,6 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	reg.handle("POST", "/api/admin/users/set-disabled", permAdmin, s.handleAdminUsersSetDisabled)
 	reg.handle("POST", "/api/admin/users/unlock", permAdmin, s.handleAdminUsersUnlock)
 	reg.handle("POST", "/api/admin/users/delete", permAdmin, s.handleAdminUsersDelete)
-	reg.handle("POST", "/api/admin/users/rejected-logins", permAdmin, s.handleAdminUsersRejectedLogins)
 	// 0.8.2 F5: read-only audit-log viewer (sysadmin only).
 	reg.handle("POST", "/api/admin/audit/list", permAdmin, s.handleAdminAuditList)
 

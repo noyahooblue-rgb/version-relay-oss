@@ -46,6 +46,7 @@ import (
 	"version-relay/internal/config"
 	"version-relay/internal/diffstore"
 	"version-relay/internal/filemeta"
+	"version-relay/internal/fsopen"
 	"version-relay/internal/hashcache"
 	"version-relay/internal/hashman"
 	"version-relay/internal/instancelock"
@@ -621,6 +622,10 @@ func (s *Server) cleanupLoop() {
 			if n := s.purgeTrashRetention(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期回收项", n))
 			}
+			// Redesign v2 D2: share trash, indexed items only.
+			if n := s.purgeShareTrash(now); n > 0 {
+				s.auditOp("-", "-", "共享区回收区清理", "", fmt.Sprintf("物理删除 %d 个过期回收项", n))
+			}
 			// rc6 B2: cleaned 功能版本 stay 7 days, not the configured value.
 			if n := s.purgeFeatureCleanupTrash(now); n > 0 {
 				s.auditOp("-", "-", "回收区清理", s.trashDir, fmt.Sprintf("物理删除 %d 个过期的旧功能版清理项（保留 %d 天）", n, featureCleanupRetentionDays))
@@ -663,7 +668,8 @@ func (s *Server) purgeTrashRetention(now time.Time) int {
 	removed := upload.CleanupTrashSessionsSkip(s.trashDir, s.cfg.Storage.TrashRetentionDays, now, func(name string) bool {
 		// rc6 B2: 清理旧功能版 items keep their own fixed 7 days
 		// (purgeFeatureCleanupTrash), whatever this setting is.
-		return isFeatureCleanupSession(name) || (s.diffs != nil && s.diffs.PendingBusy(name))
+		return isFeatureCleanupSession(name) || s.trashIdx.needsReview(name) ||
+			(s.diffs != nil && s.diffs.PendingBusy(name))
 	})
 	s.trashMu.Unlock()
 	for _, name := range removed {
@@ -989,7 +995,6 @@ type browseData struct {
 	SpaceHintWarn bool
 	// F8 top-bar capsule count (0.8.2 UI g2 CR-D): copied from
 	// pageChrome like the other top-bar fields above.
-	TransitionCount  int
 	PkgBrowseEnabled bool
 	DiffEnabled      bool
 	DiffCompare      bool // rc6 B1: DiffEnabled and not a 功能版本 layer
@@ -1152,7 +1157,6 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		data.MyIP = ch.MyIP
 		data.SpaceHint = ch.SpaceHint
 		data.SpaceHintWarn = ch.SpaceHintWarn
-		data.TransitionCount = ch.TransitionCount
 	}
 	data.PkgBrowseEnabled = s.accessPolicy.FeatureEnabled(access.FeaturePkgBrowse)
 	data.DiffEnabled = s.canReadFeature(r, access.FeatureDiff)
@@ -1439,7 +1443,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, rel string) {
 		return
 	}
 	defer s.releaseSlot()
-	f, err := os.Open(abs)
+	f, err := fsopen.Open(abs)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -1650,7 +1654,7 @@ func (r *zipSrcReader) Read(p []byte) (int, error) {
 // zipEntryOpen opens one file entry while streaming a zip. It is a
 // package-level seam so tests can inject an os.Open failure mid-stream
 // (T15); production code always gets os.Open.
-var zipEntryOpen = os.Open
+var zipEntryOpen = fsopen.Open
 
 // handleManifest serves the sha256sum-compatible manifest for a directory
 // (§3.3). For a sealed version directory it serves the stored manifest

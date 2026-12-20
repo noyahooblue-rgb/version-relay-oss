@@ -164,6 +164,32 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+// filterDiffReportForCaller enforces FeatureSQLList on any Report returned to
+// a caller. When the caller lacks SQL permission, all SQL-change-list fields
+// are cleared on a shallow copy so the persisted Report is never mutated.
+// Note: FeatureSQLList scopes the structured SQL change list only; file-level
+// line_diff content for callers with FeatureDiff remains unchanged.
+func (s *Server) filterDiffReportForCaller(r *http.Request, rep *diffstore.Report) (*diffstore.Report, bool) {
+	canSQL := s.canReadFeature(r, access.FeatureSQLList)
+	if rep == nil || canSQL {
+		return rep, canSQL
+	}
+	cp := *rep
+	cp.SQLChanges = nil
+	cp.SQLGroups = nil
+	cp.SQLDDLChanges = nil
+	cp.SQLModules = nil
+	cp.SQLUnparsable = nil
+	cp.SQLUnscanned = nil
+	cp.SQLPartial = false
+	cp.SQLLegacy = false
+	cp.SummaryText = diffstore.FormatCardSummaryWithoutSQL(len(cp.Added), len(cp.Modified), len(cp.Deleted))
+	if cp.DecompileTimedOut > 0 {
+		cp.SummaryText += fmt.Sprintf("（%d 个类反编译超时，已退回摘要比对）", cp.DecompileTimedOut)
+	}
+	return &cp, false
+}
+
 // handleDiffReportAPI serves GET /api/diff/report?id=<reportID>.
 func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
@@ -179,12 +205,7 @@ func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
 		return
 	}
-	canSQL := s.canReadFeature(r, access.FeatureSQLList)
-	if !canSQL {
-		cp := *rep
-		cp.SQLChanges, cp.SQLGroups, cp.SQLDDLChanges, cp.SQLModules, cp.SQLUnparsable, cp.SQLUnscanned = nil, nil, nil, nil, nil, nil
-		rep = &cp
-	}
+	rep, canSQL := s.filterDiffReportForCaller(r, rep)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report":  rep,
 		"can_sql": canSQL,
@@ -342,8 +363,10 @@ func (s *Server) handleDiffCompare(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditOp(ac.User, clientIP(r), "手动比对", rep.NewSnapshot.VersionName,
 		fmt.Sprintf("基准=%s 报告=%s", rep.OldSnapshot.VersionName, rep.ID))
+	rep, canSQL := s.filterDiffReportForCaller(r, rep)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report_id": rep.ID,
+		"can_sql":   canSQL,
 		"report":    rep,
 	})
 }
@@ -421,9 +444,11 @@ func (s *Server) handleDiffBaseline(w http.ResponseWriter, r *http.Request) {
 		_ = s.diffs.SetCardSummary(cs)
 	}
 	s.auditOp(ac.User, clientIP(r), "设置比对基线", req.ChainKey, "baseline="+req.BaselineID)
+	rep, canSQL := s.filterDiffReportForCaller(r, rep)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"report": rep,
+		"ok":      true,
+		"can_sql": canSQL,
+		"report":  rep,
 	})
 }
 

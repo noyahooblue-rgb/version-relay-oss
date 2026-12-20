@@ -26,9 +26,6 @@ func TestAddLoginAndNoPlaintext(t *testing.T) {
 		t.Fatal(err)
 	}
 	// §13.2: an account needs its login source IP bound first.
-	if _, err := s.SetAllowedIPs("alice", []IPBinding{{Value: "198.18.0.1"}}); err != nil {
-		t.Fatal(err)
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -90,9 +87,6 @@ func TestLockUnlockAndJointDimension(t *testing.T) {
 	if err := s.Add("erin", testPW, 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetAllowedIPs("erin", []IPBinding{{Value: "198.18.0.9"}, {Value: "198.18.0.10"}}); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	const ipA, ipB = "198.18.0.9", "198.18.0.10"
 	for i := 0; i < 3; i++ {
@@ -132,9 +126,6 @@ func TestAccountDelayDimension(t *testing.T) {
 	if err := s.Add("frank", testPW, 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetAllowedIPs("frank", []IPBinding{{Value: "198.18.1.0/24"}}); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	if d := s.LoginDelay("frank", now); d != 0 {
 		t.Fatalf("initial delay = %v", d)
@@ -162,9 +153,6 @@ func TestAccountDelayDimension(t *testing.T) {
 func TestVersionBumpsAndReload(t *testing.T) {
 	s, path := openTemp(t)
 	if err := s.Add("gina", testPW, 10); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SetAllowedIPs("gina", []IPBinding{{Value: "198.18.0.1"}}); err != nil {
 		t.Fatal(err)
 	}
 	u1, _ := s.Get("gina")

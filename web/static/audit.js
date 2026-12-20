@@ -1,3 +1,7 @@
+// DEPRECATED (redesign v2): no longer loaded by any page; /admin/audit now
+// runs web/static/dist/audit.js built from web/src/audit. Kept temporarily
+// for compatibility with any static tests reading web/static/audit.js.
+
 // audit.js — 审计日志 page (contract §8; 0.8.2 UI batch, group 1).
 //
 // Read-only viewer over ONE data interface:

@@ -36,7 +36,6 @@ import (
 	"time"
 
 	"version-relay/internal/config"
-	"version-relay/internal/users"
 )
 
 const (
@@ -113,9 +112,6 @@ download:
 	}
 	t.Cleanup(srv.Close)
 	if err := srv.Users().Add(m2User, m2Pass, cfg.Login.PasswordMinLength); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.Users().SetAllowedIPs(m2User, []users.IPBinding{{Value: "192.0.2.1"}}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler())

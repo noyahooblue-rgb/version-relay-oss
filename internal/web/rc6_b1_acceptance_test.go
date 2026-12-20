@@ -99,14 +99,18 @@ func TestRC6B1AcceptStaticGuards(t *testing.T) {
 	if n := strings.Count(up, ", true)"); n != 1 {
 		t.Errorf("upload.js progress resets = %d, want exactly the retry one", n)
 	}
-	diff := rc6Static(t, "diff.js")
+	diffBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "diff", "main.tsx"))
+	if err != nil {
+		t.Fatalf("read web/src/diff/main.tsx: %v", err)
+	}
+	diff := string(diffBytes)
 	for _, want := range []string{
-		"o.disabled = !!(ref && s && (s.id === ref.id || subOf(s) !== subOf(ref)))", // other sub-versions greyed
-		"cmpBtn.disabled = !selOld.value || !selNew.value",
+		"s.id === selectedNewSnap.id || subKeyOf(s) !== subKeyOf(selectedNewSnap)", // other sub-versions greyed
+		"disabled={comparing || !oldSnapId || !newSnapId}",
 		"diff-line-switch", // two-conclusion switch on the report page
 	} {
 		if !strings.Contains(diff, want) {
-			t.Errorf("diff.js lacks %q", want)
+			t.Errorf("web/src/diff/main.tsx lacks %q", want)
 		}
 	}
 	jf := rc6Static(t, "jfrog.js")

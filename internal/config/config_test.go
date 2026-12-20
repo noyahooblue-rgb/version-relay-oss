@@ -89,34 +89,25 @@ func TestNoWarningWithoutDeprecatedKey(t *testing.T) {
 	}
 }
 
-// S6 登记项：upload.ip_whitelist 残留 IPv6 条目（单 IP 与网段）
-// 启动时打警告并忽略，IPv4 条目与 IPv4 映射地址照常生效。
-func TestIPWhitelistIPv6WarnsAndIgnored(t *testing.T) {
-	path := writeConfig(t, "upload:\n  ip_whitelist:\n    - \"192.0.2.0/24\"\n    - \"2001:db8::1\"\n    - \"fd00::/8\"\n    - \"::ffff:192.0.2.5\"\n")
-	var cfg *Config
+// Redesign v2 (12-19): upload.ip_whitelist is retired. Any value —
+// IPv4, IPv6 or even malformed — still loads; a non-empty list prints
+// one deprecation notice, an empty one prints nothing.
+func TestIPWhitelistRetiredStillLoadsWithNotice(t *testing.T) {
+	path := writeConfig(t, "upload:\n  ip_whitelist:\n    - \"192.0.2.0/24\"\n    - \"2001:db8::1\"\n    - \"not-an-ip\"\n")
 	var err error
 	out := captureStdout(t, func() {
-		cfg, err = Load(path, true)
+		_, err = Load(path, true)
 	})
 	if err != nil {
-		t.Fatalf("Load with IPv6 whitelist entries must not fail: %v", err)
+		t.Fatalf("Load with retired ip_whitelist must not fail: %v", err)
 	}
-	if len(cfg.Upload.WhitelistNets) != 2 {
-		t.Fatalf("WhitelistNets = %d entries, want 2 (IPv4 /24 + mapped /32)", len(cfg.Upload.WhitelistNets))
-	}
-	for _, want := range []string{"2001:db8::1", "fd00::/8"} {
-		if !strings.Contains(out, want) || !strings.Contains(out, "已忽略") {
-			t.Fatalf("expected startup warning naming %s, got %q", want, out)
-		}
-	}
-	if strings.Contains(out, "192.0.2.0/24") {
-		t.Fatalf("IPv4 entry must not be warned about: %q", out)
+	if !strings.Contains(out, "ip_whitelist 已废弃") {
+		t.Fatalf("expected one deprecation notice, got %q", out)
 	}
 }
 
-// 无 IPv6 条目时不打印该警告。
-func TestIPWhitelistNoIPv6NoWarning(t *testing.T) {
-	path := writeConfig(t, "upload:\n  ip_whitelist:\n    - \"192.0.2.0/24\"\n")
+func TestIPWhitelistEmptyNoNotice(t *testing.T) {
+	path := writeConfig(t, "upload:\n  ip_whitelist: []\n")
 	var err error
 	out := captureStdout(t, func() {
 		_, err = Load(path, true)
@@ -124,7 +115,7 @@ func TestIPWhitelistNoIPv6NoWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if strings.Contains(out, "IPv6") {
-		t.Fatalf("unexpected IPv6 warning: %q", out)
+	if strings.Contains(out, "已废弃") {
+		t.Fatalf("unexpected deprecation notice: %q", out)
 	}
 }

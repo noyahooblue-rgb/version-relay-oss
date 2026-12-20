@@ -6,8 +6,6 @@ package jfrog
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -30,65 +28,6 @@ type customFixture struct {
 	dataDir  string
 	stateEnv string
 	repo     string
-}
-
-// buildCustomFixture seals every given version rel with the given
-// files, optionally pre-writing a targets file through a TargetStore
-// (the stage-1d settings write path is not built yet, so tests write
-// settings through the store directly, per the stage brief).
-func buildCustomFixture(t *testing.T, versions map[string]map[string]string, targets *Targets) *customFixture {
-	t.Helper()
-	stateFile := stubEnv(t)
-	root := t.TempDir()
-	st, err := store.New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dataDir := t.TempDir()
-	seals, err := seal.New(filepath.Join(dataDir, "seals"), st, "SHA256SUMS.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, files := range versions {
-		verAbs := filepath.Join(root, filepath.FromSlash(rel))
-		for frel, content := range files {
-			p := filepath.Join(verAbs, filepath.FromSlash(frel))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, _, err := seals.Seal(rel, "tester"); err != nil {
-			t.Fatalf("seal %s: %v", rel, err)
-		}
-	}
-	if targets != nil {
-		ts := NewTargetStore(dataDir, "vr-test-repo")
-		cur, err := ts.Get()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := ts.Save(*targets, cur.Revision, "tester", "test"); err != nil {
-			t.Fatalf("save targets: %v", err)
-		}
-	}
-	cli := &Client{Path: buildStub(t), HomeDir: t.TempDir()}
-	mgr, err := Open(filepath.Join(dataDir, "jfrog-tasks"), cli, seals, st, "vr-test-repo", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mgr.UploadBackoff = time.Millisecond
-	if chk := mgr.CheckNow(context.Background()); !chk.Available {
-		t.Fatalf("stub self-check not available: %+v", chk)
-	}
-	return &customFixture{mgr: mgr, seals: seals, st: st, root: root, dataDir: dataDir, stateEnv: stateFile, repo: "vr-test-repo"}
-}
-
-func sha256hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 // ---------- T1 ----------

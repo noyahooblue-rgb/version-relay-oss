@@ -222,9 +222,6 @@ func TestV082SealStatusReadableByOtherAccount(t *testing.T) {
 	// A fresh account needs an IP binding before it can log in
 	// (§13.3); the /24 covers the test client IP and may legally
 	// overlap uploader1's single-IP binding (b1 pattern).
-	if _, err := srv.Users().SetAllowedIPs(watcher, []users.IPBinding{{Value: "192.0.2.0/24"}}); err != nil {
-		t.Fatal(err)
-	}
 	cookie := login(t, srv)
 	csrf := csrfFor(t, srv, cookie)
 	started := sealPost(t, srv, "/api/seal", fmt.Sprintf(`{"path":%q}`, layerRelOf), cookie, csrf)

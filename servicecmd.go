@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // ServiceName is the fixed Windows service name (§8.4).
@@ -66,15 +65,6 @@ func parseSvcFlags(cmd string, args []string, install bool) (svcOptions, int, bo
 	return o, 0, true
 }
 
-// bareAccount strips a leading ".\" (local machine) or "DOMAIN\"
-// prefix, leaving the plain account name used by NetUserAdd / icacls.
-func bareAccount(account string) string {
-	if i := strings.LastIndex(account, `\`); i >= 0 {
-		return account[i+1:]
-	}
-	return account
-}
-
 // existingAccountGate decides whether install-service may proceed
 // when the service account ALREADY exists (M5 review,
 // disposition D1). sc.exe create does not verify the password it is
@@ -98,15 +88,6 @@ func existingAccountGate(account string, verify func() (bool, error)) (block str
 	default:
 		return "", ""
 	}
-}
-
-// localForm returns the account in the ".\name" form sc.exe expects
-// for a local account (a DOMAIN\name input is passed through).
-func localForm(account string) string {
-	if strings.Contains(account, `\`) {
-		return account
-	}
-	return `.\` + account
 }
 
 func cmdInstallService(args []string) int {

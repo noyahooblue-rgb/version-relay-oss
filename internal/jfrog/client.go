@@ -25,12 +25,12 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"time"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Client invokes one resolved jfrog executable.

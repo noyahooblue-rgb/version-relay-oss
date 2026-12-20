@@ -18,11 +18,7 @@ import (
 
 var (
 	killOnCloseJobOnce sync.Once
-	// killOnCloseJob is deliberately never closed: the handle must
-	// outlive every child process. The OS closes it when this
-	// process exits — which is exactly the trigger we want.
-	killOnCloseJob    windows.Handle
-	killOnCloseJobErr error
+	killOnCloseJobErr  error
 )
 
 // ensureKillOnCloseJob places THIS process in a Windows job object
@@ -66,7 +62,11 @@ func ensureKillOnCloseJob() error {
 			killOnCloseJobErr = fmt.Errorf("AssignProcessToJobObject: %w", err)
 			return
 		}
-		killOnCloseJob = job
+		// The job handle is deliberately never closed: it must outlive
+		// every child process. The OS closes it when this process
+		// exits, which is exactly the trigger we want. A Windows handle
+		// is a plain integer, so dropping the Go variable does not
+		// close it.
 	})
 	return killOnCloseJobErr
 }

@@ -157,7 +157,6 @@ fi
 printf '%s\n' "$VR_ADMIN_PASS" | "$WORK/version-relay" useradd -config "$CFG_PATH" --password-stdin "$VR_ADMIN_USER"
 "$WORK/version-relay" user name -config "$CFG_PATH" "$VR_ADMIN_USER" "E2E管理员"
 "$WORK/version-relay" user role -config "$CFG_PATH" "$VR_ADMIN_USER" admin
-"$WORK/version-relay" user ip add -config "$CFG_PATH" "$VR_ADMIN_USER" "${VR_HOST_IP}"
 "$WORK/version-relay" jfrog-ping -config "$CFG_PATH" | tee "$OUT_DIR/jfrog-ping.txt"
 
 say "=== Step 6: Start VersionRelay and run full E2E chain ==="

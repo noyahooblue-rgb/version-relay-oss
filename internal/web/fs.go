@@ -201,7 +201,7 @@ func (s *Server) handleFSDeletePrepare(w http.ResponseWriter, r *http.Request) {
 	}
 	// S5-2: the unified delete preview rides
 	// alongside the legacy fields — blockers included.
-	preview, perr := s.buildDeletePreview(rel)
+	preview, perr := s.buildDeletePreview(r.Context(), rel)
 	if perr != nil {
 		writeStoreErrJSON(w, perr)
 		return
@@ -260,6 +260,14 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "版本文件夹请使用版本删除流程（两步确认）")
 		return
 	}
+	// Redesign v2 batch 4 review P1-2: hold an op over the item for
+	// the whole delete, so no seal / unseal / one-step delete over its
+	// layer can run in between (and none can start while it moves).
+	releaseOp, ok := s.beginLayerOp(w, rel, "删除")
+	if !ok {
+		return
+	}
+	defer releaseOp()
 	if s.refuseIfLayerFrozen(w, r, ac, rel, "删除") {
 		return
 	}

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"version-relay/internal/apitoken"
+	"version-relay/internal/fsopen"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/seal"
 	"version-relay/internal/space"
@@ -174,7 +175,7 @@ func cleanV1RelPath(p string) (string, bool) {
 }
 
 func fileSHA256(abs string) (string, int64, error) {
-	f, err := os.Open(abs)
+	f, err := fsopen.Open(abs)
 	if err != nil {
 		return "", 0, err
 	}

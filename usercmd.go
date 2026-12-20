@@ -151,7 +151,7 @@ func cmdUserAdd(args []string) int {
 		return 1
 	}
 	fmt.Printf("用户 %s 已创建（版本管理员，姓名暂同登录名）\n", pos[0])
-	fmt.Printf("提示: 该账号尚未绑定允许 IP，暂时不能登录；请用 user ip add %s <IP> 绑定，并按需用 user name / user role 设置姓名与角色\n", pos[0])
+	fmt.Printf("提示: 账号现在就能登录；按需用 user name / user role 设置姓名与角色\n")
 	return 0
 }
 
@@ -224,14 +224,11 @@ func cmdUserSimple(cmd string, args []string) int {
 // The local command line is the ONLY emergency surface (§13.7: the
 // web offers no bypass, not even from 127.0.0.1). These commands
 // manage what the web admin page cannot fix when nobody can log in:
-// IP bindings, roles, names, locks, disables.
+// roles, names, locks, disables.
 
 func userUsage() {
 	fmt.Fprintln(os.Stderr, `用法: version-relay user <子命令> [参数]
-  user list                                   列出账号（姓名/角色/状态/允许 IP/最近登录）
-  user ip list <登录名>                       查看某账号的允许 IP
-  user ip add [-note <备注>] <登录名> <IP或网段>   给账号绑定一个允许 IP
-  user ip remove <登录名> <IP或网段>           解绑一个允许 IP（删到空账号将不能登录，不会回到过渡态）
+  user list                                   列出账号（姓名/角色/状态/最近登录）
   user role <登录名> <admin|manager>          改角色（admin=系统管理员，manager=版本管理员）
   user name <登录名> <姓名>                    改姓名（其会话随之失效）
   user unlock <登录名>                         解除登录失败锁定
@@ -273,95 +270,16 @@ func openUserCLI(cfgPath string) (*cliContext, int) {
 	return ctx, 0
 }
 
+// ipRestrictionRemovedMsg answers the retired `user ip …` commands.
+const ipRestrictionRemovedMsg = "账号 IP 限制已取消，不需要再绑定 IP；本命令不做任何改动。"
+
+// cmdUserIP is kept only so old operator scripts that still call
+// `user ip list|add|remove` do not fail: since redesign v2 (12-19) the
+// per-account IP restriction is gone, so it changes nothing.
 func cmdUserIP(args []string) int {
-	if len(args) < 1 {
-		userUsage()
-		return 2
-	}
-	sub := args[0]
-	rest := args[1:]
-	// [-config path] and (for add) [-note text] precede positionals.
-	cfgPath, note := "", ""
-	var pos []string
-	for i := 0; i < len(rest); i++ {
-		switch rest[i] {
-		case "-config", "--config":
-			if i+1 >= len(rest) {
-				fmt.Fprintln(os.Stderr, "-config 需要一个路径参数")
-				return 2
-			}
-			cfgPath = rest[i+1]
-			i++
-		case "-note", "--note":
-			if i+1 >= len(rest) {
-				fmt.Fprintln(os.Stderr, "-note 需要一个备注参数")
-				return 2
-			}
-			note = rest[i+1]
-			i++
-		default:
-			pos = append(pos, rest[i])
-		}
-	}
-	need := map[string]int{"list": 1, "add": 2, "remove": 2}[sub]
-	if need == 0 || len(pos) != need {
-		fmt.Fprintf(os.Stderr, "用法: version-relay user ip %s [-config <路径>] <登录名> [<IP或网段>]\n", sub)
-		return 2
-	}
-	ctx, code := openUserCLI(cfgPath)
-	if ctx == nil {
-		return code
-	}
-	defer ctx.close()
-	login := pos[0]
-	switch sub {
-	case "list":
-		u, ok := ctx.users.Get(login)
-		if !ok {
-			fmt.Fprintf(os.Stderr, "账号不存在: %s\n", login)
-			return 1
-		}
-		if u.Transition {
-			fmt.Printf("%s: 不限（过渡）— 尚未保存具体 IP\n", login)
-		}
-		if len(u.AllowedIPs) == 0 && !u.Transition {
-			fmt.Printf("%s: 未配置 IP（不能登录）\n", login)
-			return 0
-		}
-		for _, b := range u.AllowedIPs {
-			if b.Note != "" {
-				fmt.Printf("%s\t%s\n", b.Value, b.Note)
-			} else {
-				fmt.Println(b.Value)
-			}
-		}
-		return 0
-	case "add":
-		warnings, err := ctx.users.AddIP(login, users.IPBinding{Value: pos[1], Note: note})
-		ctx.log("user ip add", login+" "+pos[1], err)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "绑定失败: %v\n", err)
-			return 1
-		}
-		for _, w := range warnings {
-			fmt.Println("⚠ " + w)
-		}
-		fmt.Printf("已给 %s 绑定 %s\n", login, pos[1])
-		return 0
-	case "remove":
-		last, err := ctx.users.RemoveIP(login, pos[1])
-		ctx.log("user ip remove", login+" "+pos[1], err)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "解绑失败: %v\n", err)
-			return 1
-		}
-		fmt.Printf("已解绑 %s 的 %s\n", login, pos[1])
-		if last {
-			fmt.Println("⚠ 警告: 这是该账号最后一个允许 IP，账号现为「未配置 IP」状态、不能登录（不会回到过渡态）")
-		}
-		return 0
-	}
-	return 2
+	_ = args
+	fmt.Println(ipRestrictionRemovedMsg)
+	return 0
 }
 
 func cmdUserRole(args []string) int {
@@ -475,26 +393,12 @@ func cmdUserListRich(args []string) int {
 	}
 	now := time.Now()
 	for _, u := range list {
-		ips := "未配置 IP"
-		if u.Transition {
-			ips = "不限（过渡）"
-		} else if len(u.AllowedIPs) > 0 {
-			parts := make([]string, 0, len(u.AllowedIPs))
-			for _, b := range u.AllowedIPs {
-				if b.Note != "" {
-					parts = append(parts, b.Value+"("+b.Note+")")
-				} else {
-					parts = append(parts, b.Value)
-				}
-			}
-			ips = strings.Join(parts, ", ")
-		}
 		last := "-"
 		if !u.LastLoginAt.IsZero() {
 			last = u.LastLoginAt.Format("2006-01-02 15:04") + " · " + u.LastLoginIP
 		}
-		fmt.Printf("%s（%s） 角色=%s 状态=%s IP=%s 最近登录=%s\n",
-			u.Display(), u.Name, users.RoleLabel(u.RoleOrDefault()), u.Status(now), ips, last)
+		fmt.Printf("%s（%s） 角色=%s 状态=%s 最近登录=%s\n",
+			u.Display(), u.Name, users.RoleLabel(u.RoleOrDefault()), u.Status(now), last)
 	}
 	return 0
 }

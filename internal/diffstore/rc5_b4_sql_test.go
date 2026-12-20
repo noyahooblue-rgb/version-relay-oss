@@ -41,8 +41,6 @@ func b4Zip(t *testing.T, entries ...b4Entry) []byte {
 
 func b4E(name, s string) b4Entry { return b4Entry{name, []byte(s)} }
 
-const b4Frag = `<sql id="cols">id, name, status</sql>`
-
 func b4Mapper(ns, body string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">

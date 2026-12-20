@@ -129,24 +129,19 @@ func TestSealFullChainHTTP(t *testing.T) {
 			t.Fatalf("init into sealed %q = %d, want 403: %s", target, rec.Code, rec.Body.String())
 		}
 	}
-	// Delete of a version under a sealed layer is refused
-	// (§3). (0.8.2, S5-2 /: prepare now answers
-	// the unified preview with the blocker list and issues NO
-	// token, instead of the old 403 — the delete itself still
-	// refuses.)
+	// Redesign v2 D7 (replaces the §3 / S5-2 refusal): a version under
+	// a plainly sealed layer is deletable in one step — the prepare
+	// answers a clear preview with a token and the reseal note; the
+	// delete itself runs 删除解封 → 回收区 → 重封 (redesign_sealed_delete_test).
 	rec = authedReq(t, srv, "/api/delete/prepare", strings.NewReader(
 		fmt.Sprintf(`{"path":%q}`, versionRel)), cookie, writeHeaders(cookie, csrf))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete prepare on sealed = %d, want 200 with preview: %s", rec.Code, rec.Body.String())
 	}
 	prep := decodeJSON(t, rec)
-	if _, hasTok := prep["token"]; hasTok {
-		t.Fatalf("sealed prepare issued a token: %v", prep)
-	}
 	pv, _ := prep["preview"].(map[string]any)
-	blockers, _ := pv["blockers"].([]any)
-	if len(blockers) == 0 {
-		t.Fatalf("sealed prepare preview has no blockers: %v", prep)
+	if blockers, _ := pv["blockers"].([]any); len(blockers) != 0 || prep["token"] == nil || pv["reseal_note"] == nil {
+		t.Fatalf("sealed-layer version prepare must be clear with a token and reseal note: %v", prep)
 	}
 	// Unseal is layer-scoped and demands the typed LAYER name.
 	rec = authedReq(t, srv, "/api/unseal", strings.NewReader(

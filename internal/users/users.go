@@ -113,17 +113,18 @@ type User struct {
 	// Role is RoleManager or RoleAdmin; empty (pre-migration) means
 	// RoleManager.
 	Role string `json:"role,omitempty"`
-	// AllowedIPs is this account's own allowed-IP list (§13.2).
+	// AllowedIPs and Transition are RETIRED (redesign v2, 12-19: the
+	// per-account IP restriction was removed). They are still read and
+	// written back unchanged so users.json stays valid for a rollback
+	// to an older build; nothing in this build consults them.
 	AllowedIPs []IPBinding `json:"allowed_ips,omitempty"`
-	// Transition is the independent upgrade-migration flag (§13.8):
-	// while set, the account may log in without an IP list. Only the
-	// migration writes it; the first save of concrete IPs clears it
-	// permanently.
-	Transition bool `json:"transition,omitempty"`
+	Transition bool        `json:"transition,omitempty"`
 	// LastLoginIP pairs with LastLoginAt for the admin list's
 	// 最近登录（时间 · IP）column (§13.6).
 	LastLoginIP string `json:"last_login_ip,omitempty"`
-	// Rejected keeps recent login rejections for the admin page's
+	// Rejected is RETIRED with the IP restriction (redesign v2): kept
+	// only so users.json round-trips for a rollback. It used to keep
+	// recent login rejections for the admin page's
 	// 「最近被拒的登录」 list (§13.11).
 	Rejected []RejectedLogin `json:"rejected_logins,omitempty"`
 }
@@ -148,30 +149,15 @@ func (u *User) RoleOrDefault() string {
 // IsAdmin reports whether the account is a system administrator.
 func (u *User) IsAdmin() bool { return u.RoleOrDefault() == RoleAdmin }
 
-// HasUsableBinding reports whether the account has at least one
-// allowed-IP entry that can actually match a source. A stored legacy
-// IPv6 entry is inert under S6 (§13.3): it parses to nothing bindable
-// and does NOT count (C3) — an account holding only such entries is
-// in the same state as one with no list at all.
-func (u *User) HasUsableBinding() bool {
-	for _, b := range u.AllowedIPs {
-		if _, _, ok := bindingNet(b.Value); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // Loginable reports whether the account could log in right now
-// (ignoring locks): enabled, and either in transition or with at
-// least one USABLE allowed IP (§13.7's "能登录" for the last-admin
-// guard; usable per HasUsableBinding, C3).
+// (ignoring locks): enabled (§13.7's "能登录" for the last-admin
+// guard). Redesign v2 (12-19): the per-account allowed-IP list no
+// longer gates login, so an enabled account is loginable.
 func (u *User) Loginable() bool {
-	return !u.Disabled && (u.Transition || u.HasUsableBinding())
+	return !u.Disabled
 }
 
-// Status derives the admin-list status (§13.6): 已禁用 / 已锁定 /
-// 过渡中 / 未配置 IP / 正常.
+// Status derives the admin-list status (§13.6): 已禁用 / 已锁定 / 正常.
 func (u *User) Status(now time.Time) string {
 	if u.Disabled {
 		return "已禁用"
@@ -180,14 +166,6 @@ func (u *User) Status(now time.Time) string {
 		if st != nil && st.LockedUntil.After(now) {
 			return "已锁定"
 		}
-	}
-	if u.Transition {
-		return "过渡中"
-	}
-	if !u.HasUsableBinding() {
-		// No list at all — or only inert legacy IPv6 entries, which
-		// cannot match anything under S6 (C3): same state.
-		return "未配置 IP"
 	}
 	return "正常"
 }
@@ -205,21 +183,6 @@ func (u *User) LockedUntil(now time.Time) time.Time {
 		}
 	}
 	return latest
-}
-
-// IPAllowedFor reports whether a login/write from ip passes this
-// account's own allowed-IP gate (§13.2): transition accounts pass,
-// otherwise the normalized source IP must match a binding.
-func (u *User) IPAllowedFor(ip string) bool {
-	if u.Transition {
-		return true
-	}
-	for _, b := range u.AllowedIPs {
-		if BindingMatches(b.Value, ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // clone deep-copies the slice/map fields so callers cannot mutate
@@ -556,9 +519,8 @@ func guardAdminRemains(before int, m map[string]*User) error {
 }
 
 // Add creates an account with a bcrypt-hashed password. The account
-// starts as a version manager with display name = login name and no
-// allowed IPs （未配置 IP — it cannot log in until IPs are bound,
-// §13.2; only migration-created accounts are ever in transition).
+// starts as a version manager with display name = login name and can
+// log in right away (no IP binding since redesign v2).
 func (s *Store) Add(name, password string, minLen int) error {
 	if err := ValidateName(name); err != nil {
 		return err
@@ -592,58 +554,39 @@ func (s *Store) Add(name, password string, minLen int) error {
 }
 
 // AccountSpec describes a full account created from the admin page
-// (§13.6: one form — name, login, password, ≥1 IP, role).
+// (§13.6: one form — name, login, password, role).
 type AccountSpec struct {
 	DisplayName string
 	Login       string
 	Password    string
 	Role        string
-	IPs         []IPBinding
 }
 
-// CreateAccount creates an account from the admin page (§13.6). New
-// accounts are never in transition and must carry at least one
-// allowed IP. Returns assignment warnings (range risks, overlaps).
-func (s *Store) CreateAccount(spec AccountSpec, minLen int) (warnings []string, err error) {
+// CreateAccount creates an account from the admin page (§13.6).
+func (s *Store) CreateAccount(spec AccountSpec, minLen int) error {
 	if err := ValidateDisplayName(spec.DisplayName); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ValidateName(spec.Login); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ValidatePassword(spec.Login, spec.Password, minLen); err != nil {
-		return nil, err
+		return err
 	}
 	if spec.Role != RoleAdmin && spec.Role != RoleManager {
-		return nil, fmt.Errorf("角色不合法: %q", spec.Role)
-	}
-	ips := append([]IPBinding(nil), spec.IPs...)
-	if len(ips) == 0 {
-		return nil, fmt.Errorf("%w: 新账号至少要绑定一个允许 IP", ErrIPInvalid)
-	}
-	if err := ValidateBindings(ips); err != nil {
-		return nil, err
+		return fmt.Errorf("角色不合法: %q", spec.Role)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(spec.Password), BcryptCost)
 	if err != nil {
-		return nil, fmt.Errorf("生成密码哈希失败: %w", err)
+		return fmt.Errorf("生成密码哈希失败: %w", err)
 	}
-	err = s.mutate(func(m map[string]*User) error {
+	return s.mutate(func(m map[string]*User) error {
 		if _, ok := m[spec.Login]; ok {
 			return fmt.Errorf("%w: %s", ErrUserExists, spec.Login)
 		}
 		if _, retired := s.tombstones[spec.Login]; retired {
 			return fmt.Errorf("%w: %s", ErrNameRetired, spec.Login)
 		}
-		all := make([]*User, 0, len(m))
-		for _, u := range m {
-			all = append(all, u)
-		}
-		w, cerr := CheckIPAssignment(all, spec.Login, ips)
-		if cerr != nil {
-			return cerr
-		}
-		warnings = w
 		m[spec.Login] = &User{
 			ID:           newID(),
 			Name:         spec.Login,
@@ -653,14 +596,9 @@ func (s *Store) CreateAccount(spec AccountSpec, minLen int) (warnings []string, 
 			CreatedAt:    time.Now(),
 			UserVersion:  1,
 			LoginByIP:    map[string]*LoginState{},
-			AllowedIPs:   ips,
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return warnings, nil
 }
 
 // SetDisplayName renames a person (§13.4: a rename invalidates the
@@ -713,88 +651,6 @@ func (s *Store) SetRole(name, role string) error {
 	})
 }
 
-// SetAllowedIPs replaces an account's allowed-IP list (§13.6 edit).
-// Saving concrete IPs clears the transition flag permanently (§13.8);
-// an empty list leaves the account 未配置 IP (never back to
-// transition). IP changes do NOT bump user_version (§13.4 graded
-// invalidation, S4): adding an IP or editing a note must not log
-// anyone out, and a removed/narrowed IP is enforced at session
-// validation time instead — the web layer's userCheck re-tests the
-// session's login IP against this live list on every request, so
-// only sessions whose login IP fell out of the list die.
-func (s *Store) SetAllowedIPs(name string, ips []IPBinding) (warnings []string, err error) {
-	ips = append([]IPBinding(nil), ips...)
-	if err := ValidateBindings(ips); err != nil {
-		return nil, err
-	}
-	err = s.mutate(func(m map[string]*User) error {
-		u, ok := m[name]
-		if !ok {
-			return fmt.Errorf("%w: %s", ErrUserNotFound, name)
-		}
-		all := make([]*User, 0, len(m))
-		for _, x := range m {
-			all = append(all, x)
-		}
-		w, cerr := CheckIPAssignment(all, name, ips)
-		if cerr != nil {
-			return cerr
-		}
-		warnings = w
-		before := loginableAdmins(m)
-		u.AllowedIPs = ips
-		if len(ips) > 0 {
-			u.Transition = false
-		}
-		if err := guardAdminRemains(before, m); err != nil {
-			return err
-		}
-		// No user_version bump here (§13.4 S4): see the doc comment.
-		return nil
-	})
-	return warnings, err
-}
-
-// AddIP binds one more allowed IP to an account (CLI `user ip add`).
-func (s *Store) AddIP(name string, b IPBinding) (warnings []string, err error) {
-	u, ok := s.Get(name)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrUserNotFound, name)
-	}
-	next := append(append([]IPBinding(nil), u.AllowedIPs...), b)
-	return s.SetAllowedIPs(name, next)
-}
-
-// RemoveIP unbinds one allowed IP (CLI `user ip remove`). Removing
-// the last IP reports lastRemoved=true so the caller can warn; the
-// account becomes 未配置 IP and never returns to transition (§13.8).
-func (s *Store) RemoveIP(name, value string) (lastRemoved bool, err error) {
-	canon, _, err := ParseBinding(value)
-	if err != nil {
-		return false, err
-	}
-	u, ok := s.Get(name)
-	if !ok {
-		return false, fmt.Errorf("%w: %s", ErrUserNotFound, name)
-	}
-	next := make([]IPBinding, 0, len(u.AllowedIPs))
-	found := false
-	for _, b := range u.AllowedIPs {
-		if b.Value == canon {
-			found = true
-			continue
-		}
-		next = append(next, b)
-	}
-	if !found {
-		return false, fmt.Errorf("账号 %s 没有绑定 %s", name, canon)
-	}
-	if _, err := s.SetAllowedIPs(name, next); err != nil {
-		return false, err
-	}
-	return len(next) == 0, nil
-}
-
 // VerifyPassword checks a password against the stored hash (used by
 // the self-service password change).
 func (s *Store) VerifyPassword(name, password string) bool {
@@ -803,35 +659,6 @@ func (s *Store) VerifyPassword(name, password string) bool {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
-}
-
-// RecentRejected returns the account's recorded login rejections
-// since the given time, newest first (§13.11).
-func (s *Store) RecentRejected(name string, since time.Time) []RejectedLogin {
-	u, ok := s.Get(name)
-	if !ok {
-		return nil
-	}
-	out := make([]RejectedLogin, 0, len(u.Rejected))
-	for _, rj := range u.Rejected {
-		if !rj.At.Before(since) {
-			out = append(out, rj)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
-	return out
-}
-
-// TransitionCount counts accounts still carrying the upgrade
-// transition flag (admin page banner + sysadmin login toast, §13.8).
-func (s *Store) TransitionCount() int {
-	n := 0
-	for _, u := range s.List() {
-		if u.Transition {
-			n++
-		}
-	}
-	return n
 }
 
 // SetPassword replaces a password and bumps user_version, which instantly
@@ -973,12 +800,6 @@ const (
 	LoginBadCredentials
 	LoginLocked
 	LoginDisabled
-	// LoginIPMismatch: the source IP is not in the account's own
-	// allowed list (§13.2). The password is never checked.
-	LoginIPMismatch
-	// LoginNoIP: the account has no allowed IPs and is not in
-	// transition — it cannot log in at all (§13.2 strict mode).
-	LoginNoIP
 	// LoginRateLimited: too many failures from this source IP; the
 	// attempt is refused before any account check (§13.2).
 	LoginRateLimited
@@ -1072,41 +893,12 @@ func (s *Store) srcFail(ip string, maxFailures int, lockDur time.Duration, now t
 	}
 }
 
-// recordRejection appends a rejection to the account's recent list
-// (§13.11), throttled to one entry per (account, IP) per 5 minutes
-// and capped in length so a flood cannot bloat users.json.
-func (s *Store) recordRejection(name, ip, reason string, now time.Time) {
-	_ = s.mutate(func(m map[string]*User) error {
-		u, ok := m[name]
-		if !ok {
-			return nil
-		}
-		for i := len(u.Rejected) - 1; i >= 0; i-- {
-			if u.Rejected[i].IP == ip {
-				if now.Sub(u.Rejected[i].At) < 5*time.Minute {
-					return nil
-				}
-				break
-			}
-		}
-		u.Rejected = append(u.Rejected, RejectedLogin{At: now, IP: ip, Reason: reason})
-		if len(u.Rejected) > 100 {
-			u.Rejected = u.Rejected[len(u.Rejected)-100:]
-		}
-		return nil
-	})
-}
-
-// AttemptLogin verifies a login under the §13.2 order — source-IP
-// gate BEFORE the password — and records the outcome atomically.
+// AttemptLogin verifies a login and records the outcome atomically.
+// Redesign v2 (12-19): there is no per-account source-IP gate any
+// more; brute force is still bounded by the per-source-IP rate
+// limiter and the (IP + account) hard lock of §5.4.
 //
-//   - A source IP outside the account's own allowed list is refused
-//     without touching the account's failure counters (nobody can
-//     lock out a colleague, least of all the last system
-//     administrator, from a foreign IP); failures instead accrue to
-//     the per-source-IP rate limiter.
-//   - The (IP + account) hard lock of §5.4 still applies to attempts
-//     from allowed IPs with wrong passwords.
+//   - The (IP + account) hard lock of §5.4 applies to wrong passwords.
 //   - Success records last-login time AND source IP (§13.6).
 func (s *Store) AttemptLogin(name, password, ip string, maxFailures int, lockDur time.Duration, now time.Time) Result {
 	ip = NormalizeIPString(ip)
@@ -1123,23 +915,13 @@ func (s *Store) AttemptLogin(name, password, ip string, maxFailures int, lockDur
 		return Result{Outcome: LoginRateLimited, Reason: "来源 IP 失败次数过多，已被限速", SuppressAudit: true}
 	}
 	if exists {
-		// §13.2 IP gate first: no IPs configured (and not in
-		// transition) → cannot log in; IP outside the account's own
-		// list → refused, password never checked, account counters
-		// untouched.
-		if !snap.Transition && len(snap.AllowedIPs) == 0 {
-			s.srcFail(ip, maxFailures, lockDur, now)
-			s.recordRejection(name, ip, "账号未配置允许 IP", now)
-			return Result{Outcome: LoginNoIP, Reason: "账号未配置允许 IP"}
-		}
-		if !snap.IPAllowedFor(ip) {
-			s.srcFail(ip, maxFailures, lockDur, now)
-			s.recordRejection(name, ip, "来源 IP 不在该账号允许列表内", now)
-			return Result{Outcome: LoginIPMismatch, Reason: "来源 IP 不在该账号允许列表内"}
-		}
 		if snap.Disabled {
-			// Still pay a bcrypt comparison to keep timing uniform.
-			_ = bcrypt.CompareHashAndPassword([]byte(snap.PasswordHash), []byte(password))
+			// Still pay a bcrypt comparison to keep timing uniform. A wrong
+			// password counts toward the source limiter like any other
+			// failure, so a disabled name is no free guessing target.
+			if bcrypt.CompareHashAndPassword([]byte(snap.PasswordHash), []byte(password)) != nil {
+				s.srcFail(ip, maxFailures, lockDur, now)
+			}
 			return Result{Outcome: LoginDisabled, Reason: "账号已禁用"}
 		}
 	}

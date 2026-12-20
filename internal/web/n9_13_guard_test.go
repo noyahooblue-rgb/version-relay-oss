@@ -11,10 +11,10 @@ import (
 )
 
 // pre-merge verifications:
-// 1. IP allowlist trusts only the real connection address; a forged
-//    X-Forwarded-For must not bypass it.
-// 2. Revoking a token mid-resume makes the very next request 401
-//    (every /api/v1 request re-verifies; no cached auth).
+//  1. IP allowlist trusts only the real connection address; a forged
+//     X-Forwarded-For must not bypass it.
+//  2. Revoking a token mid-resume makes the very next request 401
+//     (every /api/v1 request re-verifies; no cached auth).
 func TestN9_13_ForgedForwardedForAndRevokeMidResume(t *testing.T) {
 	srv, _, _ := newM2Server(t, "")
 	ck, csrf := loginAdminForTest(t, srv)

@@ -1,31 +1,13 @@
 package diffstore
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
-
-func writeFakeJavaScript(t *testing.T, dir, name, bodyWin, bodyUnix string) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		p := filepath.Join(dir, name+".cmd")
-		if err := os.WriteFile(p, []byte("@echo off\r\n"+bodyWin+"\r\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	p := filepath.Join(dir, name+".sh")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+bodyUnix+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
 
 func TestRC6B5_DecompileDiff_CacheTimeoutConcurrencyFallback(t *testing.T) {
 	st := b3Store(t)

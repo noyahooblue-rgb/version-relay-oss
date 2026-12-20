@@ -819,7 +819,7 @@
       // was produced under a manifest the unseal voided — say so;
       // a folder without one reads 「上次结果：无」.
       var lr = fs.last_result
-        ? (String(fs.last_result).indexOf("上次结果") === 0 ? fs.last_result : "上次结果：" + fs.last_result) + "（依据的清单已作废）"
+        ? fs.last_result + "（依据的清单已作废）"
         : "上次结果：无";
       facts.push("<span>" + esc(lr) + "</span>");
     } else if (fs.last_result) {
@@ -1001,10 +1001,13 @@
     }
     // P-2（设计一致性批）：「打开」升为 btn-soft，并补「打包下载」。
     // #4（第二批）：版本文件夹不再进文件表，删除入口随父级列表移到卡片
-    // 底部——只在未封版层出现（冻结层隐藏，不置灰：），
+    // 底部——未封版层出现；重新设计 v2 D7 起已封版层也出现（服务器自动
+    // 解封 → 移入回收区 → 重新封版）。封版中 / 需要处理的层仍隐藏，不置灰；
     // 与常用按钮之间隔 40px（components.md §1 低调删除）。
-    var del = J.admin && layerState() === "unsealed" && !running
-      ? '<button type="button" class="btn btn-sm btn-del btn-icon vf-del" data-vf-del="' + esc(fs.name) + '" aria-label="删除版本文件夹「' + esc(fs.name) + '」" data-tip="删除版本文件夹（移入回收区）">' + ICON.trash + "</button>"
+    var lst = layerState();
+    var delTip = lst === "sealed" ? "删除版本文件夹（自动解封 → 移入回收区 → 重新封版）" : "删除版本文件夹（移入回收区）";
+    var del = J.admin && (lst === "unsealed" || lst === "sealed") && !running
+      ? '<button type="button" class="btn btn-sm btn-del btn-icon vf-del" data-vf-del="' + esc(fs.name) + '" aria-label="删除版本文件夹「' + esc(fs.name) + '」" data-tip="' + delTip + '">' + ICON.trash + "</button>"
       : "";
     var cmpHref = "/diff?target=" + encodeURIComponent(layer + "/" + fs.name);
     // rc6 B1: 功能版本 are not compared — no conclusion, no 「与…比对」.
@@ -1278,6 +1281,11 @@
     });
   }
   function deleteVersionFolder(btn, name) {
+    var busyToast = null;
+    function endBusyToast() {
+      if (busyToast) busyToast();
+      busyToast = null;
+    }
     var path = layer + "/" + name;
     api("/api/delete/prepare", { path: path }).then(function (prep) {
       var blockers = C.blockerItems(prep && ((prep.preview && prep.preview.blockers) || prep.blockers));
@@ -1289,7 +1297,7 @@
       var pv = prep.preview || prep;
       var count = pv.file_count || prep.file_count || 0;
       var keep = pv.trash_retention_days ? "回收区保留 " + pv.trash_retention_days + " 天，期间可以恢复。" : "删除后保留一段时间，期间可以恢复。";
-      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.remote_note ? [pv.remote_note] : []);
+      var cons = ["里面共有 " + count + " 个文件，一并移入回收区。", keep].concat(pv.reseal_note ? [pv.reseal_note] : []).concat(pv.remote_note ? [pv.remote_note] : []);
       var confirmTarget = prep.name || name;
       return C.confirm({
         title: "删除版本文件夹「" + name + "」？",
@@ -1327,11 +1335,19 @@
         return api("/api/delete", { path: path, token: prep.token, confirm_name: confirmTarget, reason: res.reason });
       });
     }).then(function (resp) {
+      if (!resp || !resp.task_id) return resp;
+      // Redesign v2 D7: sealed layer — wait for 解封 → 回收区 → 重新封版.
+      // Stays until the task ends (batch 4 review P2-3).
+      busyToast = C.toast("正在删除并重新封版「" + name + "」…", { icon: "trash", tone: "idle", ms: 600000 });
+      return C.waitSealTask(resp.task_id);
+    }).then(function (resp) {
+      endBusyToast();
       if (!resp) return;
       C.toast("已移入回收区：" + name + (J.me ? " · 由 " + J.me + " 删除" : ""), { icon: "trash", tone: "idle" });
       // Hero counts, the manifest view and the cards all change.
       setTimeout(function () { window.location.reload(); }, 600);
     }).catch(function (e) {
+      endBusyToast();
       if (sessionExpired(e)) return;
       if (C.isDeleteRefusal(e) || code(e) === "sealed") {
         showBlocked(name, [{ code: code(e) === "sealed" ? "sealed" : "delete_blocked", text: e.message }], btn);

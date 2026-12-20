@@ -22,6 +22,8 @@ package web
 // delete the live state would refuse.
 
 import (
+	"context"
+	"net/http"
 	"strings"
 
 	"version-relay/internal/seal"
@@ -65,6 +67,10 @@ type deletePreview struct {
 	TrashRetentionDays int             `json:"trash_retention_days"`
 	RestoreNote        string          `json:"restore_note"`
 	RemoteNote         string          `json:"remote_note"`
+	// ResealNote (redesign v2 D7): set for a version folder in a
+	// sealed layer — the delete runs 删除解封 → 移入回收区 → 重新封版
+	// itself, and the dialog says so.
+	ResealNote string `json:"reseal_note,omitempty"`
 }
 
 // deleteTypeOf classifies a delete target for the dialog.
@@ -90,7 +96,14 @@ func deleteTypeOf(rel string, isDir bool) string {
 // three-class list; a version folder adds its own seal and its
 // governing layer's freeze; files/folders add the freeze, task
 // and routing rules the fs delete enforces.
-func (s *Server) deleteBlockersFor(rel string, isDir bool) []deleteBlocker {
+//
+// Redesign v2 (D1): a version folder's list ALSO carries the 删除守卫
+// classes (已上生产, 正在发布, JFrog 上仍有文件, 远端无法确认) — the
+// very checks handleDelete runs — so the confirmation dialog shows
+// every refusal up front and the delete never refuses something the
+// preview called deletable. handleDelete re-judges with this same
+// function (deleteGuardBlockers), not a second rule set.
+func (s *Server) deleteBlockersFor(ctx context.Context, rel string, isDir bool) []deleteBlocker {
 	out := []deleteBlocker{}
 	segs, err := store.SplitRel(rel)
 	if err != nil {
@@ -102,30 +115,13 @@ func (s *Server) deleteBlockersFor(rel string, isDir bool) []deleteBlocker {
 		// §14.4 whole-scope deletion.
 		return s.deleteBlockersList(rel)
 	case isDir && depth == 4:
-		// Version folder: legacy seal, governing-layer freeze,
-		// live tasks — the §2.3 refusal set. The frozen-layer
-		// single-item class (4-1) is here and in the
-		// default branch below: an item inside a sealed /
-		// sealing / abnormal layer can never be deleted alone
-		// (only the whole-layer §14.4 exception), and the
-		// preview says so with the "sealed" code the real
-		// delete answers (403), so preview and delete agree.
-		if s.seals.Status(rel).Sealed {
-			out = append(out, deleteBlocker{Code: blockerSealed, Text: "该版本已封版，禁止删除；如确需删除请先解封"})
-		}
-		if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
-			out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenV})
-		}
-		if task, ok := s.jfrog.HasActiveFor(rel); ok {
-			out = append(out, deleteBlocker{Code: blockerDeleteBlock, Text: "存在未结束的 JFrog 上传任务（状态 " + task.State + "），任务结束前不能删除"})
-		}
-		if id, busy := s.ops.ActiveTaskUnder(rel); busy {
-			out = append(out, deleteBlocker{Code: blockerDeleteBlock, Text: "该路径有进行中的任务（" + id + "），请等任务结束后再删除"})
-		}
-		return out
+		guard, _ := s.deleteGuardBlockers(ctx, rel)
+		return append(s.versionBaseBlockers(rel), guard...)
 	default:
 		// Plain file or deeper folder (fs delete routing).
-		if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
+		if why := s.seals.WindowRefusal(rel); why != "" {
+			out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
+		} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
 			out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenFS})
 		}
 		if task, ok := s.jfrog.HasActiveFor(rel); ok {
@@ -167,7 +163,7 @@ func restoreNoteFor(typ string, sealedLayers int) string {
 // buildDeletePreview computes the unified preview for rel. The
 // caller has already validated the path shape; a resolution
 // failure is returned as err.
-func (s *Server) buildDeletePreview(rel string) (deletePreview, error) {
+func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePreview, error) {
 	_, fi, _, err := s.resolveRel(rel)
 	if err != nil {
 		return deletePreview{}, err
@@ -183,15 +179,100 @@ func (s *Server) buildDeletePreview(rel string) (deletePreview, error) {
 	}
 	typ := deleteTypeOf(rel, isDir)
 	sealed := s.sealedLayersIn(rel)
+	resealNote := ""
+	if layer, ok := seal.GoverningLayer(rel); ok && isDir && typ == "版本文件夹" && s.sealedOneStep(layer) {
+		resealNote = resealNoteText
+		if lr := s.seals.LayerRecordOf(layer); lr != nil && len(lr.Folders) == 1 && lr.Folders[0].Name == baseName(rel) {
+			resealNote = resealLastNoteText
+		}
+	}
 	return deletePreview{
+		ResealNote:         resealNote,
 		Name:               baseName(rel),
 		Type:               typ,
 		FileCount:          count,
 		TotalSize:          size,
 		SealedLayers:       sealed,
-		Blockers:           s.deleteBlockersFor(rel, isDir),
+		Blockers:           s.deleteBlockersFor(ctx, rel, isDir),
 		TrashRetentionDays: s.cfg.Storage.TrashRetentionDays,
 		RestoreNote:        restoreNoteFor(typ, sealed),
 		RemoteNote:         "本地删除不影响 JFrog 上已上传的内容",
 	}, nil
 }
+
+// deleteGuardBlockers runs the 删除守卫 (deleteguard.go) for one version
+// folder and returns its refusal as a blocker (none when it passes),
+// plus the guard's audit note of the remote recheck. The blocker code
+// is the guard's own code — production, publishing, remote_not_empty,
+// remote_unknown — the same code the delete answers.
+func (s *Server) deleteGuardBlockers(ctx context.Context, verRel string) ([]deleteBlocker, string) {
+	layerRel, ok := seal.GoverningLayer(verRel)
+	if !ok || layerRel == "" {
+		return nil, ""
+	}
+	st, code, msg, note := s.deleteGuard(ctx, layerRel, baseName(verRel))
+	if st == http.StatusOK {
+		return nil, note
+	}
+	return []deleteBlocker{{Code: code, Text: msg}}, note
+}
+
+// blockerStatus is the HTTP status a delete answers for a blocker
+// class, so the delete and its preview speak the same codes.
+func blockerStatus(code string) int {
+	switch code {
+	case blockerSealed:
+		return http.StatusForbidden
+	case blockerBadRequest:
+		return http.StatusBadRequest
+	}
+	return http.StatusConflict
+}
+
+// versionBaseBlockers is a version folder's local refusal set — legacy
+// seal, open-unseal-window lock, governing-layer freeze, live tasks
+// (the §2.3 classes). It must stay a superset of refuseIfLayerFrozen. The
+// frozen-layer single-item class (4-1) is here and in the fs branch of
+// deleteBlockersFor: an item inside a sealed / sealing / abnormal layer
+// can never be deleted alone (only via the delete unseal window or the
+// whole-layer §14.4 exception), with the "sealed" code the delete
+// answers (403).
+func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
+	out := []deleteBlocker{}
+	if s.seals.Status(rel).Sealed {
+		out = append(out, deleteBlocker{Code: blockerSealed, Text: "该版本已封版，禁止删除；如确需删除请先解封"})
+	}
+	if why := s.seals.WindowRefusal(rel); why != "" {
+		// Review P0-1: inside an open unseal window the layer is not
+		// "frozen", but the versions that existed at unseal time stay
+		// locked — the same rule refuseIfLayerFrozen applies.
+		out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
+	} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) && !s.sealedOneStep(layer) {
+		// Redesign v2 D7: a plainly SEALED layer is no blocker — the
+		// delete runs 删除解封 → 移入回收区 → 重新封版 itself. Sealing,
+		// abnormal ("需要处理") layers still refuse.
+		out = append(out, deleteBlocker{Code: blockerSealed, Text: blockerTextFrozenV})
+	}
+	if task, ok := s.jfrog.HasActiveFor(rel); ok {
+		out = append(out, deleteBlocker{Code: blockerDeleteBlock, Text: "存在未结束的 JFrog 上传任务（状态 " + task.State + "），任务结束前不能删除"})
+	}
+	if id, busy := s.ops.ActiveTaskUnder(rel); busy {
+		out = append(out, deleteBlocker{Code: blockerDeleteBlock, Text: "该路径有进行中的任务（" + id + "），请等任务结束后再删除"})
+	}
+	return out
+}
+
+// sealedOneStep reports whether a version folder of layer is deleted
+// through the one-step 删除解封 → 移入回收区 → 重新封版 path (redesign v2
+// D7): the layer is sealed, with no open unseal window.
+func (s *Server) sealedOneStep(layer string) bool {
+	lr := s.seals.LayerRecordOf(layer)
+	return lr != nil && lr.State == seal.StateSealed && lr.Guard == nil
+}
+
+// resealNoteText is the dialog line for a one-step sealed delete.
+// resealLastNoteText replaces it when the folder is the layer's last
+// version: there is nothing left to reseal.
+const resealLastNoteText = "所在类型层已封版，这是本层最后一个版本：删除会自动完成「解封 → 移入回收区」，之后本层没有版本，回到未封版状态（不再重新封版）；任何一步失败都会把版本放回原位。"
+
+const resealNoteText = "所在类型层已封版：删除会自动完成「解封 → 移入回收区 → 重新封版」，重新封版时会再校验其余版本没有变化；任何一步失败都会把版本放回原位。"

@@ -351,6 +351,33 @@
     var c = VR.code(e);
     return c === "delete_blocked" || c === "conflict" || c === "production" || c === "publishing" || c === "remote_not_empty" || c === "remote_unknown";
   };
+  // Redesign v2 D7: a version delete in a sealed layer answers 202
+  // with a task (删除解封 → 回收区 → 重新封版 runs on the server).
+  // Resolves with the finished task; rejects with an Error carrying
+  // the task's own message when it failed. A run of poll failures
+  // rejects with a note that the work goes on on the server.
+  VR.waitSealTask = function (id) {
+    return new Promise(function (resolve, reject) {
+      var fails = 0;
+      function poll() {
+        VR.api("/api/seal/status", { task_id: id }).then(function (t) {
+          fails = 0;
+          if (t.state === "running") { setTimeout(poll, 800); return; }
+          if (t.state === "done") { resolve(t); return; }
+          reject(new Error(t.error || "未知原因"));
+        }).catch(function (e) {
+          if ((e && e.status === 401) || ++fails >= 5) {
+            var err = new Error("读取进度失败：" + e.message + "。删除在服务器上继续进行，请稍后刷新页面查看结果");
+            err.status = e && e.status;
+            reject(err);
+            return;
+          }
+          setTimeout(poll, 2000);
+        });
+      }
+      poll();
+    });
+  };
   // Blocker list of a delete prepare / preview (§2.3, §5.2),
   // normalised to [{code, text}]: entries may be bare strings or
   // objects carrying text / reason / message.
@@ -595,8 +622,7 @@
     // Top-bar capsules (0.8.3 第三批尾批): below 1440px wide they
     // show icon + number only (app.css .has-short), the full text
     // stays in the tooltip and the link's accessible name. The
-    // transition capsule is complete in the template (its number
-    // is TransitionCount); the space capsule's number is the used
+    // space capsule's number is the used
     // amount read from the server's hint text — when that text has
     // no 「已用 <size>」, the capsule keeps its full text at every
     // width. Runs before the crumbs fit, which depends on the
@@ -1273,7 +1299,7 @@
           ? VR.who(u.name, u.login, u.ip, VR.fmtTime(u.at))
           : '<span class="who-name">' + VR.esc(u.name) + "</span>";
       });
-    }).catch(function () { /* the column keeps its 「—」 placeholders */ });
+    }).catch(function () { /* the column stays blank when uploader lookup fails */ });
   };
   VR.fillUploaders();
 

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"version-relay/internal/config"
-	"version-relay/internal/users"
 )
 
 // driveUpload runs one full init → chunk → complete cycle and
@@ -483,9 +482,6 @@ jfrog:
 	}
 	for user, b := range binds {
 		if err := srv.Users().Add(user, b.pass, cfg.Login.PasswordMinLength); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := srv.Users().SetAllowedIPs(user, []users.IPBinding{{Value: b.ip}}); err != nil {
 			t.Fatal(err)
 		}
 	}

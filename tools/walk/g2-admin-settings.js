@@ -3,10 +3,8 @@
 // and changes no existing script.
 //
 // Asserted:
-//   F8   the banner shows iff list.transition_count > 0 and its N
-//        equals transition_count; with a synthetic answer of 0 it is
-//        hidden, of 3 it says 3; 「只看这些」 focuses a transition
-//        row's 「配置 IP」
+//   v2   (redesign 12-19) no IP column, no transition banner, no
+//        IP editor on the admin page
 //   §7.1 one row per account of /api/admin/users/list, role cell =
 //        role_label
 //   K3   a row menu opens on Enter and closes on Escape, focus back
@@ -42,12 +40,14 @@
 // Other fixture data is untouched; can run at any position.
 const { launch, shot, log, check, done, login, api, BASE, PASS } = require('./common');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 // Probe-account passwords are generated per run: the probes are created
 // and deleted inside this walk and never log in.
 const probePass = () => 'walk-' + crypto.randomBytes(12).toString('hex');
 const RO_USER = process.env.VR_WALK_RO_USER || 'walk-user';
 const RO_PASS = process.env.VR_WALK_RO_PASS || PASS;
-const PROBE = 'walk-g2-probe';
+const PROBE = 'walk-g2-' + crypto.randomBytes(3).toString('hex');
 const PROBE_IP = '203.0.113.77';
 
 async function waitFor(page, fn, arg, ms = 10000) {
@@ -78,63 +78,9 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     const rows = await page.evaluate(() => [...document.querySelectorAll('#admin-rows .arow')].map(r => ({ login: r.dataset.login, role: (r.querySelector('.role') || {}).textContent })));
     check('§7.1 one row per account, role cell = role_label', rows.length === L.users.length &&
       L.users.every(u => { const r = rows.find(x => x.login === u.login); return r && r.role.trim() === String(u.role_label || '').trim(); }), JSON.stringify(rows).slice(0, 200));
-    const n = Number(L.transition_count) || 0;
-    const ban = await page.evaluate(() => ({ hidden: document.getElementById('admin-banner').hidden, n: document.getElementById('admin-banner-n').textContent, t: document.getElementById('admin-banner').innerText }));
-    check('F8 banner shown iff transition_count > 0, N = transition_count', ban.hidden === (n === 0) && (n === 0 || (ban.n === String(n) && ban.t.includes(`仍有 ${n} 个过渡账号未清理`))), JSON.stringify(ban) + ' count=' + n);
-    if (n > 0) {
-      await page.click('#admin-banner-locate');
-      await page.waitForTimeout(600);
-      const f = await page.evaluate(() => { const a = document.activeElement; return { act: a && a.getAttribute('data-act'), attn: !!(a && a.closest('.arow.is-attn')) }; });
-      check('F8 「只看这些」 → focus on a transition row\'s 「配置 IP」', f.act === 'edit' && f.attn, JSON.stringify(f));
-    }
+    const noip = await page.evaluate(() => ({ banner: !!document.getElementById('admin-banner'), ipEditor: !!document.getElementById('f-ips'), ipCol: [...document.querySelectorAll('#admin-table th, #admin-table .arow.head [role=columnheader]')].some(h => h.textContent.includes('允许的 IP')) }));
+    check('v2 no IP column / banner / IP editor', !noip.banner && !noip.ipEditor && !noip.ipCol, JSON.stringify(noip));
     await shot(page, 'g2-admin');
-
-    // ----------: 未配置 IP capsule tone + icon ----------
-    // 未配置 IP joins 已锁定 in the red family
-    // but keeps its own tone ("noip") and the alert-triangle
-    // icon, so the two red states stay distinguishable by icon +
-    // text (已锁定 carries the lock icon). New accounts must
-    // start with ≥1 IP (CreateAccount), so the probe is created
-    // with one IP and then emptied via update — the same path a
-    // real account reaches 未配置 IP by. Probe deleted at the
-    // end (its login retires, like the G2 probe's).
-    {
-      const NOIP = 'walk-g2-noip';
-      const mk = await api(page, '/api/admin/users/create', { display_name: '走查探针（无 IP）', login: NOIP, password: probePass(), role: 'manager', ips: [{ value: '203.0.113.78', note: 'g2 noip 探针' }] });
-      check('no-IP probe account created (with one IP first)', mk.status === 200, JSON.stringify(mk).slice(0, 160));
-      const up = await api(page, '/api/admin/users/update', { login: NOIP, ips: [] });
-      check('probe IP list emptied → 未配置 IP state', up.status === 200, JSON.stringify(up).slice(0, 160));
-      await page.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
-      await waitFor(page, (s) => !!document.querySelector(s), rowSel(NOIP));
-      const cap = await page.evaluate((s) => {
-        const row = document.querySelector(s);
-        const c = row && row.querySelector('.cap');
-        if (!c) return null;
-        const svg = c.querySelector('svg');
-        return { tone: c.getAttribute('data-tone'), text: c.textContent.trim(), svg: svg ? svg.innerHTML : '' };
-      }, rowSel(NOIP));
-      check('未配置 IP capsule is tone=noip (red family), text 未配置 IP',
-        !!cap && cap.tone === 'noip' && cap.text === '未配置 IP', JSON.stringify(cap).slice(0, 200));
-      check('未配置 IP capsule icon is alert-triangle, NOT the lock icon (vs 已锁定）',
-        !!cap && cap.svg.includes('M12 4L2.8 20h18.4z') && !cap.svg.includes('y="10.5"'), (cap && cap.svg || '').slice(0, 120));
-      const del = await api(page, '/api/admin/users/delete', { login: NOIP, confirm_login: NOIP });
-      check('no-IP probe deleted again', del.status === 200, String(del.status));
-    }
-
-    for (const [count, want] of [[0, null], [3, '3']]) {
-      const sp = await ctx.newPage();
-      await sp.route('**/api/admin/users/list', async (route) => {
-        const res = await route.fetch();
-        const j = await res.json();
-        j.transition_count = count;
-        await route.fulfill({ response: res, json: j });
-      });
-      await sp.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
-      await waitFor(sp, () => document.querySelectorAll('#admin-rows .arow').length > 0);
-      const b = await sp.evaluate(() => ({ hidden: document.getElementById('admin-banner').hidden, n: document.getElementById('admin-banner-n').textContent }));
-      check(`F8 synthetic transition_count=${count} → ` + (want ? `banner says ${want}` : 'banner hidden'), want ? (!b.hidden && b.n === want) : b.hidden, JSON.stringify(b));
-      await sp.close();
-    }
 
     // ---------- K3 row menu Esc ----------
     const first = L.users.find(u => u.login !== PROBE) || L.users[0];
@@ -142,6 +88,7 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     await page.keyboard.press('Enter');
     const opened = await page.evaluate(s => !!document.querySelector(s + ' .menu.is-open'), rowSel(first.login));
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(80);
     const k3 = await page.evaluate(s => ({ open: !!document.querySelector(s + ' .menu.is-open'), exp: document.querySelector(s + ' [data-menu-btn]').getAttribute('aria-expanded') }), rowSel(first.login));
     check('K3 row menu: Enter opens, Escape closes (aria-expanded=false)', opened && !k3.open && k3.exp === 'false', JSON.stringify(k3));
     check('K3 focus back on the row\'s menu button', (await activeId(page)) === 'menu-btn:' + first.login, await activeId(page));
@@ -150,7 +97,7 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     check('K3 mouse-opened menu: Escape closes it too', !(await page.evaluate(s => !!document.querySelector(s + ' .menu.is-open'), rowSel(first.login))));
 
     // ---------- §7.2 delete with typed login ----------
-    const mk = await api(page, '/api/admin/users/create', { display_name: '走查探针（G2）', login: PROBE, password: probePass(), role: 'manager', ips: [{ value: PROBE_IP, note: 'g2 走查探针' }] });
+    const mk = await api(page, '/api/admin/users/create', { display_name: '走查探针（G2）', login: PROBE, password: probePass(), role: 'manager' });
     probeMade = mk.status === 200;
     check('setup: probe account created', probeMade, mk.text.slice(0, 160));
     await page.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
@@ -250,22 +197,26 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     check(`read-only: version admin ${RO_USER} logs in (see fixture contract in the header)`, roOk);
     if (roOk) {
       await rp.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
-      const a = await rp.evaluate(() => ({ card: !!document.getElementById('admin-noadmin'), rows: !!document.getElementById('admin-rows'), js: [...document.querySelectorAll('script[src]')].some(s => s.getAttribute('src') === '/static/admin.js'), banner: !!document.getElementById('admin-banner') }));
+      const a = await rp.evaluate(() => ({ card: !!document.getElementById('admin-noadmin'), rows: !!document.getElementById('admin-rows'), js: [...document.querySelectorAll('script[src]')].some(s => s.getAttribute('src') === '/static/admin.js' || s.getAttribute('src') === '/static/dist/admin.js'), banner: !!document.getElementById('admin-banner') }));
       check('read-only admin page: explanation card, no list, no banner, no admin.js', a.card && !a.rows && !a.banner && !a.js, JSON.stringify(a));
       await rp.goto(BASE + '/settings/jfrog', { waitUntil: 'networkidle' });
-      const st = await rp.evaluate(() => ({ inputs: document.querySelectorAll('#in-default, #in-formal, #in-func').length, save: !!document.getElementById('btn-save'), barBtns: [...document.querySelectorAll('.actionbar')].map(b => b.querySelectorAll('button').length), cur: document.getElementById('cur-default').textContent }));
-      check('read-only settings page: no inputs, no 保存, bar without buttons, current values shown', st.inputs === 0 && !st.save && st.barBtns.length === 1 && st.barBtns[0] === 0 && st.cur.length > 0, JSON.stringify(st));
+      const st = await rp.evaluate(() => ({ inputs: document.querySelectorAll('#in-default, #in-formal, #in-func').length, save: !!document.getElementById('btn-save'), roBanner: !!document.getElementById('set-ro-banner'), barBtns: document.querySelectorAll('#set-ro-banner button, .actionbar button').length, cur: (document.getElementById('cur-default') || {}).textContent || '' }));
+      check('read-only settings page: no inputs, no 保存, read-only notice without buttons, current values shown', st.inputs === 0 && !st.save && st.roBanner && st.barBtns === 0 && st.cur.length > 0, JSON.stringify(st));
       await shot(rp, 'g2-settings-readonly');
     }
     await roCtx.close();
 
     // ---------- static ----------
-    for (const f of ['admin.js', 'settings-jfrog.js']) {
-      const src = await page.evaluate(async (u) => (await fetch(u)).text(), '/static/' + f);
+    const repoRoot = path.resolve(__dirname, '../..');
+    for (const [label, rel] of [
+      ['web/src/admin/main.tsx', 'web/src/admin/main.tsx'],
+      ['web/src/settings-jfrog/main.tsx', 'web/src/settings-jfrog/main.tsx'],
+    ]) {
+      const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       const lines = src.split('\n').filter(l => !l.trim().startsWith('//'));
       const badText = lines.filter(l => /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l));
-      check(`static: ${f} has no Chinese message-text matching`, badText.length === 0, badText.join(' || ').slice(0, 200));
-      check(`static: ${f} has no bare fetch( and assigns nothing on C`, !lines.some(l => /(^|[^.\w])fetch\(/.test(l)) && !lines.some(l => /\bC\.[A-Za-z_$]+\s*=[^=]/.test(l)));
+      check(`static: ${label} has no Chinese message-text matching`, badText.length === 0, badText.join(' || ').slice(0, 200));
+      check(`static: ${label} has no bare fetch( and assigns nothing on C`, !lines.some(l => /(^|[^.\w])fetch\(/.test(l)) && !lines.some(l => /\bC\.[A-Za-z_$]+\s*=[^=]/.test(l)));
     }
   } finally {
     if (probeMade) await api(page, '/api/admin/users/delete', { login: PROBE, confirm_login: PROBE });

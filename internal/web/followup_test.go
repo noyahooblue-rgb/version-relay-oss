@@ -16,28 +16,7 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
-
-func pollJFrogState(t *testing.T, srv *Server, cookie *http.Cookie, csrf, id, want string) map[string]any {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		rec := authedReq(t, srv, "/api/jfrog/status", strings.NewReader(
-			fmt.Sprintf(`{"task_id":%q}`, id)), cookie, writeHeaders(cookie, csrf))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-		}
-		m := decodeJSON(t, rec)
-		if m["state"] == want {
-			return m
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("task %s never reached %s; last = %v", id, want, m["state"])
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
 
 // M2: the awaiting_confirm flow is deleted wholesale — confirm
 // and cancel endpoints no longer exist (404), and a blocked folder
