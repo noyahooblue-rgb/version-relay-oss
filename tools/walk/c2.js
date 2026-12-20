@@ -80,8 +80,9 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
 }
 
 (async () => {
-  const { browser, page } = await launch();
   log('== C2 dangerous confirmations ==');
+  if (!STORAGE) { log('  VR_FIXTURE_DIR is required'); process.exit(2); }
+  const { browser, page } = await launch();
   await login(page);
   await page.goto(BASE + '/browse/', { waitUntil: 'networkidle' });
   const initFunc = (await api(page, '/api/seal/layer-status', { path: FUNC_REL })).body || {};
@@ -284,11 +285,25 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
       return page.evaluate(() => (window.__VR__ || {}).sealed === true);
     },
     { dangerFocus: true, dangerTypedText: '功能版本' });
-  if (!wasSealed) {
-    await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本', mode: 'append' });
-  }
   } finally {
     fs.rmSync(probeDir, { recursive: true, force: true });
+    try {
+      const curFunc = (await api(page, '/api/seal/layer-status', { path: FUNC_REL })).body || {};
+      if (wasSealed && curFunc.state !== 'sealed') {
+        const rs = await api(page, '/api/seal', { path: FUNC_REL });
+        if (rs.body && rs.body.task_id) {
+          for (let i = 0; i < 40; i++) {
+            const st = await api(page, '/api/seal/status', { task_id: rs.body.task_id });
+            if (st.body && (st.body.state === 'done' || st.body.state === 'failed')) break;
+            await page.waitForTimeout(500);
+          }
+        }
+      } else if (!wasSealed && curFunc.state === 'sealed') {
+        await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本', mode: 'append' });
+      }
+    } catch (e) {
+      log('  [warn] restore 功能版本 seal state:', e.message);
+    }
   }
 
   await browser.close();

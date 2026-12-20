@@ -1,6 +1,5 @@
-// IPv4 address / CIDR parsing for the developer-subnet list (moved from
-// settings-access.js, redesign v2 batch 7). Pure: unit-tested in
-// cidr.test.ts.
+// IPv4 address / CIDR parsing for the developer-subnet list (来源：已删除的旧
+// settings-access.js, redesign v2 batch 7). Pure: unit-tested in cidr.test.ts.
 
 export type CIDRInfo =
   | { valid: true; canonical: string; startIP: string; endIP: string; count: number; prefix: number }

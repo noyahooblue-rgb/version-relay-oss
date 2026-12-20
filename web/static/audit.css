@@ -62,9 +62,6 @@
 .aud-col-act { font-weight: var(--fw-medium); width: 130px; }
 .aud-col-obj { font-size: var(--fs-12); color: var(--text-2); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aud-col-res { overflow-wrap: anywhere; }
-.aud-col-res[data-tone="sealed"] { color: var(--ink-sealed); }
-.aud-col-res[data-tone="pending"] { color: var(--ink-pending); }
-.aud-col-res[data-tone="danger"] { color: var(--ink-danger); }
 
 .aud-raw { display: flex; align-items: flex-start; gap: 10px; }
 .aud-old { flex: none; height: 22px; font-size: var(--fs-12); }
