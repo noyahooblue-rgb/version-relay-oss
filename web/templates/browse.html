@@ -16,17 +16,20 @@
 {{template "topbar" .}}
 <main class="container">
   {{if and (eq .Depth 0) .LatestChains}}
-  <section class="card card-pad" id="vr-home-latest-chains" style="margin-bottom:16px">
-    <h2 class="t17 semibold" style="margin:0 0 10px">最新发布（按版本链）</h2>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px">
+  <section class="card br-chains" id="vr-home-latest-chains" aria-labelledby="h-chains">
+    <div class="br-chains-head">
+      <h2 id="h-chains">最新发布</h2>
+      <span class="muted t12">按版本链直达最新版</span>
+    </div>
+    <div class="br-chains-grid">
       {{range .LatestChains}}
       {{$verRel := .VersionRel}}
-      <div class="card card-pad" style="padding:10px 12px">
-        <div class="muted t12">{{.ChainLabel}}</div>
-        <div class="semibold" style="margin:4px 0"><a href="{{.Permalink}}">{{.VersionName}}</a></div>
-        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
-          <a class="btn btn-sm btn-primary" href="{{.LatestURL}}">最新版书签</a>
-          {{range .TopFiles}}<a class="t12 mono" href="/dl/{{$verRel}}/{{.}}">{{.}}</a>{{end}}
+      <div class="br-chain-item">
+        <div class="br-chain-label">{{.ChainLabel}}</div>
+        <a class="br-chain-ver" href="{{.Permalink}}" title="{{.VersionName}}">{{.VersionName}}</a>
+        <div class="br-chain-acts">
+          <a class="btn btn-sm btn-tinted" href="{{.LatestURL}}">最新版书签</a>
+          {{range .TopFiles}}<a class="br-chain-file" href="/dl/{{$verRel}}/{{.}}" title="{{.}}">{{.}}</a>{{end}}
         </div>
       </div>
       {{end}}
@@ -205,12 +208,11 @@
   {{/* ================= 浏览页第 0–2 级（§3，0.8.2 UI 第一组）：存储根 = 项目列表 / 项目 = 批次列表 / 批次 = 类型层列表 ================= */}}
   {{$here := "存储根"}}{{range .Crumbs}}{{$here = .Name}}{{end}}
   <div class="page-head br-head section">
-    <div class="tile tile-lg tile-solid br-tile" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div>
+    <div class="tile tile-lg tile-solid br-head-tile" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div>
     <div class="grow">
       <h1>{{$here}}</h1>
-      {{/* #17：「本页链接可直接分享」句已按原型删除。 */}}
       <p class="meta">
-        <span><span data-count-of="#br-cards [data-card]">0</span> 个{{if eq .Depth 0}}项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}} · <span data-count-of="#entries .frow[data-name]:not([data-dir])">0</span> 个文件</span>
+        <span><span data-count-of="#br-cards [data-card]">0</span> 个{{if eq .Depth 0}}项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</span>
         <span id="br-recent" hidden>最近更新 <span id="br-recent-t"></span></span>
       </p>
     </div>
@@ -348,48 +350,52 @@
   {{$showTable := false}}
   {{if $layerPage}}{{$showTable = $hasLoose}}{{else if ge .Depth 3}}{{$showTable = true}}{{else}}{{$showTable = $hasRow}}{{end}}
   {{if lt .Depth 3}}
-  {{/* 目录条目以卡片呈现（原型 v2 browse：项目卡 / 批次卡内嵌类型层行 B1 / 类型卡）；散落文件留在下方「本目录文件」表。
-       卡片仍由服务端渲染（§3 现状：不改成前端拉 /api/list）；登录后 browse.js 用 POST /api/space/status 补批次数、类型层行与封版态。 */}}
-  <section class="section" aria-labelledby="h-cards">
-    <div class="section-head">
-      <h2 id="h-cards">{{if eq .Depth 0}}全部项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</h2>
-      {{if eq .Depth 1}}<span class="muted">点类型层直接进入发布页</span>{{else if eq .Depth 2}}<span class="muted">每个类型层是一个发布页：封版后整层上传到 JFrog</span>{{end}}
-      <span class="grow"></span>
-      <span class="search search-sm" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" placeholder="筛选本页" aria-label="筛选本页"></span>
-    </div>
+  <section class="card br-main" aria-labelledby="h-cards">
+    <header class="br-head section-head">
+      <div class="br-head-info">
+        <h2 class="br-head-title" id="h-cards">{{if eq .Depth 0}}全部项目{{else if eq .Depth 1}}批次{{else}}类型层{{end}}</h2>
+        <span class="br-count" data-count-of="#br-cards [data-card]">0</span>
+        {{if eq .Depth 1}}<span class="br-head-sub">点类型层直接进入发布页</span>{{else if eq .Depth 2}}<span class="br-head-sub">每个类型层是一个发布页，封版后整层上传到 JFrog</span>{{end}}
+      </div>
+      <label class="field br-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索">
+        <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+        <input type="search" id="entry-filter" class="sans" placeholder="筛选本页" aria-label="筛选本页">
+      </label>
+    </header>
+    <div id="br-newdir-slot" hidden></div>
     {{if .LoggedIn}}<div id="delete-outcome" aria-live="polite"></div>{{end}}
     {{if $hasCard}}
     <div class="grid {{if eq .Depth 2}}grid-2{{else}}grid-3{{end}} br-cards" id="br-cards" data-level="{{.Depth}}">
       {{range .Entries}}{{if and .Dir (or (lt $.Depth 2) (eq .Name "正式版本") (eq .Name "功能版本"))}}
       {{$rel := printf "%s%s" (or (and $.DirRel (printf "%s/" $.DirRel)) "") .Name}}
       {{if eq $.Depth 0}}
-      <article class="card br-card br-proj lift" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
+      <article class="br-card br-proj" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
         <header class="br-card-head">
           <span class="tile" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>
           <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3><p class="br-stats"><span data-stats></span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
         </header>
         <footer class="br-foot">
-          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
-          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="project" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除项目「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除项目…</button>{{end}}
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
+          <a class="btn btn-sm btn-ghost btn-icon" href="{{.ZipHref}}" title="打包下载" aria-label="打包下载 {{.Name}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg></a>
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm btn-icon br-del" data-space-del="project" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" title="删除项目" aria-label="删除项目「{{.Name}}」"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}
         </footer>
       </article>
       {{else if eq $.Depth 1}}
-      <article class="card batch-card br-card br-batch" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
-        <header>
+      <article class="br-card br-batch" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}">
+        <header class="br-card-head">
           <span class="tile" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span>
-          <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3><p class="stats"><span data-stats></span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
+          <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3><p class="br-stats"><span data-stats></span><span>更新于 <span data-t="card">{{template "tm" .ModTime}}</span></span></p></div>
           <span class="br-new" hidden>最新</span>
         </header>
-        {{if $.LoggedIn}}<div class="br-types" data-types-for="{{$rel}}"><div class="skel late" style="width:60%"></div></div>{{end}}
+        {{if $.LoggedIn}}<div class="br-types" data-types-for="{{$rel}}"><div class="skel late br-skel-bar"></div></div>{{end}}
         <footer class="br-foot">
-          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
-          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="batch" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除批次「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除批次…</button>{{end}}
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>打开</a>
+          <a class="btn btn-sm btn-ghost btn-icon" href="{{.ZipHref}}" title="打包下载" aria-label="打包下载 {{.Name}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg></a>
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm btn-icon br-del" data-space-del="batch" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" title="删除批次" aria-label="删除批次「{{.Name}}」"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}
         </footer>
       </article>
       {{else}}
-      <article class="card type-card br-card br-type lift" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}" data-tone="{{if eq .Name "正式版本"}}formal{{else}}feature{{end}}">
+      <article class="br-card br-type" data-card data-name="{{.Name}}" data-rel="{{$rel}}" data-mod="{{.ModTime}}" data-tone="{{if eq .Name "正式版本"}}formal{{else}}feature{{end}}">
         <header class="br-card-head">
           <span class="tile tile-solid" data-tone="{{if eq .Name "正式版本"}}formal{{else}}feature{{end}}" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span>
           <div class="grow"><h3><a class="br-link" href="{{.Href}}">{{.Name}}</a></h3>
@@ -397,35 +403,50 @@
         </header>
         {{if $.LoggedIn}}<p class="br-jf" data-jf-for="{{$rel}}" hidden></p>{{end}}
         <footer class="br-foot">
-          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>进入发布页</a>
-          <a class="btn btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>
-          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm br-del" data-space-del="layer" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" aria-label="删除类型层「{{.Name}}」"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg>删除本层…</button>{{end}}
+          <a class="btn btn-sm btn-soft" href="{{.Href}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M5 12h14m0 0l-5-5m5 5l-5 5"/></svg>进入发布页</a>
+          <a class="btn btn-sm btn-ghost btn-icon" href="{{.ZipHref}}" title="打包下载" aria-label="打包下载 {{.Name}}"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg></a>
+          {{if $.IsAdmin}}<button type="button" class="btn btn-del btn-sm btn-icon br-del" data-space-del="layer" data-del-rel="{{$rel}}" data-del-name="{{.Name}}" title="删除类型层" aria-label="删除类型层「{{.Name}}」"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M4.5 6h15M9.5 6V4.8A.8.8 0 0 1 10.3 4h3.4a.8.8 0 0 1 .8.8V6m3 0l-.8 12.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 6M10 10.5v6M14 10.5v6"/></svg></button>{{end}}
         </footer>
       </article>
       {{end}}
       {{end}}{{end}}
     </div>
+    <div class="br-filter-empty" id="br-filter-empty" hidden>
+      <h3>没有匹配的项目</h3>
+      <p>换个关键词试试，或清除当前筛选条件。</p>
+      <button type="button" class="btn btn-sm" id="br-filter-clear">清除筛选</button>
+    </div>
     {{else if not $hasRow}}
-    <div class="card empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $.LoggedIn}}点右上角「上传」或「新建文件夹」，也可以把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
+    <div class="empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $.LoggedIn}}点右上角「上传」或「新建文件夹」，也可以把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
     {{end}}
   </section>
   {{end}}
 
   {{if $showTable}}
-  <section class="section">
+  <section class="{{if and (ge .Depth 4) (not $layerPage)}}card vf-main{{else}}section{{end}}">
+    {{if and (ge .Depth 4) (not $layerPage)}}
+    <header class="vf-head-bar section-head">
+      <h2 class="vf-head-title">目录内容（{{len .Entries}} 项）</h2>
+      <label class="field vf-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索">
+        <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+        <input type="search" id="entry-filter" class="sans" placeholder="筛选本页" aria-label="筛选本页">
+      </label>
+    </header>
+    <div id="br-newdir-slot" hidden></div>
+    {{else}}
     <div class="section-head">
-      <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件 · <span data-count-of="#entries .frow[data-name]">0</span> 个{{else if .Path}}文件 · {{len .Entries}} 项{{else}}全部项目{{end}}</h2>
+      <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件（<span data-count-of="#entries .frow[data-name]">0</span> 个）{{else if .Path}}文件（{{len .Entries}} 项）{{else}}全部项目{{end}}</h2>
       {{if $layerPage}}<span class="muted">本层根目录下的散落文件会进封版清单并冻结，但不会上传到 JFrog</span>{{end}}
       {{if ge .Depth 3}}<span class="grow"></span>
-      <span class="search search-sm" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" placeholder="筛选本页" aria-label="筛选本页"></span>{{end}}
+      <label class="field vf-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" class="sans" placeholder="筛选本页" aria-label="筛选本页"></label>{{end}}
     </div>
-    <div class="card ftable" id="entries"{{if ge .Depth 4}} data-uploaders="{{.DirRel}}"{{end}}>
+    {{end}}
+    <div class="{{if not (and (ge .Depth 4) (not $layerPage))}}card {{end}}ftable" id="entries"{{if ge .Depth 4}} data-uploaders="{{.DirRel}}"{{end}}>
       {{if ge .Depth 4}}
-      <div class="frow cols5 head"><span>名称</span><span>上传人</span><span style="text-align:right">大小</span><span>修改时间</span><span class="sr-only">操作</span></div>
+      <div class="frow cols5 head"><span>名称</span><span>上传人</span><span class="br-num-head">大小</span><span>修改时间</span><span class="sr-only">操作</span></div>
       {{else}}
-      <div class="frow head"><span>名称</span><span style="text-align:right">大小</span><span>修改时间</span><span></span></div>
+      <div class="frow head"><span>名称</span><span class="br-num-head">大小</span><span>修改时间</span><span class="sr-only">操作</span></div>
       {{end}}
-      {{/* #17：第 0–2 级（项目 / 批次 / 存储根）「本目录文件」表与发布页散落文件表不再有「上级目录」行（返回走面包屑）。 */}}
       {{if and .ParentHref (ge .Depth 3) (not $layerPage)}}
       <div class="frow{{if ge .Depth 4}} cols5{{end}}"><span class="name"><span class="tile tile-sm" data-ft="folder"><svg class="i" viewBox="0 0 24 24"><path d="M9 5.5L3.5 12 9 18.5M15 5.5l5.5 6.5L15 18.5" transform="rotate(90 12 12)"/></svg></span><a href="{{.ParentHref}}">..（上级目录）</a></span>{{if ge .Depth 4}}<span></span>{{end}}<span></span><span></span><span></span></div>
       {{end}}
@@ -436,8 +457,8 @@
           <a href="{{.Href}}">{{.Name}}</a>
           {{if .Sealed}}<span class="cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}
         </span>
-        {{if ge $.Depth 4}}<span class="by" data-by>{{if not .Dir}}<span class="muted" tabindex="0" data-tip="不是通过网页上传的（例如直接拷进了存储目录），没有上传人记录">—</span>{{end}}</span>{{end}}
-        <span class="size" data-units>{{if .Dir}}—{{else}}{{.Size}}{{end}}</span>
+        {{if ge $.Depth 4}}<span class="by" data-by>{{if not .Dir}}<span class="muted" data-tip="不是通过网页上传的（例如直接拷进了存储目录），没有上传人记录"></span>{{end}}</span>{{end}}
+        <span class="size" data-units>{{if not .Dir}}{{.Size}}{{end}}</span>
         <span class="time" data-t="table">{{template "tm" .ModTime}}</span>
         <span class="ops">
           {{if .Dir}}<a class="btn btn-soft btn-sm" href="{{.ZipHref}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>打包下载</a>{{else}}<a class="btn btn-soft btn-sm" href="{{.Href}}"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4.5 19.5h15"/></svg>下载</a>{{end}}
@@ -448,12 +469,19 @@
       <div class="empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $frozen}}这个文件夹是空的。{{else if $.LoggedIn}}点右上角「上传」或把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
       {{end}}
     </div>
+    {{if and (ge .Depth 4) (not $layerPage)}}
+    <div class="br-filter-empty" id="br-filter-empty" hidden>
+      <h3>没有匹配的文件</h3>
+      <p>换个关键词试试，或清除当前筛选条件。</p>
+      <button type="button" class="btn btn-sm" id="br-filter-clear">清除筛选</button>
+    </div>
+    {{end}}
   </section>
   {{end}}
 
   {{if and .LoggedIn (not $frozen)}}<div class="section drop-hint"><span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span><span>可以把文件或多个文件夹直接拖到页面任意位置，上传到「{{if .Path}}{{.Path}}{{else}}存储根{{end}}」。开始前会先检查同名冲突。</span></div>{{end}}
 
-  <footer class="muted t13" style="margin-top:36px">VersionRelay {{.Version}} · 浏览/下载免登录 · 上传/封版/解封/删除/JFrog 上传需登录</footer>
+  <footer class="muted t13 br-footer">VersionRelay {{.Version}} · 浏览与下载免登录，写操作需登录</footer>
 </main>
 
 {{if and .LoggedIn $layerPage}}
@@ -489,11 +517,11 @@
 {{if .LoggedIn}}
 <script src="/static/sha256.js"></script>
 <script src="/static/upload.js"></script>
-<script src="/static/browse.js"></script>
+<script src="/static/dist/browse.js"></script>
 {{else if lt .Depth 3}}
-{{/* 未登录的第 0–2 级也加载 browse.js：只做页内筛选与「最新」标签（无 __VR__ 配置时脚本不接任何写操作）。
+{{/* 未登录的第 0–2 级也加载 dist/browse.js：只做页内筛选与「最新」标签（无 __VR__ 配置时脚本不接任何写操作）。
      第 3 级未登录发布页仍只加载 app.js（§4 走查断言）。 */}}
-<script src="/static/browse.js"></script>
+<script src="/static/dist/browse.js"></script>
 {{end}}
 {{if and .LoggedIn $layerPage}}<script src="/static/jfrog.js"></script><script src="/static/seal.js"></script>{{end}}
 {{if and .LoggedIn .IsVersionDir}}<script src="/static/seal.js"></script>{{end}}

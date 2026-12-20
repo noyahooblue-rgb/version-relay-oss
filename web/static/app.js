@@ -1299,7 +1299,7 @@
           ? VR.who(u.name, u.login, u.ip, VR.fmtTime(u.at))
           : '<span class="who-name">' + VR.esc(u.name) + "</span>";
       });
-    }).catch(function () { /* the column keeps its 「—」 placeholders */ });
+    }).catch(function () { /* the column stays blank when uploader lookup fails */ });
   };
   VR.fillUploaders();
 

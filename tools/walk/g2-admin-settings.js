@@ -40,12 +40,14 @@
 // Other fixture data is untouched; can run at any position.
 const { launch, shot, log, check, done, login, api, BASE, PASS } = require('./common');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 // Probe-account passwords are generated per run: the probes are created
 // and deleted inside this walk and never log in.
 const probePass = () => 'walk-' + crypto.randomBytes(12).toString('hex');
 const RO_USER = process.env.VR_WALK_RO_USER || 'walk-user';
 const RO_PASS = process.env.VR_WALK_RO_PASS || PASS;
-const PROBE = 'walk-g2-probe';
+const PROBE = 'walk-g2-' + crypto.randomBytes(3).toString('hex');
 const PROBE_IP = '203.0.113.77';
 
 async function waitFor(page, fn, arg, ms = 10000) {
@@ -76,7 +78,7 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     const rows = await page.evaluate(() => [...document.querySelectorAll('#admin-rows .arow')].map(r => ({ login: r.dataset.login, role: (r.querySelector('.role') || {}).textContent })));
     check('§7.1 one row per account, role cell = role_label', rows.length === L.users.length &&
       L.users.every(u => { const r = rows.find(x => x.login === u.login); return r && r.role.trim() === String(u.role_label || '').trim(); }), JSON.stringify(rows).slice(0, 200));
-    const noip = await page.evaluate(() => ({ banner: !!document.getElementById('admin-banner'), ipEditor: !!document.getElementById('f-ips'), ipCol: [...document.querySelectorAll('#admin-table .arow.head [role=columnheader]')].some(h => h.textContent.includes('允许的 IP')) }));
+    const noip = await page.evaluate(() => ({ banner: !!document.getElementById('admin-banner'), ipEditor: !!document.getElementById('f-ips'), ipCol: [...document.querySelectorAll('#admin-table th, #admin-table .arow.head [role=columnheader]')].some(h => h.textContent.includes('允许的 IP')) }));
     check('v2 no IP column / banner / IP editor', !noip.banner && !noip.ipEditor && !noip.ipCol, JSON.stringify(noip));
     await shot(page, 'g2-admin');
 
@@ -86,6 +88,7 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     await page.keyboard.press('Enter');
     const opened = await page.evaluate(s => !!document.querySelector(s + ' .menu.is-open'), rowSel(first.login));
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(80);
     const k3 = await page.evaluate(s => ({ open: !!document.querySelector(s + ' .menu.is-open'), exp: document.querySelector(s + ' [data-menu-btn]').getAttribute('aria-expanded') }), rowSel(first.login));
     check('K3 row menu: Enter opens, Escape closes (aria-expanded=false)', opened && !k3.open && k3.exp === 'false', JSON.stringify(k3));
     check('K3 focus back on the row\'s menu button', (await activeId(page)) === 'menu-btn:' + first.login, await activeId(page));
@@ -194,22 +197,26 @@ function rowSel(login) { return `#admin-rows .arow[data-login="${login}"]`; }
     check(`read-only: version admin ${RO_USER} logs in (see fixture contract in the header)`, roOk);
     if (roOk) {
       await rp.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
-      const a = await rp.evaluate(() => ({ card: !!document.getElementById('admin-noadmin'), rows: !!document.getElementById('admin-rows'), js: [...document.querySelectorAll('script[src]')].some(s => s.getAttribute('src') === '/static/admin.js'), banner: !!document.getElementById('admin-banner') }));
+      const a = await rp.evaluate(() => ({ card: !!document.getElementById('admin-noadmin'), rows: !!document.getElementById('admin-rows'), js: [...document.querySelectorAll('script[src]')].some(s => s.getAttribute('src') === '/static/admin.js' || s.getAttribute('src') === '/static/dist/admin.js'), banner: !!document.getElementById('admin-banner') }));
       check('read-only admin page: explanation card, no list, no banner, no admin.js', a.card && !a.rows && !a.banner && !a.js, JSON.stringify(a));
       await rp.goto(BASE + '/settings/jfrog', { waitUntil: 'networkidle' });
-      const st = await rp.evaluate(() => ({ inputs: document.querySelectorAll('#in-default, #in-formal, #in-func').length, save: !!document.getElementById('btn-save'), barBtns: [...document.querySelectorAll('.actionbar')].map(b => b.querySelectorAll('button').length), cur: document.getElementById('cur-default').textContent }));
-      check('read-only settings page: no inputs, no 保存, bar without buttons, current values shown', st.inputs === 0 && !st.save && st.barBtns.length === 1 && st.barBtns[0] === 0 && st.cur.length > 0, JSON.stringify(st));
+      const st = await rp.evaluate(() => ({ inputs: document.querySelectorAll('#in-default, #in-formal, #in-func').length, save: !!document.getElementById('btn-save'), roBanner: !!document.getElementById('set-ro-banner'), barBtns: document.querySelectorAll('#set-ro-banner button, .actionbar button').length, cur: (document.getElementById('cur-default') || {}).textContent || '' }));
+      check('read-only settings page: no inputs, no 保存, read-only notice without buttons, current values shown', st.inputs === 0 && !st.save && st.roBanner && st.barBtns === 0 && st.cur.length > 0, JSON.stringify(st));
       await shot(rp, 'g2-settings-readonly');
     }
     await roCtx.close();
 
     // ---------- static ----------
-    for (const f of ['admin.js', 'settings-jfrog.js']) {
-      const src = await page.evaluate(async (u) => (await fetch(u)).text(), '/static/' + f);
+    const repoRoot = path.resolve(__dirname, '../..');
+    for (const [label, rel] of [
+      ['web/src/admin/main.tsx', 'web/src/admin/main.tsx'],
+      ['web/src/settings-jfrog/main.tsx', 'web/src/settings-jfrog/main.tsx'],
+    ]) {
+      const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       const lines = src.split('\n').filter(l => !l.trim().startsWith('//'));
       const badText = lines.filter(l => /(indexOf|includes|startsWith|endsWith|match|test|search)\(\s*["'`\/][^"'`]*[\u4e00-\u9fff]/.test(l));
-      check(`static: ${f} has no Chinese message-text matching`, badText.length === 0, badText.join(' || ').slice(0, 200));
-      check(`static: ${f} has no bare fetch( and assigns nothing on C`, !lines.some(l => /(^|[^.\w])fetch\(/.test(l)) && !lines.some(l => /\bC\.[A-Za-z_$]+\s*=[^=]/.test(l)));
+      check(`static: ${label} has no Chinese message-text matching`, badText.length === 0, badText.join(' || ').slice(0, 200));
+      check(`static: ${label} has no bare fetch( and assigns nothing on C`, !lines.some(l => /(^|[^.\w])fetch\(/.test(l)) && !lines.some(l => /\bC\.[A-Za-z_$]+\s*=[^=]/.test(l)));
     }
   } finally {
     if (probeMade) await api(page, '/api/admin/users/delete', { login: PROBE, confirm_login: PROBE });

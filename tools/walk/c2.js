@@ -7,7 +7,8 @@ const { launch, shot, log, check, done, login, api, BASE, LAYER_FORMAL, LAYER_FU
 
 const FUNC_REL = '走查项目/B2026/功能版本';
 const FORMAL_REL = '走查项目/B2026/正式版本';
-const BETA2 = FUNC_REL + '/WALK_1.1.0-beta2_B2026';
+const PROBE_NAME = 'WALK_C2_PROBE';
+const PROBE_REL = FUNC_REL + '/' + PROBE_NAME;
 
 async function modalState(page) {
   return page.evaluate(() => {
@@ -82,23 +83,27 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
   const { browser, page } = await launch();
   log('== C2 dangerous confirmations ==');
   await login(page);
-  // Normalize layer states: both unsealed.
-  await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本' }).catch(() => {});
-  await api(page, '/api/unseal', { path: FORMAL_REL, confirm_name: '正式版本' }).catch(() => {});
+  await page.goto(BASE + '/browse/', { waitUntil: 'networkidle' });
+  const initFunc = (await api(page, '/api/seal/layer-status', { path: FUNC_REL })).body || {};
+  const wasSealed = initFunc.state === 'sealed';
+  // Under v1.5 unseal guard, append-unseal keeps existing manifest folders
+  // locked while allowing a fresh probe folder (WALK_C2_PROBE) inside 功能版本
+  // to be freely tested for file-delete / version-delete / R4 replace.
+  if (wasSealed) {
+    await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本', mode: 'append' });
+  }
+  await api(page, '/api/unseal', { path: FORMAL_REL, confirm_name: '正式版本', mode: 'append' }).catch(() => {});
+  const probeDir = STORAGE + '/' + PROBE_REL;
+  fs.mkdirSync(probeDir, { recursive: true });
+  fs.writeFileSync(probeDir + '/发布说明.md', '# C2 probe\nwalk fixture\n');
+  fs.writeFileSync(probeDir + '/probe.bin', 'c2-probe-data\n');
 
-  const fileExists = async (rel) => {
-    const r = await page.evaluate(async (p) => {
-      const resp = await fetch('/browse/' + p.split('/').map(encodeURIComponent).join('/'), { method: 'GET' });
-      return resp.status;
-    }, rel).catch(() => 0);
-    return r === 200;
-  };
-
+  try {
   // 1) delete file (level 1) — V-5（设计一致性批）: the light grade
   // is now the inline .popover, focus starting on 「取消」; Enter
   // there dismisses, Enter on the danger button is blocked (G-2).
   log(' -- case: 删文件（气泡）');
-  await page.goto(BASE + LAYER_FUNC + '/' + enc('WALK_1.1.0-beta2_B2026'), { waitUntil: 'networkidle' });
+  await page.goto(BASE + LAYER_FUNC + '/' + enc(PROBE_NAME), { waitUntil: 'networkidle' });
   await page.locator('[data-del-path]:not([data-del-dir="1"])').first().click();
   await page.waitForSelector('.popover', { timeout: 6000 }).catch(() => {});
   const pop1 = await page.evaluate(() => {
@@ -112,7 +117,7 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
   await page.waitForTimeout(400);
   check('C2 删文件: Enter on 取消 dismisses, file untouched',
     !(await page.evaluate(() => !!document.querySelector('.popover'))) &&
-    fs.existsSync(STORAGE + '/' + BETA2 + '/发布说明.md'));
+    fs.existsSync(probeDir + '/发布说明.md'));
   await page.locator('[data-del-path]:not([data-del-dir="1"])').first().click();
   await page.waitForSelector('.popover', { timeout: 6000 }).catch(() => {});
   await page.locator('.popover [data-ok]').focus();
@@ -120,7 +125,7 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
   await page.waitForTimeout(400);
   check('C2 删文件: Enter on the danger button is blocked (G-2)',
     !!(await page.evaluate(() => !!document.querySelector('.popover'))) &&
-    fs.existsSync(STORAGE + '/' + BETA2 + '/发布说明.md'));
+    fs.existsSync(probeDir + '/发布说明.md'));
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
 
@@ -133,40 +138,16 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
     async () => fs.existsSync(STORAGE + '/走查项目/B2026/正式版本/WALK_1.0.0_B2026/子目录'),
     { dangerFocus: true });
 
-  // 3) unseal layer (level 2)
-  const sealRes = await api(page, '/api/seal', { path: FUNC_REL });
-  log('  seal 功能版本 for unseal probe:', sealRes.status, sealRes.text);
-  if (sealRes.body && sealRes.body.task_id) {
-    for (let i = 0; i < 40; i++) {
-      const st = await api(page, '/api/seal/status', { task_id: sealRes.body.task_id });
-      if (st.body && (st.body.state === 'done' || st.body.state === 'failed')) break;
-      await page.waitForTimeout(500);
-    }
-  }
-  await probe(page, '解封',
-    async () => {
-      await page.goto(BASE + LAYER_FUNC, { waitUntil: 'networkidle' });
-      await page.click('#btn-more'); // P5: 解封在「更多」菜单内，菜单关着时按钮不可见（0.8.2 UI p1 集成同步）
-      await page.click('#btn-unseal');
-    },
-    async () => {
-      await page.goto(BASE + LAYER_FUNC, { waitUntil: 'networkidle' });
-      return page.evaluate(() => (window.__VR__ || {}).sealed === true);
-    },
-    { dangerFocus: true, dangerTypedText: '功能版本' });
-  await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本' });
-
-  // 4) delete version folder (level 3, typed name) — since
-  // 0.8.2 UI p2 the entry is the parent (type-layer) listing's
-  // row action (the version page itself keeps
-  // no delete button); the §2.3 token flow drives it.
+  // 3) delete version folder (level 3, typed name) — runs on the unsealed probe folder.
   await probe(page, '删版本文件夹',
     async () => {
       await page.goto(BASE + LAYER_FUNC, { waitUntil: 'networkidle' });
-      await page.locator('[data-del-version][data-del-path="' + BETA2 + '"]').click();
+      const sel = '[data-vf-del="' + PROBE_NAME + '"], [data-del-version][data-del-path="' + PROBE_REL + '"]';
+      await page.locator(sel).first().waitFor({ timeout: 8000 });
+      await page.locator(sel).first().click();
     },
-    async () => fs.existsSync(STORAGE + '/' + BETA2),
-    { typedText: 'WALK_1.1.0-beta2_B2026' });
+    async () => fs.existsSync(probeDir),
+    { typedText: PROBE_NAME });
 
   // 5) delete layer (space page, typed name)
   await probe(page, '删层',
@@ -187,8 +168,8 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
     { typedText: 'B2026' });
 
   // 7) empty trash (level 2) — seed one trash item first
-  fs.writeFileSync(STORAGE + '/' + BETA2 + '/c2-trash.txt', 'trash probe\n');
-  const delRes = await api(page, '/api/fs/delete', { path: BETA2 + '/c2-trash.txt' });
+  fs.writeFileSync(probeDir + '/c2-trash.txt', 'trash probe\n');
+  const delRes = await api(page, '/api/fs/delete', { path: PROBE_REL + '/c2-trash.txt' });
   log('  seed trash item:', delRes.status);
   await probe(page, '清空回收区',
     async () => {
@@ -203,16 +184,15 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
   // clearing is /api/trash/empty; there is no per-item delete)
   const tl = await api(page, '/api/trash/list', {});
   for (const it of (tl.body.items || [])) await api(page, '/api/trash/restore', { session: it.session });
-  await api(page, '/api/fs/delete', { path: BETA2 + '/c2-trash.txt' });
+  await api(page, '/api/fs/delete', { path: PROBE_REL + '/c2-trash.txt' });
   await api(page, '/api/trash/empty', { confirm: '删除' });
 
-  // 8) delete account (level 3, typed login)
+  // 8) delete account (level 3, typed login + G-2 Enter blocked on danger button)
   const adminMenuAct = async (loginName, act) => {
-    await page.evaluate(([ln, a]) => {
-      const row = document.querySelector('.arow[data-login="' + ln + '"]');
-      row.querySelector('[data-menu-btn]').click();
-      row.querySelector('[data-act="' + a + '"]').click();
-    }, [loginName, act]);
+    const row = page.locator('.arow[data-login="' + loginName + '"]');
+    await row.waitFor({ timeout: 6000 });
+    await row.locator('[data-menu-btn]').click();
+    await row.locator('[data-act="' + act + '"]').click();
   };
   await probe(page, '删账号',
     async () => {
@@ -223,9 +203,9 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
       const l = await api(page, '/api/admin/users/list', {});
       return (l.body.users || []).some(u => u.login === 'walk-user');
     },
-    { typedText: 'walk-user' });
+    { typedText: 'walk-user', dangerFocus: true, dangerTypedText: 'walk-user' });
 
-  // 9) disable account (level 2)
+  // 9) disable account (level 2 + G-2 Enter blocked on danger button)
   await probe(page, '禁用账号',
     async () => {
       await page.goto(BASE + '/admin/users', { waitUntil: 'networkidle' });
@@ -235,14 +215,15 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
       const l = await api(page, '/api/admin/users/list', {});
       const u = (l.body.users || []).find(x => x.login === 'walk-user');
       return !!u && u.status === '正常';
-    });
+    },
+    { dangerFocus: true });
 
   // 10) (retired in redesign v2: there are no IP bindings to change)
 
   // 11) R4 batch replace: go button disabled until the checkbox
   // is ticked; Enter never starts a replace upload.
   log(' -- case: R4整批替换');
-  await page.goto(BASE + LAYER_FUNC + '/' + enc('WALK_1.1.0-beta2_B2026'), { waitUntil: 'networkidle' });
+  await page.goto(BASE + LAYER_FUNC + '/' + enc(PROBE_NAME), { waitUntil: 'networkidle' });
   const initReqs = [];
   page.on('request', r => { if (r.url().includes('/api/upload/init')) initReqs.push(r.url()); });
   // Buffer payload: a filesystem path with a non-ASCII name
@@ -265,10 +246,6 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
   await page.waitForTimeout(600);
   check('C2 R4: Enter does not start the replace upload', initReqs.length === 0, 'init requests=' + initReqs.length);
   await shot(page, 'c2-r4');
-  // Focus sits on the drawer's close button after opening (C1
-  // focus transfer), so the Enter above may already have closed
-  // the drawer — which is the safe settle path. Close only if
-  // it is still open.
   const drawerOpen = await page.evaluate(() => {
     const d = document.querySelector('#upload-drawer');
     return d && !d.hidden;
@@ -280,8 +257,39 @@ async function probe(page, name, openFn, probeFn, opts = {}) {
     return !!b && b.textContent.includes('已存在，未替换');
   });
   check('C2 R4: closing settles the item as 未替换', settled);
-  const after = fs.readFileSync(STORAGE + '/' + BETA2 + '/发布说明.md', 'utf8');
+  const after = fs.readFileSync(probeDir + '/发布说明.md', 'utf8');
   check('C2 R4: on-disk file untouched', !after.includes('R4 probe'), after.slice(0, 40));
+
+  // Remove the probe folder before sealing so 功能版本 returns to its original fixture folders.
+  fs.rmSync(probeDir, { recursive: true, force: true });
+
+  // 12) unseal layer (v1.5 unseal guard modal + G-2 Enter blocked on danger button)
+  const sealRes = await api(page, '/api/seal', { path: FUNC_REL });
+  log('  seal 功能版本 for unseal probe:', sealRes.status, sealRes.text);
+  if (sealRes.body && sealRes.body.task_id) {
+    for (let i = 0; i < 40; i++) {
+      const st = await api(page, '/api/seal/status', { task_id: sealRes.body.task_id });
+      if (st.body && (st.body.state === 'done' || st.body.state === 'failed')) break;
+      await page.waitForTimeout(500);
+    }
+  }
+  await probe(page, '解封',
+    async () => {
+      await page.goto(BASE + LAYER_FUNC, { waitUntil: 'networkidle' });
+      await page.click('#btn-more');
+      await page.click('#btn-unseal');
+    },
+    async () => {
+      await page.goto(BASE + LAYER_FUNC, { waitUntil: 'networkidle' });
+      return page.evaluate(() => (window.__VR__ || {}).sealed === true);
+    },
+    { dangerFocus: true, dangerTypedText: '功能版本' });
+  if (!wasSealed) {
+    await api(page, '/api/unseal', { path: FUNC_REL, confirm_name: '功能版本', mode: 'append' });
+  }
+  } finally {
+    fs.rmSync(probeDir, { recursive: true, force: true });
+  }
 
   await browser.close();
   done('C2');

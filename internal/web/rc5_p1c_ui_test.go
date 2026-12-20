@@ -119,8 +119,9 @@ func TestRC5P1cStaticJSContracts(t *testing.T) {
 		}
 	}
 	checkFile("web/static/seal.js", []string{"/api/seal/clear-abnormal", `mode: "delete"`, "data-clear-abnormal"})
-	checkFile("web/static/diff.js", []string{"撤销已上生产", "标为已上生产", "isAdmin"})
+	checkFile("web/static/dist/diff.js", []string{"撤销已上生产", "标为已上生产", "isAdmin"})
 	checkFile("web/static/jfrog.js", []string{`J.admin && (lst === "unsealed" || lst === "sealed")`, "vr-delete-reason", "reason: res.reason"})
-	checkFile("web/static/browse.js", []string{"vr-delete-reason", "reason: res.reason"})
-	checkFile("web/static/space.js", []string{"if (!isAdmin) return Promise.resolve();"})
+	checkFile("web/src/browse/main.tsx", []string{"vr-delete-reason", "reason: res.reason"})
+	checkFile("web/src/space/main.tsx", []string{"if (!cfg.isAdmin ||"})
+	checkFile("web/static/dist/space.js", []string{"isAdmin"})
 }
