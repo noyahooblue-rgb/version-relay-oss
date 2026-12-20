@@ -11,11 +11,17 @@ func setReadOnly(path string, ro bool) error {
 	if err != nil {
 		return err
 	}
-	mode := fi.Mode().Perm()
+	old := fi.Mode().Perm()
+	mode := old
 	if ro {
 		mode &^= 0o222
 	} else {
 		mode |= 0o200
+	}
+	if mode == old {
+		// Already in the wanted state: chmod would still bump ctime, which changes the
+		// file identity the hash cache keys on and appends a duplicate record.
+		return nil
 	}
 	return os.Chmod(path, mode)
 }
