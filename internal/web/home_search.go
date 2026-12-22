@@ -4,7 +4,9 @@ package web
 // and N9-12 (Copy Download Command — PowerShell 5.1 & curl with resume + SHA-256).
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -76,6 +78,10 @@ type versionSearchIndex struct {
 	mapMu sync.Mutex
 	byRel map[string]*searchSlot
 
+	classMu    sync.Mutex
+	classNames map[string]string              // one copy of every class name
+	classLists map[[sha256.Size]byte]classSet // one copy of every distinct list
+
 	ready atomic.Bool // the startup build has finished
 
 	dirtyMu sync.Mutex
@@ -90,6 +96,76 @@ type searchSlot struct {
 	mtime  int64
 	snapID string
 	sealed bool
+}
+
+// classSet is the class list of one or more versions with its
+// lower-case form. Consecutive builds mostly hold the same classes, so
+// lists and names are shared between versions (never modified).
+type classSet struct{ names, lower []string }
+
+func (idx *versionSearchIndex) shareClasses(names []string) classSet {
+	if len(names) == 0 {
+		return classSet{}
+	}
+	h := sha256.New()
+	for _, n := range names {
+		_, _ = io.WriteString(h, n)
+		_, _ = h.Write([]byte{0})
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	idx.classMu.Lock()
+	defer idx.classMu.Unlock()
+	if cs, ok := idx.classLists[sum]; ok {
+		return cs
+	}
+	if idx.classLists == nil {
+		idx.classLists, idx.classNames = map[[sha256.Size]byte]classSet{}, map[string]string{}
+	}
+	one := func(n string) string {
+		if have, ok := idx.classNames[n]; ok {
+			return have
+		}
+		n = strings.Clone(n) // do not keep the whole snapshot text alive
+		idx.classNames[n] = n
+		return n
+	}
+	cs := classSet{names: make([]string, len(names)), lower: make([]string, len(names))}
+	for i, n := range names {
+		cs.names[i], cs.lower[i] = one(n), one(strings.ToLower(n))
+	}
+	idx.classLists[sum] = cs
+	return cs
+}
+
+// dropUnusedClasses forgets lists no published version uses. Caller
+// holds mapMu.
+func (idx *versionSearchIndex) dropUnusedClasses() {
+	used := map[*string]bool{}
+	for _, sl := range idx.byRel {
+		if len(sl.entry.Classes) > 0 {
+			used[&sl.entry.Classes[0]] = true
+		}
+	}
+	idx.classMu.Lock()
+	defer idx.classMu.Unlock()
+	dropped := false
+	for k, cs := range idx.classLists {
+		if !used[&cs.names[0]] {
+			delete(idx.classLists, k)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return
+	}
+	idx.classNames = map[string]string{}
+	for _, cs := range idx.classLists {
+		for i := range cs.names {
+			idx.classNames[cs.names[i]] = cs.names[i]
+			idx.classNames[cs.lower[i]] = cs.lower[i]
+		}
+	}
 }
 
 func (s *Server) searchIdx() *versionSearchIndex {
@@ -124,6 +200,9 @@ func withLower(e SearchIndexEntry) SearchIndexEntry {
 	e.filesLower = make([]string, len(e.Files))
 	for j, f := range e.Files {
 		e.filesLower[j] = strings.ToLower(f)
+	}
+	if len(e.classesLower) == len(e.Classes) {
+		return e // shared list, already prepared
 	}
 	e.classesLower = make([]string, len(e.Classes))
 	for j, c := range e.Classes {
@@ -293,6 +372,9 @@ func (s *Server) scanSearch(prefix string, force, background bool) {
 			delete(idx.byRel, rel)
 		}
 	}
+	if prefix == "" {
+		idx.dropUnusedClasses()
+	}
 	idx.mapMu.Unlock()
 	s.publishSearch()
 }
@@ -429,6 +511,7 @@ func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID str
 			}
 		}
 	}
+	cs := s.searchIdx().shareClasses(classes)
 	return withLower(SearchIndexEntry{
 		VersionName:  name,
 		VersionRel:   verRel,
@@ -439,7 +522,8 @@ func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID str
 		Sealed:       sealed,
 		ModTime:      modTime,
 		Files:        files,
-		Classes:      classes,
+		Classes:      cs.names,
+		classesLower: cs.lower,
 	})
 }
 

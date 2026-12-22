@@ -483,6 +483,7 @@
     // sun/moon for the theme button (G-8), the JFrog status icons
     // (P-5), undo for toast undo buttons (G-6), and the file-type
     // icons for version-page rows (V-4; data-ft colours them).
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     "moon": '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
     "x-circle": '<circle cx="12" cy="12" r="8.5"/><path d="M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6"/>',
@@ -658,7 +659,7 @@
         src.parentNode.removeChild(src);
       } else {
         // Pages without crumbs (settings / admin): 存储根 › 设置 › h1.
-        items.push({ name: "存储根", href: "/browse/" });
+        items.push({ name: "版本库", href: "/browse/" });
         if (/^\/(settings|admin)\//.test(location.pathname)) items.push({ name: "设置", href: "" });
         var h1 = document.querySelector("main h1");
         var ht = h1 ? (h1.textContent || "").replace(/\s+/g, " ").trim() : "";
@@ -995,18 +996,23 @@
       modal.className = "modal glass glass-strong";
       modal.setAttribute("role", "alertdialog");
       modal.setAttribute("aria-modal", "true");
-      var level = opts.level || 1;
       var html = "";
-      // G-7 (design-consistency pass): the grade badge always
-      // shows and reads 轻 / 中 / 重, as in the prototype pages
-      // (it used to appear only above grade 1, as 需要确认 / 高风险）.
-      html += '<span class="level l' + level + '">' +
-        (level === 3 ? "重" : level === 2 ? "中" : "轻") + "</span>";
-      html += "<h2>" + VR.esc(opts.title || "确认") + "</h2>";
-      if (opts.lead) html += '<p class="lead">' + VR.esc(opts.lead) + "</p>";
+      // 标题、说明固定在上，按钮固定在下，只有中间滚动：清单再长，
+      // 标题、原因和按钮也始终看得见。
+      // opts.sum: {num, text, note} 一个大数字的结论；
+      // opts.more: {label, items: [[left, right]]} 默认收起的明细。
+      html += '<div class="modal-head"><h2>' + VR.esc(opts.title || "确认") + "</h2>" +
+        (opts.lead ? '<p class="lead">' + VR.esc(opts.lead) + "</p>" : "") + '</div><div class="modal-body">';
+      if (opts.sum) {
+        html += '<div class="modal-sum"><b>' + VR.esc(opts.sum.num) + "</b><span>" + VR.esc(opts.sum.text) + "</span><span>" + VR.esc(opts.sum.note || "") + "</span></div>";
+      }
+      if (opts.more && opts.more.items.length) {
+        html += '<details class="modal-more"><summary>' + VR.icon("chev", "i-sm") + VR.esc(opts.more.label) + "</summary><ul>" +
+          opts.more.items.map(function (it) { return "<li><span>" + VR.esc(it[0]) + "</span><span>" + VR.esc(it[1] || "") + "</span></li>"; }).join("") + "</ul></details>";
+      }
       if (opts.cons && opts.cons.length) {
         html += '<ul class="cons">' + opts.cons.map(function (c) {
-          return '<li><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.01"/></svg><span>' + VR.esc(c) + "</span></li>";
+          return "<li>" + VR.icon("info-circle", "i-sm") + "<span>" + VR.esc(c) + "</span></li>";
         }).join("") + "</ul>";
       }
       if (opts.bodyHtml) html += opts.bodyHtml;
@@ -1020,7 +1026,7 @@
           rt + '" aria-describedby="vr-confirm-hint"></span>' +
           '<span class="msg err" id="vr-confirm-hint" aria-live="polite" hidden>与「' + rt + '」不一致</span></div>';
       }
-      html += '<div class="acts">' +
+      html += '</div><div class="acts">' +
         (opts.noCancel ? "" : '<button type="button" class="btn" data-act="cancel">' +
           VR.esc(opts.cancelText || "取消") + '</button>') +
         '<button type="button" class="btn ' + (opts.noCancel ? "" : (opts.danger ? "btn-danger" : "btn-primary")) +
@@ -1415,6 +1421,79 @@
         '<span class="nm">' + VR.esc(f.name) + '</span><span class="sz">' + VR.esc(VR.fmtSize(f.size)) + "</span></li>";
     }).join("");
     box.hidden = false;
+  });
+
+  // ---------- 版本分组：每个子版本的最新版和旧版 ----------
+  // 版本名形如 <前缀>_V01.1Y_B53.07：B 之前相同的是同一个子版本，
+  // B 后面的数字最大的是最新版。认不出的名字各自单独成组（不猜）。
+  // VR.verGroups(names) → [{key, sub, latest, older: [新→旧]}]，组按首次出现排序；
+  // VR.verParts(name) → {key, sub, build, num, major, minor}。
+  VR.verParts = function (name) {
+    var m = /^(.*?)([^_]*)_B(\d+)(?:\.(\d+))?$/.exec(String(name));
+    if (!m) return { key: String(name), sub: "", build: String(name), num: "", major: 0, minor: 0 };
+    var v = m[2].split(".");
+    return {
+      key: m[1] + m[2], sub: v.length > 1 ? v[v.length - 1] : m[2],
+      build: "B" + m[3] + (m[4] ? "." + m[4] : ""), num: m[4] || m[3],
+      major: +m[3], minor: m[4] ? +m[4] : -1
+    };
+  };
+  // 大卡上的版本号：大字是最后一段，前面的「B53.」用小字，免得 B43.02 和 B44.02 看着一样。
+  VR.bigBuild = function (p) {
+    var pre = p.num ? p.build.slice(0, p.build.length - p.num.length) : "";
+    return (pre ? "<small>" + VR.esc(pre) + "</small>" : "") + VR.esc(p.num);
+  };
+  VR.verGroups = function (names) {
+    var order = [], by = {};
+    names.forEach(function (n) {
+      var p = VR.verParts(n);
+      p.name = n;
+      if (!by[p.key]) { by[p.key] = []; order.push(p.key); }
+      by[p.key].push(p);
+    });
+    var subs = {};
+    order.forEach(function (k) { var s = by[k][0].sub; subs[s] = (subs[s] || 0) + 1; });
+    return order.map(function (k) {
+      var l = by[k].sort(function (a, b) { return b.major - a.major || b.minor - a.minor; });
+      // 同一层有两个应用用了同一个子版本号时，标签带上完整前缀以免混淆
+      return { key: k, sub: l[0].sub, label: !l[0].sub ? "" : subs[l[0].sub] > 1 ? k : "子版本 " + l[0].sub, latest: l[0], older: l.slice(1) };
+    });
+  };
+  VR.groupAnonCards = function () {
+    var box = document.getElementById("anon-cards");
+    if (!box) return;
+    var cards = {};
+    box.querySelectorAll(".vf-card[data-name]").forEach(function (c) { cards[c.getAttribute("data-name")] = c; });
+    var old = document.createElement("section");
+    old.className = "pv-old";
+    old.innerHTML = '<div class="section-head"><h2>旧版本</h2></div>';
+    VR.verGroups(Object.keys(cards)).forEach(function (g) {
+      var top = cards[g.latest.name];
+      top.querySelector(".pv-label").textContent = g.label;
+      top.querySelector(".pv-num").innerHTML = VR.bigBuild(g.latest);
+      box.appendChild(top);
+      if (!g.older.length) return;
+      var h = document.createElement("h3");
+      h.className = "pv-sub";
+      h.textContent = g.label;
+      old.appendChild(h);
+      g.older.forEach(function (p) {
+        var c = cards[p.name];
+        c.classList.remove("is-latest");
+        c.classList.add("is-old");
+        c.querySelector(".pv-num").textContent = p.build;
+        c.querySelector(".pv-dl").classList.remove("btn-primary");
+        c.querySelector(".pv-dl").classList.add("btn-sm");
+        old.appendChild(c);
+      });
+    });
+    // 旧版本放在同一个容器里：按 #anon-cards 计数和重新读取的代码不受影响
+    if (old.children.length > 1) box.appendChild(old);
+  };
+  VR.groupAnonCards();
+  document.querySelectorAll("[data-build-of]").forEach(function (el) {
+    var p = VR.verParts(el.getAttribute("data-build-of"));
+    el.textContent = p.num ? p.build : "";
   });
 
   // ---------- self-service password change ----------

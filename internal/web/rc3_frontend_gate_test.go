@@ -9,10 +9,12 @@ package web
 //   - releaseUpload releases a never-started file's declaration
 //     per file via /api/space/reserve/drop (not only via an
 //     upload-session abort, which a never-started file lacks).
-//   - While an item hashes, a keep-alive interval stamps its
-//     reservation via /api/space/reserve/touch — hashing is
-//     session progress (§14.3 renewal-by-any-progress) but
-//     produces no server traffic of its own.
+//   - While a transfer runs (hashing and sending are one pass
+//     now, no separate hash phase), run() in
+//     web/src/lib/transfer/index.ts stamps its reservation via
+//     /api/space/reserve/touch on a setInterval and clears it in
+//     finally — a pause or a slow server may send no chunks for
+//     a long time (§14.3 renewal-by-any-progress).
 //   - An init refused because the reservation idled out is
 //     recovered ONCE: re-reserve this file, retry init; a space
 //     refusal from the re-reserve surfaces as handled (the
@@ -42,7 +44,7 @@ import (
 
 // rc3FrontendViolations reports every way src breaks the rc3
 // reservation-recovery contracts.
-func rc3FrontendViolations(src string) []string {
+func rc3FrontendViolations(src, transferSrc string) []string {
 	var out []string
 
 	if body, ok := jsFuncBody(src, "releaseUpload"); !ok {
@@ -62,12 +64,6 @@ func rc3FrontendViolations(src string) []string {
 	if body, ok := jsFuncBody(src, "uploadOne"); !ok {
 		out = append(out, "uploadOne body not found")
 	} else {
-		if !strings.Contains(body, "/api/space/reserve/touch") || !strings.Contains(body, "setInterval") {
-			out = append(out, "uploadOne must keep the reservation alive while hashing (touch keep-alive interval)")
-		}
-		if !strings.Contains(body, "stopKeepAlive") {
-			out = append(out, "uploadOne must stop the keep-alive when hashing ends (stopKeepAlive)")
-		}
 		if !strings.Contains(body, "initWithRetry") || !strings.Contains(body, "reserveFor([it])") {
 			out = append(out, "uploadOne must re-reserve once and retry init after a reservation-expiry refusal (initWithRetry)")
 		}
@@ -88,6 +84,17 @@ func rc3FrontendViolations(src string) []string {
 		}
 	}
 
+	if body, ok := jsFuncBody(transferSrc, "run"); !ok {
+		out = append(out, "transfer run() body not found")
+	} else {
+		if !strings.Contains(body, "/api/space/reserve/touch") || !strings.Contains(body, "setInterval") {
+			out = append(out, "transfer run() must keep the reservation alive (touch keep-alive interval)")
+		}
+		if !strings.Contains(body, "clearInterval") {
+			out = append(out, "transfer run() must clear the keep-alive in finally (clearInterval)")
+		}
+	}
+
 	if body, ok := jsFuncBody(src, "reserveFor"); !ok {
 		out = append(out, "reserveFor body not found")
 	} else {
@@ -100,7 +107,8 @@ func rc3FrontendViolations(src string) []string {
 
 func TestRC3FrontendGate(t *testing.T) {
 	src := readWebAsset(t, "static", "upload.js")
-	if v := rc3FrontendViolations(src); len(v) > 0 {
+	transfer := readWebAsset(t, "src", "lib", "transfer", "index.ts")
+	if v := rc3FrontendViolations(src, transfer); len(v) > 0 {
 		t.Fatalf("rc3 frontend contract violations:\n%s", strings.Join(v, "\n"))
 	}
 }
@@ -126,10 +134,6 @@ function reserveFor(list) {
   });
 }
 function uploadOne(it) {
-  var keepAlive = setInterval(function () {
-    postJSON("/api/space/reserve/touch", { session_id: it.spaceSession }).catch(function () {});
-  }, 20000);
-  function stopKeepAlive() { clearInterval(keepAlive); }
   function initWithRetry() {
     return doInit().catch(function (err) {
       var expired = code(err) === "session_not_found" && it.spaceSession;
@@ -144,34 +148,53 @@ function uploadOne(it) {
   return initWithRetry().catch(function (err) { if (err.handled) return; });
 }
 `
-	if v := rc3FrontendViolations(good); len(v) > 0 {
+	transferGood := `
+async function run(overwrite) {
+  const touch = setInterval(() => {
+    if (spaceSession) postJSON("/api/space/reserve/touch", o.csrf, { session_id: spaceSession }).catch(() => undefined);
+  }, TOUCH_MS);
+  try { return await open(); } finally { clearInterval(touch); }
+}
+`
+	if v := rc3FrontendViolations(good, transferGood); len(v) > 0 {
 		t.Fatalf("compliant source flagged: %v", v)
 	}
 	breaks := []struct {
 		name string
-		mut  func(string) string
+		mut  func(string) string // mutates upload.js source
+		tmut func(string) string // mutates transfer source
 	}{
 		{"drop branch removed", func(s string) string {
 			return strings.Replace(s, "/api/space/reserve/drop", "/api/space/reserve/nope", 1)
-		}},
-		{"keep-alive removed", func(s string) string {
+		}, nil},
+		{"keep-alive removed", nil, func(s string) string {
 			return strings.Replace(s, "/api/space/reserve/touch", "/api/space/reserve/nope", 1)
+		}},
+		{"keep-alive clear removed", nil, func(s string) string {
+			return strings.Replace(s, "clearInterval(touch)", "void touch", 1)
 		}},
 		{"re-reserve removed", func(s string) string {
 			return strings.Replace(s, "reserveFor([it])", "reserveFor([])", 1)
-		}},
+		}, nil},
 		{"expiry code trigger removed", func(s string) string {
 			return strings.Replace(s, `"session_not_found"`, `"some_other_code"`, 1)
-		}},
+		}, nil},
 		{"handled flag removed", func(s string) string {
 			return strings.Replace(s, "handled.handled = true", "handled.handled = false", 1)
-		}},
+		}, nil},
 		{"stale-session clear removed", func(s string) string {
 			return strings.Replace(s, `it.spaceSession = "";`, `it.spaceSession = "x";`, 1)
-		}},
+		}, nil},
 	}
 	for _, b := range breaks {
-		if v := rc3FrontendViolations(b.mut(good)); len(v) == 0 {
+		src, tr := good, transferGood
+		if b.mut != nil {
+			src = b.mut(src)
+		}
+		if b.tmut != nil {
+			tr = b.tmut(tr)
+		}
+		if v := rc3FrontendViolations(src, tr); len(v) == 0 {
 			t.Fatalf("negative control %q passed the gate — the gate does not bite", b.name)
 		}
 	}

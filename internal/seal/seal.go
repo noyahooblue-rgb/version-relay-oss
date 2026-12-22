@@ -128,6 +128,10 @@ type Store struct {
 	mu    sync.Mutex // serializes record file writes
 	locks *keyedMutex
 
+	recoverMu sync.Mutex     // one recovery decision at a time (recover.go)
+	recoverWG sync.WaitGroup // background checks of recovered layers
+	closing   atomic.Bool    // set by Close: background reads stop
+
 	layerWalks atomic.Int64 // rc5 §17: full layer walks (collectLayer)
 
 	treeMu    sync.Mutex

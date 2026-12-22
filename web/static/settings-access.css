@@ -11,7 +11,7 @@
 /* ---------- workspace header ---------- */
 .ac-head {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  padding: 14px var(--panel-x) 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
 }
 .ac-head-info { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
 .ac-summary { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); font-variant-numeric: tabular-nums; }
@@ -26,7 +26,7 @@
 /* ---------- 401 auth-expired inline banner ---------- */
 .ac-auth-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 12px 20px; border-bottom: 1px solid var(--line);
+  padding: 12px var(--panel-x); border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--c-danger) 8%, var(--bg-card));
   color: var(--ink-danger); font-size: var(--fs-13);
 }
@@ -35,7 +35,7 @@
 /* ---------- section headings inside the workspace ---------- */
 .ac-sec-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 14px 20px 10px; background: var(--bg-card-sub);
+  padding: 14px var(--panel-x) 10px;
   border-bottom: 1px solid var(--line);
 }
 .ac-sec-head-top { border-top: 1px solid var(--line); }
@@ -50,7 +50,7 @@
 
 /* ---------- feature switch rows ---------- */
 .ac-feat-row {
-  display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+  display: flex; align-items: center; gap: 14px; padding: 14px var(--panel-x);
   border-bottom: 1px solid var(--line); min-height: 64px;
   transition: background var(--dur-micro) var(--ease-enter);
 }
@@ -94,7 +94,7 @@
 .ac-switch-track::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
   border-radius: 50%; background: var(--on-accent);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-1) 25%, transparent);
   transition: transform var(--dur-s) var(--ease-move);
 }
 .ac-switch input:checked + .ac-switch-track { background: var(--c-sealed); }
@@ -109,7 +109,7 @@
 .ac-seg[data-disabled="1"] { opacity: .48; pointer-events: none; }
 
 /* ---------- CIDR allowlist section ---------- */
-.ac-cidr-panel { padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
+.ac-cidr-panel { padding: 16px var(--panel-x) 14px; border-bottom: 1px solid var(--line); }
 .ac-cidr-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ac-cidr-field { flex: 1 1 280px; height: 40px; gap: 8px; }
 .ac-cidr-field .i { flex: none; color: var(--text-2); }
@@ -124,8 +124,8 @@
   text-align: left; font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
   padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.ac-table th:first-child, .ac-table td:first-child { padding-left: 20px; }
-.ac-table th:last-child, .ac-table td:last-child { padding-right: 16px; }
+.ac-table th:first-child, .ac-table td:first-child { padding-left: var(--panel-x); }
+.ac-table th:last-child, .ac-table td:last-child { padding-right: var(--panel-x); }
 .ac-table td { padding: 0 12px; height: 52px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .ac-table tbody tr:last-child td { border-bottom: 0; }
 .ac-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--fs-13); }
@@ -158,7 +158,7 @@
 .ac-blank-art .i { width: 26px; height: 26px; }
 .ac-blank-acts { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 
-.ac-skeleton { padding: 18px 20px; display: grid; gap: 14px; }
+.ac-skeleton { padding: 18px var(--panel-x); display: grid; gap: 14px; }
 .ac-skeleton i { display: block; height: 22px; border-radius: 6px; background: var(--bg-card-sub); }
 .ac-skeleton i:nth-child(2) { width: 85%; }
 .ac-skeleton i:nth-child(3) { width: 70%; }
@@ -167,7 +167,7 @@
 /* ---------- collapsible security explanation (mirrors share.css .sh-trash) ---------- */
 .ac-sec { overflow: hidden; }
 .ac-sec-toggle {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 20px;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px var(--panel-x);
   border: 0; background: transparent; font: inherit; color: var(--text-1);
   text-align: left; cursor: pointer; transition: background var(--dur-micro) var(--ease-enter);
 }
@@ -178,7 +178,7 @@
 .ac-sec-toggle-title { font-weight: var(--fw-semibold); flex: none; }
 .ac-sec-toggle-hint { color: var(--text-2); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-sec-body {
-  padding: 14px 20px 16px; border-top: 1px solid var(--line);
+  padding: 14px var(--panel-x) 16px; border-top: 1px solid var(--line);
   font-size: var(--fs-13); color: var(--text-2); line-height: 1.65;
   display: grid; gap: 6px;
 }
@@ -194,19 +194,19 @@
 }
 
 @media (max-width: 520px) {
-  .ac-head { padding: 12px 14px; }
+  .ac-head { padding: 12px var(--panel-x); }
   .ac-head-acts { width: 100%; }
   .ac-head-acts .btn { flex: 1; }
-  .ac-sec-head { padding: 12px 14px 10px; }
-  .ac-feat-row { padding: 12px 14px; }
+  .ac-sec-head { padding: 12px var(--panel-x) 10px; }
+  .ac-feat-row { padding: 12px var(--panel-x); }
   .ac-fcontrols { padding-left: 0; flex-wrap: wrap; gap: 10px; }
   .ac-seg { width: 100%; }
   .ac-seg label { flex: 1; justify-content: center; padding: 0 8px; font-size: var(--fs-12); }
-  .ac-cidr-panel { padding: 12px 14px; }
+  .ac-cidr-panel { padding: 12px var(--panel-x); }
   .ac-cidr-form .btn { width: 100%; }
-  .ac-table th:first-child, .ac-table td:first-child { padding-left: 14px; }
+  .ac-table th:first-child, .ac-table td:first-child { padding-left: var(--panel-x); }
   .ac-table td { height: 56px; }
   .ac-col-count { display: none; }
-  .ac-sec-toggle { padding: 12px 14px; }
-  .ac-sec-body { padding: 12px 14px; }
+  .ac-sec-toggle { padding: 12px var(--panel-x); }
+  .ac-sec-body { padding: 12px var(--panel-x); }
 }

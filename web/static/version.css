@@ -18,14 +18,12 @@
 .vf-main { overflow: visible; margin-top: var(--sp-6); }
 .vf-head-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-  margin-bottom: 0; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line);
-  border-radius: var(--r-card) var(--r-card) 0 0;
+  margin-bottom: 0; padding: 0 0 14px;
 }
-.vf-head-title { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
+.vf-head-title { font-size: var(--fs-22); font-weight: var(--fw-semibold); color: var(--text-1); }
 .vf-filter-field { height: var(--ctl-h-sm); width: 220px; padding: 0 10px; gap: 6px; flex: 0 1 220px; }
 .vf-filter-field .i { color: var(--text-2); flex: none; }
 .vf-filter-field input { font-family: var(--font-sans); font-size: var(--fs-13); }
-.vf-main .ftable { border-radius: 0 0 var(--r-card) var(--r-card); box-shadow: none; overflow: visible; }
 .ftable .frow .size, .ftable .frow .time { font-variant-numeric: tabular-nums; }
 
 /* Quiet row actions on desktop */
@@ -38,6 +36,5 @@
   .vf-head .actions { width: 100%; }
 }
 @media (max-width: 520px) {
-  .vf-head-bar { padding: 12px 14px; }
   .vf-filter-field { width: 100%; flex: 1 1 100%; }
 }

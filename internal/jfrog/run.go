@@ -288,7 +288,8 @@ const (
 //     first folder, so B/C's interceptions no longer wait for
 //     A's upload to finish before they become visible.
 //  3. Upload phase: folders still pending (empty / resume) are
-//     processed SERIALLY in selection order. Each one is
+//     processed in selection order, one at a time or side by side
+//     within the same number of connections (parallel.go). Each one is
 //     RE-CHECKED against a fresh snapshot immediately before
 //     its transfer （传前复核， 0.8.3 fix batch): the
 //     phase-2 classification only ever proved the remote state
@@ -405,25 +406,14 @@ func (m *Manager) runTask(id string) {
 			}
 		}
 	})
-	// Phase 3: serial uploads for the folders phase 2 cleared.
-	for idx := range t.Folders {
-		if !pending[idx] {
-			continue
-		}
-		if m.aborted() {
-			return // stay non-terminal; restart marks interrupted
-		}
-		if m.stopRequested(id) {
-			m.finishStopped(id)
-			return
-		}
-		switch m.processFolder(id, abs, idx, classes[idx]) {
-		case pfShutdown:
-			return // aborted mid-folder
-		case pfStopped:
-			m.finishStopped(id)
-			return
-		}
+	// Phase 3: uploads for the folders phase 2 cleared, one after
+	// another or side by side (parallel.go).
+	switch m.uploadFolders(id, abs, classes, pending) {
+	case pfShutdown:
+		return // aborted; restart marks interrupted
+	case pfStopped:
+		m.finishStopped(id)
+		return
 	}
 	if m.stopRequested(id) {
 		m.finishStopped(id)

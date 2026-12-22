@@ -63,6 +63,9 @@ step "零删除门禁（B7）" go test -count=1 -run 'TestB7|TestGate' ./interna
 if [ "${CHECK_QUICK:-0}" != "1" ]; then
   step "全量 go test" go test -count=1 ./...
 fi
+# 数据竞争检查：只跑有后台线程、会同时读写状态的包（全仓带 -race 太慢）。
+step "数据竞争检查（go test -race）" env CGO_ENABLED=1 go test -race -count=1 ./internal/upload/ ./internal/seal/ ./internal/hashcache/ ./internal/atomicfile/
+step "数据竞争检查（同时推送）" env CGO_ENABLED=1 go test -race -count=1 -run 'TestAuditParallel' ./internal/jfrog/
 # 前端工具链（重新设计 v2 第 6 批）：版本全部锁在 package.json + package-lock.json。
 step "安装前端工具链（npm ci）" npm ci --no-audit --no-fund --loglevel=error
 step "前端类型检查（tsc）" npx --no-install tsc -p web/src --noEmit

@@ -940,7 +940,7 @@ function AdminApp({ csrf }: { csrf: string }) {
         )}
       </section>
 
-      <section class="card section adm-tokens" id="admin-api-tokens" aria-labelledby="admin-tokens-title">
+      <section class="card section is-flat adm-tokens" id="admin-api-tokens" aria-labelledby="admin-tokens-title">
         <div class="adm-tok-head">
           <div class="adm-tok-head-info">
             <div class="adm-head-left">

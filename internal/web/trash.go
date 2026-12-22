@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"version-relay/internal/atomicfile"
 	"version-relay/internal/ioprio"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/seal"
@@ -453,7 +454,7 @@ func (ix *trashIndex) saveLocked() {
 	}
 	tmp := ix.path + ".tmp"
 	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, ix.path)
+		_ = atomicfile.Replace(tmp, ix.path)
 	}
 }
 

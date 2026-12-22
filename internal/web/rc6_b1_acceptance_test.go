@@ -36,23 +36,24 @@ func rc6Static(t *testing.T, name string) string {
 	return string(b)
 }
 
-// Criterion 1, numeric model of upload.js: hash owns 20%, transfer
-// the rest; row pct and queue total both floor. For a one-file
-// queue they must be identical at every chunk, and monotonic.
+// Criterion 1, numeric model of upload.js: progress is
+// min(0.99, sent bytes / total bytes) — hashing and sending are
+// one pass, no separate hash weight; row pct and queue total
+// both floor. For a one-file queue they must be identical at
+// every step, and monotonic.
 func TestRC6B1AcceptUploadProgressUnified(t *testing.T) {
-	const hashW = 0.2
 	xfer := func(done, total int) float64 {
 		if total == 0 {
 			return 0.99
 		}
 		// Transfer caps at 99%; 100% only after server placement.
-		return math.Min(0.99, hashW+(1-hashW)*float64(done)/float64(total))
+		return math.Min(0.99, float64(done)/float64(total))
 	}
 	rowPct := func(frac float64) int { return int(math.Floor(frac*100 + 1e-9)) }
 	totalPct := func(size int64, frac float64) int {
 		return int(math.Floor(float64(size)*frac/float64(size)*100 + 1e-9))
 	}
-	// Ikun's field case: 297/302 chunks of one zip.
+	// Ikun's field case, in bytes: 297/302 of one zip sent.
 	if rowPct(xfer(297, 302)) != 98 || totalPct(2_400_000_000, xfer(297, 302)) != 98 {
 		t.Fatalf("297/302: row %d total %d, want both 98",
 			rowPct(xfer(297, 302)), totalPct(2_400_000_000, xfer(297, 302)))
@@ -73,9 +74,9 @@ func TestRC6B1AcceptUploadProgressUnified(t *testing.T) {
 			t.Fatalf("total %d: transfer final %d, want 99 (100 only after placement)", total, prev)
 		}
 	}
-	// Hash phase ends exactly where transfer starts: no step back.
-	if xfer(0, 302) != hashW {
-		t.Fatalf("transfer starts at %v, want hash weight %v", xfer(0, 302), hashW)
+	// Nothing sent yet is exactly 0: no hash-phase head start.
+	if xfer(0, 302) != 0 {
+		t.Fatalf("transfer starts at %v, want 0", xfer(0, 302))
 	}
 }
 
@@ -89,8 +90,8 @@ func TestRC6B1AcceptStaticGuards(t *testing.T) {
 		"function pctOf(frac) { return Math.floor(frac * 100 + 1e-9); }", // one rounding rule
 		"pctOf(doneBytes / totalBytes)",                                  // total uses the same rule
 		"var XFER_CAP = 0.99;",                                           // 100% only after placement
-		"setProgress(it, xferFrac(done, meta.total_chunks))",
-		"setProgress(it, 0, true)", // only a retry resets
+		"setProgress(it, xferFrac(p.done, p.total))",                     // sent bytes / total bytes
+		"setProgress(it, 0, true)",                                       // only a retry resets
 	} {
 		if !strings.Contains(up, want) {
 			t.Errorf("upload.js lacks %q", want)

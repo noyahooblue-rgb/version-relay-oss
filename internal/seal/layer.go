@@ -119,6 +119,11 @@ type LayerRecord struct {
 	// Guard is the open unseal window (v1.5), stored apart from the
 	// manifest fields above; nil when no window is open.
 	Guard *UnsealGuard `json:"unseal_guard,omitempty"`
+	// Recovering marks an abnormal record rebuilt after damage whose
+	// layer has not been proven unchanged yet (see recover.go).
+	Recovering bool `json:"recovering,omitempty"`
+	// Sum is the digest over the record's own text; set only on disk.
+	Sum string `json:"sum,omitempty"`
 }
 
 // FolderCount is the number of non-empty version folders the seal
@@ -388,37 +393,55 @@ func summarize(tree *layerTree) (folders []FolderDigest, rootDigest string, file
 // ---------- layer records ----------
 
 func (s *Store) loadLayerRecord(rel string) (*LayerRecord, error) {
-	data, err := os.ReadFile(s.recordPath(rel))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	data, err := readRecordRetry(s.recordPath(rel))
+	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("读取封版状态失败: %w", err)
 	}
-	var rec LayerRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return nil, fmt.Errorf("封版状态文件损坏: %w", err)
+	if err != nil {
+		if isLayerRel(rel) && s.recordLost(rel) {
+			return s.recoverRecord(rel), nil
+		}
+		return nil, nil
+	}
+	rec, err := decodeRecord(data)
+	if err != nil {
+		if isLayerRel(rel) {
+			return s.recoverRecord(rel), nil
+		}
+		return nil, err
 	}
 	if rec.Format != manifestFmtV2 || rec.Rel != rel {
 		return nil, nil // a format-1 record or a foreign file: not a layer record
 	}
-	return &rec, nil
+	return rec, nil
 }
 
 func (s *Store) saveLayerRecord(rec *LayerRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec.Format = manifestFmtV2
-	data, err := json.MarshalIndent(rec, "", "  ")
+	if rec.State != StateAbnormal {
+		rec.Recovering = false
+	}
+	data, err := encodeRecord(rec)
 	if err != nil {
 		return err
 	}
-	tmp := s.recordPath(rec.Rel) + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("写封版状态失败: %w", err)
+	// Backup first: at any moment one of the two files is whole, and
+	// the backup is never the older one (recover.go).
+	backup := s.backupPath(rec.Rel)
+	before, beforeErr := os.ReadFile(backup)
+	if err := writeFlushed(backup, data); err != nil {
+		return fmt.Errorf("写封版状态备份失败: %w", err)
 	}
-	if err := atomicfile.Replace(tmp, s.recordPath(rec.Rel)); err != nil {
-		return fmt.Errorf("替换封版状态失败: %w", err)
+	if err := writeFlushed(s.recordPath(rec.Rel), data); err != nil {
+		// The change did not happen, so the backup must not claim it.
+		// If this fails too, the next start corrects the backup.
+		if beforeErr == nil {
+			_ = writeFlushed(backup, before)
+		} else if os.IsNotExist(beforeErr) {
+			_ = os.Remove(backup)
+		}
+		return fmt.Errorf("写封版状态失败: %w", err)
 	}
 	return nil
 }
@@ -447,6 +470,10 @@ func (s *Store) appendHistory(rel string, ev HistoryEvent) error {
 	}
 	defer f.Close()
 	if _, err := f.Write(append(data, '\n')); err != nil {
+		return fmt.Errorf("写封版历史失败: %w", err)
+	}
+	// Recovery of a damaged record relies on this line.
+	if err := f.Sync(); err != nil {
 		return fmt.Errorf("写封版历史失败: %w", err)
 	}
 	return nil
@@ -518,7 +545,10 @@ func (s *Store) resolveLayerDir(rel string) (string, error) {
 func (s *Store) LayerStatus(rel string) LayerInfo {
 	info := LayerInfo{State: StateUnsealed}
 	rec, err := s.loadLayerRecord(rel)
-	if err != nil || rec == nil {
+	if err != nil {
+		rec = lockedRecord(rel, err)
+	}
+	if rec == nil {
 		info.Legacy = s.LegacySeals(rel)
 		return info
 	}
@@ -718,7 +748,10 @@ func (s *Store) FolderPreviews(rel string) (map[string][]PreviewFile, error) {
 // matches stays frozen — that disagreement IS the abnormal state.
 func (s *Store) LayerFrozen(rel string) bool {
 	rec, err := s.loadLayerRecord(rel)
-	if err != nil || rec == nil {
+	if err != nil {
+		return true // unreadable is not "unsealed" (audit A1)
+	}
+	if rec == nil {
 		return false
 	}
 	switch rec.State {
@@ -761,8 +794,10 @@ func (s *Store) VoidLayer(rel string, op users.Operator, detail string) error {
 		Detail: detail,
 	})
 	s.DropLayerChecks(rel)
-	if err := os.Remove(s.recordPath(rel)); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, p := range []string{s.backupPath(rel), s.recordPath(rel)} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -773,6 +808,17 @@ func (s *Store) VoidLayer(rel string, op users.Operator, detail string) error {
 // batch directory: the operation is refused while any layer below
 // it is frozen, and the refusal names the layers.
 func (s *Store) FrozenLayersUnder(scope string) []string {
+	var layers []string
+	for _, rel := range s.layersOnDisk(scope) {
+		if s.LayerFrozen(rel) {
+			layers = append(layers, rel)
+		}
+	}
+	return layers
+}
+
+// layersOnDisk lists every type layer directory at or below scope.
+func (s *Store) layersOnDisk(scope string) []string {
 	abs, err := s.st.Resolve(mustSegs(scope))
 	if err != nil {
 		return nil
@@ -781,9 +827,7 @@ func (s *Store) FrozenLayersUnder(scope string) []string {
 	var walk func(dir, rel string, depth int)
 	walk = func(dir, rel string, depth int) {
 		if depth == 3 {
-			if s.LayerFrozen(rel) {
-				layers = append(layers, rel)
-			}
+			layers = append(layers, rel)
 			return
 		}
 		des, err := os.ReadDir(dir)
@@ -1114,6 +1158,9 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 		// v1.5: verify never clears a reseal mismatch.
 		return nil, fmt.Errorf("%w: %s", ErrResealMismatch, rel)
 	}
+	if rec.Recovering {
+		return s.finishRecovery(rec)
+	}
 	abs, err := s.resolveLayerDir(rel)
 	if err != nil {
 		return nil, err
@@ -1307,7 +1354,7 @@ func (s *Store) LayerManifestBody(rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := atomicfile.ReadFile(filepath.Join(abs, s.manifestName))
 	if err != nil {
 		return "", err
 	}
@@ -1317,12 +1364,36 @@ func (s *Store) LayerManifestBody(rel string) (string, error) {
 	return string(body), nil
 }
 
+// LayerManifestSlice returns the manifest of one directory below a
+// frozen layer: the authenticated layer manifest's lines under sub,
+// with paths relative to it — the text a fresh computation over
+// unchanged files gives.
+func (s *Store) LayerManifestSlice(rel, sub string) (string, error) {
+	body, err := s.LayerManifestBody(rel)
+	if err != nil {
+		return "", err
+	}
+	pairs, err := hashman.Parse(body)
+	if err != nil {
+		return "", ErrManifestTampered
+	}
+	prefix := strings.Trim(sub, "/") + "/"
+	var out []hashman.Pair
+	for _, p := range pairs {
+		if r, ok := strings.CutPrefix(p.Rel, prefix); ok && r != s.manifestName {
+			out = append(out, hashman.Pair{Rel: r, Hash: p.Hash})
+		}
+	}
+	return hashman.Render(out), nil
+}
+
 // ReconcileStartup performs the §3 startup reconciliation for layer
 // records: a record left in "sealing" by a crash reverts to
 // unsealed and its half-written manifest is removed (the seal is
 // void, the layer re-sealable). It scans the record directory for
 // format-2 records.
 func (s *Store) ReconcileStartup() (int, error) {
+	s.reconcileRecords()
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return 0, err
@@ -1337,8 +1408,8 @@ func (s *Store) ReconcileStartup() (int, error) {
 		if err != nil {
 			continue
 		}
-		var rec LayerRecord
-		if err := json.Unmarshal(data, &rec); err != nil || rec.Format != manifestFmtV2 {
+		rec, err := decodeRecord(data)
+		if err != nil || rec.Format != manifestFmtV2 {
 			continue
 		}
 		if rec.State != StateSealing {
@@ -1347,7 +1418,7 @@ func (s *Store) ReconcileStartup() (int, error) {
 		rec.State = StateUnsealed
 		rec.Folders = nil
 		rec.ManifestSHA256 = ""
-		if err := s.saveLayerRecord(&rec); err != nil {
+		if err := s.saveLayerRecord(rec); err != nil {
 			return n, err
 		}
 		if abs, err := s.resolveLayerDir(rec.Rel); err == nil {
