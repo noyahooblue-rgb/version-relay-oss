@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 const [work, out] = process.argv.slice(2);
 if (!work || !out) { console.error("用法: node shots.mjs <工作目录> <输出目录>"); process.exit(2); }
 let chromium;
@@ -100,7 +101,7 @@ await run("upload", async () => {
     const [fc] = await Promise.all([u.waitForEvent("filechooser"), item(u, /上传文件夹/).click()]);
     await fc.setFiles(path.join(local, d)); await u.waitForTimeout(300);
   }
-  await u.waitForTimeout(3500); await shot(u, "upload-queue", { marks: [u.getByText(/^上传队列 · /).first(), btn(u, /稍后再说/)] });
+  await u.waitForTimeout(3500); await shot(u, "upload-queue", { marks: [btn(u, /稍后再说/)] });
 });
 await run("conflict", async () => {
   const v = "示例手机银行/P2701/功能版本/DEMO-M-APP_V02.1Y_B41.01";
@@ -128,6 +129,8 @@ await run("jfrog", async () => {
   await u.waitForTimeout(1500); await shot(u, "jfrog-running");
   await dlg(u).getByText(/全部已|部分完成|完成/).first().waitFor({ timeout: 40000 }).catch(() => {});
   await u.goto(url(FORMAL)); await u.waitForTimeout(1500); await shot(u, "jfrog-done", { full: true, marks: [u.locator("main").getByText("已上传", { exact: true }).first()] });
+  await u.getByText("展开明细").first().click();
+  await shot(u, "jfrog-blocked", { full: true, marks: [u.locator("main").getByText("需先清理远端", { exact: true }).first(), btn(u, "复制路径")] });
 });
 await run("verify", async () => {
   await u.goto(url(NEW)); await btn(u, "更多操作").click(); await shot(u, "layer-more", { marks: [btn(u, "更多操作"), item(u, "校验完整性"), item(u, "历史封版记录")] });
@@ -173,6 +176,22 @@ await run("token", async () => {
 });
 await run("audit", async () => { await a.goto(base + "/admin/audit"); await shot(a, "admin-audit", { wait: 1500, marks: [a.getByRole("button", { name: "查询", exact: true }).first()] }); });
 
+await run("resume", async () => {
+  // 放在最后：没传完的记录会让每一页右下角都多一个提示。
+  // 让第一块传上去、其余的卡住，截“正在传”；再刷新页面，截“未传完”。
+  const v = "示例手机银行/P2701/功能版本/DEMO-M-APP_V02.1Y_B41.01";
+  let sent = 0;
+  await u.context().route("**/api/upload/chunk*", async r => { if (sent++ < 1) await r.continue(); });
+  await u.goto(url(v)); await btn(u, /^上传/).click();
+  const [fc] = await Promise.all([u.waitForEvent("filechooser"), item(u, /上传文件(?!夹)/).click()]);
+  await fc.setFiles({ name: "示例大文件.zip", mimeType: "application/zip", buffer: randomBytes(40 * 1024 * 1024) });
+  await u.getByText(/已传 [1-9]/).first().waitFor({ timeout: 15000 });
+  await shot(u, "upload-running", { marks: [u.getByText(/已传 [1-9]/).first(), btn(u, "全部暂停")] });
+  u.once("dialog", d => d.accept());
+  await u.goto(url(v)); await u.context().unroute("**/api/upload/chunk*");
+  await btn(u, /个文件未传完/).click();
+  await shot(u, "upload-resume", { wait: 900, marks: [btn(u, /^续传/), btn(u, /^放弃/)] });
+});
 const g = await session(null);
 await run("anon-home", async () => { await g.goto(base + "/browse/"); await shot(g, "anon-home", { marks: [g.getByText("全部项目").first(), g.getByText("最新发布").first()] }); });
 await run("anon-search", async () => {
