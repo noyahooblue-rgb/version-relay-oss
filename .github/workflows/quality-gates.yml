@@ -105,6 +105,12 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" SMOKE_OUT="rc5-b1-artifacts" node quality/rc5-batch1.mjs
+      # 界面一致性：rc7 现场的自带方框、框中框、弹框发糊、标题贴边、表头错位，用真浏览器量（docs/design-system.md §8）
+      - name: UI consistency
+        if: always()
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" node quality/ui-consistency.mjs
       - name: rc5 batch 3 (reseal without changes, dropdowns)
         env:
           SMOKE_USER: smokeadmin

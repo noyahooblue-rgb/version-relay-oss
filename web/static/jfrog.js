@@ -1447,7 +1447,7 @@
     if (isSealed()) cons.push("本层已封版：会先解封、移走再重新封版，其余版本内容不变。");
     var reasonDefault = "已被新功能版替代";
     C.confirm({
-      title: all ? "只留最新功能版？" : "清理旧功能版「" + names[0] + "」？",
+      title: all ? "只保留最新功能版？" : "清理旧功能版「" + names[0] + "」？",
       sum: { num: items.length, text: "个旧版移入回收区", note: "腾出 " + C.fmtSize(total) + (all ? "，每个子版本的最新版保留" : "，已有更新的 " + items[0].newer_by) },
       more: all ? { label: "看是哪 " + items.length + " 个", items: items.map(function (c) { return [c.name, C.fmtSize(c.size || 0)]; }) } : null,
       cons: cons,

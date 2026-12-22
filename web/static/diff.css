@@ -392,7 +392,6 @@
   font-weight: var(--fw-semibold);
   color: var(--text-2);
   padding: 10px var(--sp-3);
-  background: var(--bg-card-sub);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
@@ -525,7 +524,7 @@
 .df-select-field select {
   width: 100%;
   border: 0;
-  background: transparent;
+  background-color: transparent;
   color: var(--text-1);
   font: inherit;
   font-size: var(--fs-13);
@@ -647,15 +646,6 @@
   align-items: end;
 }
 
-.df-file-field {
-  padding: 5px 10px;
-}
-
-.df-file-field input[type="file"] {
-  font-size: var(--fs-12);
-  padding: 2px 0;
-}
-
 .df-fold-btn {
   min-height: var(--ctl-h);
 }
@@ -720,4 +710,6 @@
   .df-table tbody td:last-child {
     padding-right: var(--panel-x);
   }
+  /* 列多，手机上横向滚动，不把字挤成竖排 */
+  .df-table { min-width: 760px; }
 }

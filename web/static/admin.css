@@ -417,9 +417,10 @@
 }
 
 .adm-tok-form {
-  padding: var(--sp-4) var(--panel-x);
+  margin-top: var(--sp-4);
+  padding: 22px;
+  border-radius: var(--r-card);
   background: var(--bg-card-sub);
-  border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
@@ -560,7 +561,7 @@
 
 @media (max-width: 520px) {
   .adm-head {
-    padding: var(--sp-3) var(--sp-4);
+    padding: var(--sp-3) 0;
   }
   .adm-head-right {
     width: 100%;
@@ -587,11 +588,11 @@
   }
   .adm-table thead th:first-child,
   .adm-table tbody td:first-child {
-    padding-left: var(--sp-3);
+    padding-left: 0;
   }
   .adm-table thead th:last-child,
   .adm-table tbody td:last-child {
-    padding-right: var(--sp-3);
+    padding-right: 0;
   }
   .adm-person {
     gap: var(--sp-2);

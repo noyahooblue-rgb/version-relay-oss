@@ -3,8 +3,8 @@
 
 /* ---------- 最新发布（首页） ---------- */
 .br-chains { margin-top: var(--sp-12); }
-.br-chains-head { display: flex; align-items: baseline; gap: 12px; padding-bottom: 14px; }
-.br-chains-head h2 { font-size: var(--fs-22); font-weight: var(--fw-semibold); }
+.br-chains-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-bottom: 14px; }
+.br-chains-head h2 { white-space: nowrap; font-size: var(--fs-22); font-weight: var(--fw-semibold); }
 .br-chain-item {
   display: grid; grid-template-columns: 84px minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 0 20px; align-items: center;
   padding: 12px 0; border-top: 1px solid var(--line);
@@ -34,6 +34,14 @@
 .br-filter-field { height: var(--ctl-h-sm); width: 220px; padding: 0 10px; gap: 6px; flex: 0 1 220px; }
 .br-filter-field .i { color: var(--text-2); flex: none; }
 .br-filter-field input { font-family: var(--font-sans); font-size: var(--fs-13); }
+
+/* ---------- 行内新建文件夹 ---------- */
+.br-newdir { margin-bottom: 16px; padding: 14px 18px; border-radius: 20px; background: var(--bg-tint); }
+.br-newdir-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.br-newdir-field { height: var(--ctl-h-sm); flex: 1 1 240px; max-width: 380px; }
+.br-newdir-field input { font-size: var(--fs-15); }
+.br-newdir-hint { margin-top: 6px; padding-left: 42px; font-size: var(--fs-12); color: var(--text-2); }
+.br-newdir-hint.is-err { color: var(--ink-danger); }
 
 /* ---------- cards inside the workspace ---------- */
 .br-cards { gap: var(--sp-5); }
@@ -93,6 +101,8 @@
   .br-chain-files { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
+  .br-newdir { padding: 12px 14px; }
+  .br-newdir-hint { padding-left: 0; }
   .br-filter-field { width: 100%; flex: 1 1 100%; }
   .br-cards { gap: 12px; grid-template-columns: 1fr; }
   .br-card { padding: 20px; border-radius: 24px; }

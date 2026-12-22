@@ -1133,7 +1133,7 @@ function DiffApp(props: AppProps) {
               </label>
               <label class="lf">
                 旧包 ZIP
-                <span class="field df-file-field">
+                <span class="file-pick df-file-field">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1144,6 +1144,8 @@ function DiffApp(props: AppProps) {
                       setBaseFile(files && files[0] ? files[0] : null);
                     }}
                   />
+                  <span class="btn">选择文件</span>
+                  <span class="nm">{baseFile ? baseFile.name : "还没有选择"}</span>
                 </span>
               </label>
               <button

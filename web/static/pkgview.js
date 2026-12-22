@@ -30,6 +30,10 @@
     return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
   }
 
+  function tile(ft, icon) {
+    return '<span class="tile tile-sm" data-ft="' + ft + '" aria-hidden="true">' + C.icon(icon) + '</span>';
+  }
+
   function highlightText(raw, lang) {
     var esc = C.esc(raw || "");
     if (!lang || lang === "txt" || lang === "log" || lang === "csv") {
@@ -68,14 +72,14 @@
     backdrop.innerHTML =
       '<div class="pkg-modal" role="dialog" aria-modal="true" aria-label="包内浏览">' +
         '<div class="pkg-head">' +
-          '<span class="pkg-head-title grow" id="pkg-title">包内浏览</span>' +
-          '<button type="button" class="btn btn-sm btn-ghost" id="pkg-close">关闭</button>' +
+          '<div class="grow"><h2>包内浏览</h2><p class="pkg-head-title" id="pkg-title"></p></div>' +
+          '<button type="button" class="btn btn-icon btn-ghost" id="pkg-close" aria-label="关闭">' + C.icon("x") + '</button>' +
         '</div>' +
         '<div class="pkg-toolbar">' +
           '<nav class="pkg-crumbs" id="pkg-crumbs" aria-label="包内路径"></nav>' +
-          '<div class="pkg-search-box">' +
-            '<input type="search" id="pkg-search" class="input" placeholder="跨层搜索文件名或类名（如 UserService.class）">' +
-          '</div>' +
+          '<label class="field pkg-search-box">' + C.icon("search", "i-sm") +
+            '<input type="search" id="pkg-search" class="sans" aria-label="跨层搜索文件名或类名" placeholder="搜索文件名或类名，含内层包">' +
+          '</label>' +
         '</div>' +
         '<div class="pkg-progress" id="pkg-progress" hidden>' +
           '<div id="pkg-progress-txt">正在建立包内索引…</div>' +
@@ -86,7 +90,7 @@
           '<div class="pkg-list-pane" id="pkg-list"></div>' +
           '<div class="pkg-preview-pane">' +
             '<div class="pkg-preview-head" id="pkg-preview-head"><span class="muted t13">选择左侧文件查看预览或下载</span></div>' +
-            '<div class="pkg-preview-body" id="pkg-preview-body"><div class="muted t13">点击左侧任意文件即可预览文本 / PDF / 图片，或单独下载。</div></div>' +
+            '<div class="pkg-preview-body" id="pkg-preview-body"><div class="pkg-note">文本、PDF 和图片可以直接预览，其他文件可以单独下载。</div></div>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -160,12 +164,12 @@
   function renderRows(entries, isSearch) {
     curEntries = entries || [];
     if (!curEntries.length) {
-      listEl.innerHTML = '<div class="muted t13" style="padding:16px">' + (isSearch ? "未找到匹配的包内文件或类名" : "当前目录为空") + '</div>';
+      listEl.innerHTML = '<div class="pkg-note">' + (isSearch ? "未找到匹配的包内文件或类名" : "当前目录为空") + '</div>';
       return;
     }
     var html = "";
     curEntries.forEach(function (item, idx) {
-      var icon = item.is_dir ? "📁" : (item.is_archive ? "📦" : "📄");
+      var icon = item.is_dir ? tile("folder", "folder") : (item.is_archive ? tile("zip", "ft-zip") : tile("other", "file"));
       var badge = "";
       if (item.not_expanded) {
         badge = '<span class="pkg-badge pkg-badge-warn" title="' + C.esc(item.not_expanded_reason || "这里没展开") + '">这里没展开</span>';
@@ -177,8 +181,8 @@
       if (!item.is_dir && !item.blocked && item.download_url) {
         dlBtn = '<a class="btn btn-sm btn-ghost pkg-row-dl" href="' + C.esc(item.download_url) + '" download title="只下载此文件（不解压整包）">下载</a>';
       }
-      html += '<div class="pkg-row" data-pkg-idx="' + idx + '">' +
-        '<span>' + icon + '</span>' +
+      html += '<div class="pkg-row" role="button" tabindex="0" data-pkg-idx="' + idx + '">' +
+        icon +
         '<span class="pkg-row-name">' + C.esc(item.name) + sub + '</span>' +
         badge +
         '<span class="pkg-row-size">' + (item.is_dir ? "" : C.esc(fmtBytes(item.size))) + '</span>' +
@@ -190,6 +194,9 @@
       a.addEventListener("click", function (ev) { ev.stopPropagation(); });
     });
     listEl.querySelectorAll("[data-pkg-idx]").forEach(function (row) {
+      row.addEventListener("keydown", function (ev) {
+        if (ev.target === row && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); row.click(); }
+      });
       row.addEventListener("click", function () {
         var idx = parseInt(row.getAttribute("data-pkg-idx"), 10);
         var item = curEntries[idx];
@@ -232,9 +239,10 @@
   function loadTree(rel, dir) {
     curRel = rel;
     curDir = dir || "";
-    titleEl.textContent = "包内浏览 · " + rel;
+    titleEl.textContent = rel;
+    titleEl.title = rel;
     renderCrumbs(curDir);
-    listEl.innerHTML = '<div class="muted t13" style="padding:16px">正在读取包内目录…</div>';
+    listEl.innerHTML = '<div class="pkg-note">正在读取包内目录…</div>';
     pollStatus(rel);
 
     C.getJSON("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir)).then(function (resp) {
@@ -250,21 +258,21 @@
     }, function (err) {
       clearInterval(statusTimer);
       progressEl.hidden = true;
-      listEl.innerHTML = '<div class="muted t13" style="padding:16px;color:var(--ink-danger)">' + C.esc((err && err.message) ? err.message : "读取包内目录失败") + '</div>';
+      listEl.innerHTML = '<div class="pkg-note is-err">' + C.esc((err && err.message) ? err.message : "读取包内目录失败") + '</div>';
     });
   }
 
   function runSearch(q) {
-    listEl.innerHTML = '<div class="muted t13" style="padding:16px">正在跨层搜索…</div>';
+    listEl.innerHTML = '<div class="pkg-note">正在跨层搜索…</div>';
     C.getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q)).then(function (resp) {
       renderRows(resp.hits || [], true);
     }, function (err) {
-      listEl.innerHTML = '<div class="muted t13" style="padding:16px;color:var(--ink-danger)">' + C.esc((err && err.message) ? err.message : "搜索失败") + '</div>';
+      listEl.innerHTML = '<div class="pkg-note is-err">' + C.esc((err && err.message) ? err.message : "搜索失败") + '</div>';
     });
   }
 
   function loadPreview(item) {
-    previewHeadEl.innerHTML = '<span class="semibold mono" style="word-break:break-all">' + C.esc(item.path) + '</span>';
+    previewHeadEl.innerHTML = '<span class="semibold mono">' + C.esc(item.path) + '</span>';
     previewBodyEl.innerHTML = '<div class="muted t13">正在加载预览…</div>';
 
     C.getJSON("/api/pkg/preview?path=" + encodeURIComponent(curRel) + "&inner=" + encodeURIComponent(item.path)).then(function (pv) {
@@ -283,7 +291,7 @@
         badges += '<span class="pkg-badge pkg-badge-warn">仅预览前 2MB</span>';
       }
       previewHeadEl.innerHTML =
-        '<span class="semibold mono grow" style="word-break:break-all">' + C.esc(pv.inner || item.path) + '</span>' +
+        '<span class="semibold mono grow">' + C.esc(pv.inner || item.path) + '</span>' +
         badges + actions;
 
       var copyBtn = document.getElementById("pkg-copy-link");

@@ -134,7 +134,7 @@
   {{if .LoggedIn}}<p id="seal-result" class="msg info vf-msg" aria-live="polite"></p>{{end}}
   {{else if lt .Depth 3}}
   {{/* ================= 浏览页第 0–2 级（§3，0.8.2 UI 第一组）：存储根 = 项目列表 / 项目 = 批次列表 / 批次 = 类型层列表 ================= */}}
-  {{$here := "存储根"}}{{range .Crumbs}}{{$here = .Name}}{{end}}
+  {{$here := "版本库"}}{{range .Crumbs}}{{$here = .Name}}{{end}}
   <div class="page-head br-head section">
     <div class="grow">
       <h1>{{if eq .Depth 0}}版本库{{else}}{{$here}}{{end}}</h1>
@@ -156,7 +156,7 @@
   {{/* ================= 其他层级（版本文件夹以下 / 非法类型名）：沿用现行版面 ================= */}}
   <div class="page-head">
     <div class="grow">
-      <h1 class="is-long">{{if .VersionName}}{{.VersionName}}{{else if .Path}}{{.Path}}{{else}}存储根{{end}}</h1>
+      {{$last := "版本库"}}{{range .Crumbs}}{{$last = .Name}}{{end}}<h1 class="is-long">{{$last}}</h1>
       {{/* #17：「本页链接可直接分享」句已按原型删除。 */}}
       {{if or .IsLayerDir .Sealed}}
       <p class="meta">
@@ -458,7 +458,7 @@
   </section>
   {{end}}
 
-  {{if and .LoggedIn (not $frozen)}}<div class="section drop-hint"><span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span><span>可以把文件或多个文件夹直接拖到页面任意位置，上传到「{{if .Path}}{{.Path}}{{else}}存储根{{end}}」。开始前会先检查同名冲突。</span></div>{{end}}
+  {{if and .LoggedIn (not $frozen)}}<div class="section drop-hint"><span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span><span>可以把文件或多个文件夹直接拖到页面任意位置，上传到「{{if .Path}}{{.Path}}{{else}}版本库{{end}}」。开始前会先检查同名冲突。</span></div>{{end}}
 
   <footer class="muted t13 br-footer">VersionRelay {{.Version}} · 浏览与下载免登录，写操作需登录</footer>
 </main>
@@ -481,7 +481,7 @@
 <div class="dropzone" id="drop-zone" aria-hidden="true">
   <div class="frame glass glass-strong">
     <span class="tile" data-tone="primary"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-4.5 4.5M12 5l4.5 4.5M4.5 20.5h15"/></svg></span>
-    <h2>松开，把文件放进「{{if .Path}}{{.Path}}{{else}}存储根{{end}}」</h2>
+    <h2>松开，把文件放进「{{if .Path}}{{.Path}}{{else}}版本库{{end}}」</h2>
     <p class="muted">文件夹会保留它内部的目录结构</p>
   </div>
 </div>

@@ -483,6 +483,7 @@
     // sun/moon for the theme button (G-8), the JFrog status icons
     // (P-5), undo for toast undo buttons (G-6), and the file-type
     // icons for version-page rows (V-4; data-ft colours them).
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     "moon": '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
     "x-circle": '<circle cx="12" cy="12" r="8.5"/><path d="M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6"/>',

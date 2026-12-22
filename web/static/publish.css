@@ -52,6 +52,8 @@
 .vf-card h3 { font-weight: var(--fw-regular); overflow-wrap: anywhere; }
 .vf-card .meta { font-size: var(--fs-13); color: var(--text-2); }
 .vf-card > header { display: flex; align-items: center; gap: 10px; }
+.vf-card > header > span:first-child { display: inline-flex; }
+.vf-card > header > .pv-label:first-child { display: block; }
 .vf-card > header .cap { margin-left: auto; }
 .vf-card.is-latest, .vf-card.jrow.is-latest { padding: 26px; border-radius: 28px; background: var(--tint, var(--tint-1)); display: flex; flex-direction: column; gap: 14px; }
 .vf-card.is-latest .cap, .vf-card.is-latest .vf-diff-bar { background: color-mix(in srgb, var(--bg-page) 70%, transparent); }
