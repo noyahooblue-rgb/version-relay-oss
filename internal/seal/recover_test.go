@@ -376,3 +376,44 @@ func TestAuditA1OlderVersionReadsRecord(t *testing.T) {
 		t.Fatalf("%+v %v", old, err)
 	}
 }
+
+// TestAuditChecksReadWhileSaved: the page polls the comparison values
+// while the background job stores them. On Windows a file that is just
+// being renamed into place refuses to be opened; that must not surface
+// as "cannot determine" (windows-ci, 2026-12-22).
+func TestAuditChecksReadWhileSaved(t *testing.T) {
+	ss, _, rec := sealedStore(t)
+	doc, err := ss.LayerChecks(testLayer)
+	if err != nil || doc == nil {
+		t.Fatalf("checks: %v %v", doc, err)
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	reads, failed := 0, 0
+	var first error
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			reads++
+			if _, err := ss.LayerChecks(testLayer); err != nil {
+				if failed++; first == nil {
+					first = err
+				}
+			}
+		}
+	}()
+	for range 300 {
+		// A save that loses against the reader is retried or kept in
+		// memory by its callers; only the reads are judged here.
+		_ = ss.SaveLayerChecks(testLayer, rec.ManifestSHA256, doc.Entries)
+	}
+	close(stop)
+	<-done
+	if failed > 0 {
+		t.Errorf("%d of %d reads failed, first: %v", failed, reads, first)
+	}
+}
