@@ -394,11 +394,12 @@ main.container { padding-top: var(--sp-12); padding-bottom: calc(96px + var(--dr
 .scrim { position: fixed; inset: 0; z-index: 70; background: var(--scrim); opacity: 0; visibility: hidden;
   transition: opacity var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
 .scrim.is-open { opacity: 1; visibility: visible; transition: opacity var(--dur-l) var(--ease-enter), visibility 0s; }
-.sheet { position: fixed; z-index: 71; left: 50%; bottom: 0; width: min(980px, calc(100vw - 64px)); max-height: calc(100vh - 28px);
+/* 左右居中用 margin，不用 translateX：位移落在半个像素上（125% 缩放时）整个面板的字会发虚 */
+.sheet { position: fixed; z-index: 71; left: 0; right: 0; margin: 0 auto; bottom: 0; width: min(980px, calc(100vw - 64px)); max-height: calc(100vh - 28px);
   display: flex; flex-direction: column; border-radius: var(--r-sheet) var(--r-sheet) 0 0;
-  transform: translate(-50%, calc(100% + 24px)); visibility: hidden;
+  transform: translateY(calc(100% + 24px)); visibility: hidden;
   transition: transform var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
-.sheet.is-open { transform: translate(-50%, 0); visibility: visible; transition: transform var(--dur-l) var(--ease-spring), visibility 0s; }
+.sheet.is-open { transform: none; visibility: visible; transition: transform var(--dur-l) var(--ease-spring), visibility 0s; }
 .sheet .grabber { width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); margin: 8px auto 0; flex: none; }
 .sheet-head { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) 28px; border-bottom: 1px solid var(--line); flex: none; }
 .sheet-head h2 { font-size: var(--fs-22); font-weight: var(--fw-semibold); line-height: 1.25; }
@@ -406,9 +407,9 @@ main.container { padding-top: var(--sp-12); padding-bottom: calc(96px + var(--dr
 .sheet-foot { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) 28px; border-top: 1px solid var(--line); flex: none; flex-wrap: wrap; }
 /* 桌面上和确认框一样居中；手机上从底部升起 */
 @media (min-width: 721px) {
-  .sheet { top: 0; bottom: 0; margin: auto 0; height: fit-content; max-height: calc(100dvh - 48px); border-radius: var(--r-sheet); opacity: 0; transform: translate(-50%, 12px);
+  .sheet { top: 0; bottom: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 48px); border-radius: var(--r-sheet); opacity: 0; transform: translateY(12px);
     transition: opacity var(--dur-l-out) var(--ease-exit), transform var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
-  .sheet.is-open { opacity: 1; transform: translate(-50%, 0); transition: opacity var(--dur-m) var(--ease-enter), transform var(--dur-m) var(--ease-enter), visibility 0s; }
+  .sheet.is-open { opacity: 1; transform: none; transition: opacity var(--dur-m) var(--ease-enter), transform var(--dur-m) var(--ease-enter), visibility 0s; }
   .sheet .grabber { display: none; }
   .sheet-head { padding-top: 24px; }
   .sheet-foot { padding-bottom: 24px; }
@@ -528,7 +529,7 @@ html:active-view-transition-type(morph)::view-transition-old(root), html:active-
 @keyframes vt-in { from { opacity: 0; } }
 
 /* ---------- Toast ---------- */
-.toasts { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.toasts { position: fixed; top: 68px; left: 0; right: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .toast { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 16px 8px 12px; border-radius: var(--r-pill); font-size: var(--fs-13); font-weight: var(--fw-medium); pointer-events: auto; }
 .toast .i { color: var(--_ink, var(--ink-sealed)); }
 .toast .btn { margin-left: 4px; }
@@ -728,7 +729,7 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; po
 
 /* ---------- 减少动态效果：只保留淡入淡出 ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .sheet.is-open { transform: translate(-50%, 0); opacity: 0; transition: opacity var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
+  .sheet, .sheet.is-open { transform: none; opacity: 0; transition: opacity var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
   .sheet.is-open { opacity: 1; transition: opacity var(--dur-l) var(--ease-enter), visibility 0s; }
   .prog.is-indeterminate > i { animation: none; transform: scaleX(1); opacity: .5; }
   .spin-dot, .cap .spin-dot, .btn .busy-ring { animation: pulse 1.6s ease-in-out infinite; }

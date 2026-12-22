@@ -2,6 +2,7 @@
 - G-A browser smoke: quality/browser-smoke.mjs + .github/workflows/quality-gates.yml (screenshots artifact)
 - UI consistency: quality/ui-consistency.mjs (native controls, nested boxes, translucent dialogs, headings against edges, table alignment; docs/design-system.md §8)
 - Upload resume: quality/upload-resume.mjs (network loss, pause, lost completion answer, removal, reload; SHA-256 of every landed file; one-click publish sends only the ticked versions)
+- Windows UI: .github/workflows/windows-ui.yml (Edge on windows-latest: dialog screenshots at 100/125/150% via quality/dialog-shots.mjs next to rc7, then the three browser checks above)
 - G-B Artifactory speed: quality/artifactory-speed.sh + workflow job (Docker OSS/JCR, 600MB, 1.2x red, stop<=5s, no partial)
 - G-E frontend static: eslint.config.mjs (no-undef/no-unused-vars) in CI
 - G-F protected acceptance/: acceptance/SHA256SUMS checked in CI; any change = red

@@ -2454,12 +2454,12 @@
         more: { label: "查看版本名单", items: names.map(function (n) { return [n, ""]; }) },
         cons: (sealed ? [] : ["封版后，本层内容不能再改。"]).concat(["上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"]),
         confirmText: "完成并发布"
-      }).then(function (ok) { if (ok) startPublish(sealed ? names : null); });
+      }).then(function (ok) { if (ok) startPublish(names); });
     });
 
     function startPublish(folders) {
       btnPub.disabled = true;
-      C.api("/api/publish/start", folders ? { path: layer, folders: folders } : { path: layer }).then(function (d) {
+      C.api("/api/publish/start", { path: layer, folders: folders }).then(function (d) {
         if (d && d.pipeline) renderPipeline(d.pipeline);
       }).catch(function (err) {
         pubHead.hidden = false;

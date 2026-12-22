@@ -14,7 +14,7 @@ const pages = {
   JFrog路径: "/settings/jfrog", 开放范围: "/settings/access",
 };
 const errors = [];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 page.setDefaultTimeout(8000);
 

@@ -7,7 +7,7 @@ const out = process.env.SMOKE_OUT || "smoke-artifacts";
 fs.mkdirSync(out, { recursive: true });
 const errors = [];
 const notes = []; const stopPosts = []; // recorded, not failing (see ERR_ABORTED below)
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
 const page = await browser.newPage();
 page.on("pageerror", e => errors.push("pageerror: " + e.message));
 page.on("console", m => {

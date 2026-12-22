@@ -15,7 +15,7 @@ let failed = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) failed++; };
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 const page = await ctx.newPage();
 page.setDefaultTimeout(15000);
@@ -177,6 +177,17 @@ await page.waitForTimeout(500);
 check(sent && JSON.stringify([...(sent.folders || [])].sort()) === JSON.stringify(all.slice(1).sort()), "只发出勾选的版本：" + JSON.stringify(sent));
 for (const n of all) await tick(n, false);
 check((await page.getAttribute("#btn-oneclick-publish", "aria-disabled")) === "true", "一个没勾时不能点");
+
+// 没封版时推整层，但只推确认框里列出的那些：确认期间别人新放进来的不会被带上。
+sent = null;
+await page.goto(base + "/browse/" + enc(OPEN + "/正式版本"));
+await page.waitForSelector("#btn-oneclick-publish:not([aria-disabled])");
+await page.waitForSelector("#jfrog-detail .vf-card");
+const cards = await page.$$eval("#jfrog-detail .vf-card", (l) => l.map((e) => e.dataset.folder));
+await page.click("#btn-oneclick-publish");
+await page.locator('[role="alertdialog"] button', { hasText: "完成并发布" }).click();
+await page.waitForTimeout(500);
+check(sent && cards.length > 0 && JSON.stringify([...(sent.folders || [])].sort()) === JSON.stringify(cards.sort()), "没封版时也带上确认过的名单：" + JSON.stringify(sent));
 
 await browser.close();
 console.log(failed ? "UPLOAD FAIL：" + failed + " 处" : "UPLOAD PASS");
