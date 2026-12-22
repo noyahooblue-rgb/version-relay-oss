@@ -280,6 +280,16 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metaJSON(meta))
 }
 
+// registerReplaced lists an overwritten file's trash session like a
+// deletion and moves its uploader metadata along.
+func (s *Server) registerReplaced(ac *authContext, ip, session, rel string) {
+	op := ac.Operator(ip)
+	s.trashIdx.recordReplace(session, rel, "由 "+op.Display()+" 替换", op)
+	if terr := s.filemeta.ToTrash(session, rel); terr != nil {
+		s.auditOp(ac.User, ip, "替换", rel, "旧文件元数据迁入回收区失败: "+terr.Error())
+	}
+}
+
 type uploadIDReq struct {
 	UploadID  string `json:"upload_id"`
 	Overwrite bool   `json:"overwrite"`
@@ -334,6 +344,14 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	landed, repInfo, err := s.uploads.CompleteWithInfo(req.UploadID, ac.User, req.Overwrite)
 	if err != nil {
+		// Audit A2: the replacement failed and the old file could not
+		// be put back; it rests in the trash and must be listed there.
+		if repInfo != nil && preMeta != nil {
+			s.registerReplaced(ac, clientIP(r), repInfo.Session, preMeta.TargetRel)
+			s.space.AddUsage(preMeta.TargetRel, -oldSize)
+			s.auditOp(ac.User, clientIP(r), "替换", preMeta.TargetRel,
+				fmt.Sprintf("失败: 新文件未落位，旧文件（%d 字节）保留在回收区 %s，可恢复", repInfo.OldSize, repInfo.Session))
+		}
 		// §3/§14.3 race with sealing: a commit refused by the freeze
 		// releases the reservation entry for this file AND deletes
 		// its temp file (R1) — the upload manager keeps the session
@@ -394,11 +412,7 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 	// below overwrites the live key), and audit the 「替换」
 	// action with the operator frozen at action time (§13.4).
 	if repInfo != nil {
-		op := ac.Operator(clientIP(r))
-		s.trashIdx.recordReplace(repInfo.Session, landed, "由 "+op.Display()+" 替换", op)
-		if terr := s.filemeta.ToTrash(repInfo.Session, landed); terr != nil {
-			s.auditOp(ac.User, clientIP(r), "替换", landed, "旧文件元数据迁入回收区失败: "+terr.Error())
-		}
+		s.registerReplaced(ac, clientIP(r), repInfo.Session, landed)
 		s.auditOp(ac.User, clientIP(r), "替换", landed,
 			fmt.Sprintf("旧文件（%d 字节）已移入回收区 %s，可恢复", repInfo.OldSize, repInfo.Session))
 	}
