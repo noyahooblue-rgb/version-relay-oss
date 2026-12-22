@@ -290,3 +290,11 @@ a.vf-diff-bar[data-sql-change="1"]:hover {
 @media (max-width: 520px) {
   .drop-hint { align-items: flex-start; padding: var(--sp-3); }
 }
+
+/* 需先清理远端：整块只有一层淡红底，里面靠间距和分隔线，不再套框。 */
+.vf-card.is-old.is-blocked::after { opacity: 0; }
+.blk-fold .clean-path { padding: 0; border: 0; box-shadow: none; background: none; }
+.blk-fold .detail { background: none; border: 0; box-shadow: none; border-radius: 0; border-top: 1px solid color-mix(in srgb, var(--c-danger) 22%, transparent); }
+.blk-fold .detail > summary, .blk-fold .detail .grp { padding-left: 0; padding-right: 0; }
+.blk-fold .mm-legend { padding-left: 0; padding-right: 0; }
+.detail[open] > summary > .muted { visibility: hidden; }
