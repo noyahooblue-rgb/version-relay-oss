@@ -427,6 +427,12 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	fin, release := s.finished.begin(ac.User, req.UploadID, time.Now())
+	defer release()
+	if fin.resp != nil && fin.list == req.ListSHA256 {
+		writeJSON(w, http.StatusOK, fin.resp)
+		return
+	}
 	// §14 accounting prep: capture the session's reservation link
 	// and the overwritten file's current size BEFORE Complete
 	// consumes the session.
@@ -540,6 +546,7 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		resp["replaced"] = true
 		resp["trash_session"] = repInfo.Session
 	}
+	fin.list, fin.at, fin.resp = req.ListSHA256, time.Now(), resp
 	writeJSON(w, http.StatusOK, resp)
 }
 
