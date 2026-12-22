@@ -1355,6 +1355,29 @@ func (s *Store) LayerManifestBody(rel string) (string, error) {
 	return string(body), nil
 }
 
+// LayerManifestSlice returns the manifest of one directory below a
+// frozen layer: the authenticated layer manifest's lines under sub,
+// with paths relative to it — the text a fresh computation over
+// unchanged files gives.
+func (s *Store) LayerManifestSlice(rel, sub string) (string, error) {
+	body, err := s.LayerManifestBody(rel)
+	if err != nil {
+		return "", err
+	}
+	pairs, err := hashman.Parse(body)
+	if err != nil {
+		return "", ErrManifestTampered
+	}
+	prefix := strings.Trim(sub, "/") + "/"
+	var out []hashman.Pair
+	for _, p := range pairs {
+		if r, ok := strings.CutPrefix(p.Rel, prefix); ok && r != s.manifestName {
+			out = append(out, hashman.Pair{Rel: r, Hash: p.Hash})
+		}
+	}
+	return hashman.Render(out), nil
+}
+
 // ReconcileStartup performs the §3 startup reconciliation for layer
 // records: a record left in "sealing" by a crash reverts to
 // unsealed and its half-written manifest is removed (the seal is

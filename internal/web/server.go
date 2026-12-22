@@ -554,6 +554,10 @@ func (s *Server) calibrateAndPrune() error {
 		return err
 	}
 	s.pruneFilemetaOrphans()
+	s.cache.Prune(func(rel string) bool {
+		_, err := os.Lstat(filepath.Join(s.cfg.Storage.Root, filepath.FromSlash(rel)))
+		return !os.IsNotExist(err)
+	})
 	return nil
 }
 
@@ -1704,24 +1708,33 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
 		sealed = true
+		// Audit A3: the layer manifest already holds the answer, and it
+		// is the better one: a file that rotted on disk fails the
+		// caller's check against the sealed digest, while a digest of
+		// the rotten bytes would pass it. This is a login-free route, so
+		// it must not read the whole version on every request either.
+		body, err := s.seals.LayerManifestSlice(layer, strings.TrimPrefix(rel, layer+"/"))
+		if err == nil {
+			s.writeManifest(w, r, body, true)
+			return
+		}
+		if errors.Is(err, seal.ErrManifestTampered) || os.IsNotExist(err) {
+			writePlainError(w, http.StatusConflict, "封版清单缺失或与服务记录不一致，无法给出可信的校验值")
+			return
+		}
+		// Sealing in progress: no manifest yet, compute below.
 	}
 	entries, err := hashman.Collect(abs, s.cfg.Seal.ManifestFileName)
 	if err != nil {
 		writePlainError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Inside a sealed version the content is frozen and integrity is
-	// the whole point: hash fresh. The cache (§6.4) serves the
-	// everyday unsealed case only.
 	hashFn := func(e hashman.Entry) (string, error) {
 		rootRel := e.Rel
 		if rel != "" {
 			rootRel = rel + "/" + e.Rel
 		}
 		return s.cache.Hash(e.Abs, rootRel)
-	}
-	if sealed {
-		hashFn = func(e hashman.Entry) (string, error) { return hashman.HashFile(e.Abs) }
 	}
 	body, err := hashman.ManifestWith(entries, hashFn)
 	if err != nil {
