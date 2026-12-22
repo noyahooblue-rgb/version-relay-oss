@@ -1354,7 +1354,7 @@ func (s *Store) LayerManifestBody(rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := atomicfile.ReadFile(filepath.Join(abs, s.manifestName))
 	if err != nil {
 		return "", err
 	}
