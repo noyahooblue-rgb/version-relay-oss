@@ -1,5 +1,6 @@
 # Quality gates
 - G-A browser smoke: quality/browser-smoke.mjs + .github/workflows/quality-gates.yml (screenshots artifact)
+- UI consistency: quality/ui-consistency.mjs (native controls, nested boxes, translucent dialogs, headings against edges, table alignment; docs/design-system.md §8)
 - G-B Artifactory speed: quality/artifactory-speed.sh + workflow job (Docker OSS/JCR, 600MB, 1.2x red, stop<=5s, no partial)
 - G-E frontend static: eslint.config.mjs (no-undef/no-unused-vars) in CI
 - G-F protected acceptance/: acceptance/SHA256SUMS checked in CI; any change = red
