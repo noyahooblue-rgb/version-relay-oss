@@ -50,11 +50,11 @@ func (f *finishedUploads) begin(user, id string, now time.Time) (*finishedUpload
 	f.mu.Unlock()
 	u.mu.Lock()
 	return u, func() {
-		landed := u.resp != nil
 		u.mu.Unlock()
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if u.refs--; u.refs == 0 && !landed {
+		// Without refs nobody else touches u, so resp is final here.
+		if u.refs--; u.refs == 0 && u.resp == nil {
 			delete(f.m, key)
 		}
 	}

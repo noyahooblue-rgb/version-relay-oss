@@ -151,6 +151,9 @@ type Server struct {
 	// audit log and the diff store: on Windows a handle still open in
 	// them keeps the data directory from being removed.
 	bgWG sync.WaitGroup
+	// bgClosed (guarded by bgMu) refuses goBackground once Close waits.
+	bgMu     sync.Mutex
+	bgClosed bool
 
 	// instanceLock is the exclusive data-directory lock taken as the
 	// first step of New (0.8.6 pre-tag fix 2) and dropped by Close.
@@ -532,10 +535,13 @@ func (s *Server) HashCache() *hashcache.Cache { return s.cache }
 // flushes sessions, releases the upload sessions' temp-file handles
 // and closes the logs.
 func (s *Server) Close() {
-	close(s.stopCleanup)
+	close(s.stopCleanup) // also ends the snapshots after a seal at the next version
 	<-s.cleanupDone
 	<-s.searchDone
 	<-s.pendingDone
+	s.bgMu.Lock()
+	s.bgClosed = true
+	s.bgMu.Unlock()
 	s.bgWG.Wait()
 	s.seals.Close()
 	s.flushRejectAgg()
@@ -548,6 +554,23 @@ func (s *Server) Close() {
 	// Last: only once every store above is closed may another
 	// instance take over the data directory.
 	_ = s.instanceLock.Release()
+}
+
+// goBackground runs f on its own goroutine and makes Close wait for it.
+// Work that asks to start after Close began is dropped, as it would be
+// if the process had already ended. Unlike a bare bgWG.Add it may be
+// called from goroutines that Close does not wait for.
+func (s *Server) goBackground(f func()) {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	if s.bgClosed {
+		return
+	}
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		f()
+	}()
 }
 
 // calibrateAndPrune runs the §14.2 usage calibration and then the
