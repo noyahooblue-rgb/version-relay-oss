@@ -473,9 +473,13 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// §11 M3 prerequisite): method, path, required permission and
 	// handler are recorded in s.routes for the guard-matrix test,
 	// and no other code may register on the mux directly.
+	static, err := newStaticHandler(staticFS)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	reg := &routeRegistry{mux: mux}
-	s.registerRoutes(reg, http.StripPrefix("/static/", http.FileServerFS(staticFS)))
+	s.registerRoutes(reg, http.StripPrefix("/static/", static))
 	s.routes = reg.entries
 
 	s.handler = s.accessLog(s.withSanitizer(mux))
