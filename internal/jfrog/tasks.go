@@ -556,6 +556,9 @@ type Manager struct {
 	// `rt upload --spec` call; the rest go one by one as before.
 	SpecUpload bool
 
+	// ParallelFolders: ParallelAuto, ParallelOn or ParallelOff.
+	ParallelFolders string
+
 	// HTTP (rc5 §16.2 Path B, EXPERIMENTAL, nil by default): when set,
 	// a folder's missing files go up over native HTTP (checksum deploy
 	// first) instead of the CLI spec call; the same fresh-snapshot

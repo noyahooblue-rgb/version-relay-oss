@@ -177,7 +177,10 @@ func (s *Store) WindowRefusal(pathRel string) string {
 		return ""
 	}
 	rec, err := s.loadLayerRecord(layer)
-	if err != nil || rec == nil || rec.Guard == nil || rec.State != StateUnsealed {
+	if err != nil {
+		return "类型层 " + layer + " 的" + reasonUnreadable
+	}
+	if rec == nil || rec.Guard == nil || rec.State != StateUnsealed {
 		return ""
 	}
 	g := rec.Guard
@@ -323,7 +326,7 @@ func (s *Store) setLayerReadOnly(rel string, ro bool) {
 func (s *Store) LayerRecordOf(rel string) *LayerRecord {
 	rec, err := s.loadLayerRecord(rel)
 	if err != nil {
-		return nil
+		return lockedRecord(rel, err)
 	}
 	return rec
 }

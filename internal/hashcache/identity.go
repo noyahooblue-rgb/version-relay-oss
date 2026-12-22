@@ -86,11 +86,5 @@ func (c *Cache) PutID(id Identity, rel string, h Hashes) {
 	k := id.key(rel)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[k] = h.SHA256
-	rec := record{key: k, Hash: h.SHA256}
-	if h.SHA1 != "" && h.MD5 != "" {
-		c.triples[k] = h
-		rec.SHA1, rec.MD5 = h.SHA1, h.MD5
-	}
-	c.appendLocked(rec)
+	c.putLocked(k, h)
 }

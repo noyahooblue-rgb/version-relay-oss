@@ -176,7 +176,7 @@ func SidecarWarningFrom(warnings []string) string {
 // whose consumers backfill on first precheck. A document whose
 // Rel does not match is foreign and ignored, like records.
 func (s *Store) LayerChecks(rel string) (*LayerChecks, error) {
-	data, err := os.ReadFile(s.checksPath(rel))
+	data, err := atomicfile.ReadFile(s.checksPath(rel))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

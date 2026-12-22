@@ -366,7 +366,7 @@ func (m *Manager) flushLocked() {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return
 	}
-	if err := atomicfile.Replace(tmp, m.path); err == nil {
+	if err := atomicfile.ReplaceNoSync(tmp, m.path); err == nil {
 		m.dirty = false
 		m.lastFlush = time.Now()
 	}

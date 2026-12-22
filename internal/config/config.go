@@ -60,6 +60,10 @@ type Config struct {
 		// it is ignored; a non-empty value only logs one notice.
 		IPWhitelist        []string `yaml:"ip_whitelist"`
 		SessionExpireHours int      `yaml:"session_expire_hours"`
+		// ReuseContent lets the browser leave out bytes that already
+		// lie in an earlier build of the same package here (default
+		// on; the result is verified either way).
+		ReuseContent *bool `yaml:"reuse_content"`
 	} `yaml:"upload"`
 	Seal struct {
 		ManifestFileName string `yaml:"manifest_file_name"`
@@ -96,6 +100,10 @@ type Config struct {
 		// "http". Only a sysadmin editing this file plus a restart
 		// turns it on; there is no page or API that changes it.
 		TransportExperimental string `yaml:"transport_experimental"`
+		// ParallelFolders: push several version folders of one task
+		// side by side. Empty = decided by the last self-diagnosis;
+		// "on" = always, "off" = never.
+		ParallelFolders string `yaml:"parallel_folders"`
 	} `yaml:"jfrog"`
 	// (0.7.0) log.retention_days 已彻底移除：日志只按天切分、需手工
 	// 归档，不再有保留天数配置。旧配置残留该键时 Load 不报错、只打印
@@ -215,6 +223,14 @@ func (c *Config) validate() error {
 		return fmt.Errorf("storage.root %s 不是目录", rootAbs)
 	}
 
+	switch v := strings.ToLower(strings.TrimSpace(c.JFrog.ParallelFolders)); v {
+	case "", "auto":
+		c.JFrog.ParallelFolders = ""
+	case "on", "off":
+		c.JFrog.ParallelFolders = v
+	default:
+		return fmt.Errorf("jfrog.parallel_folders 只能不填（按自诊断自动决定）、填 on 或 off，当前 %q", c.JFrog.ParallelFolders)
+	}
 	switch strings.TrimSpace(c.JFrog.TransportExperimental) {
 	case "":
 		c.JFrog.TransportExperimental = ""

@@ -183,6 +183,7 @@ func loadState() (*state, string) {
 		fmt.Fprintln(os.Stderr, "stub: JFROG_STUB_STATE not set")
 		os.Exit(3)
 	}
+	lockState(p)
 	st := &state{Files: map[string]fileMeta{}}
 	if data, err := os.ReadFile(p); err == nil {
 		_ = json.Unmarshal(data, st)
@@ -198,6 +199,30 @@ func saveState(st *state, p string) {
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err == nil {
 		_ = os.Rename(tmp, p)
+	}
+	if os.Getenv("JFROG_STUB_LOCK") == "1" {
+		_ = os.Remove(p + ".lock")
+	}
+}
+
+// lockState (JFROG_STUB_LOCK=1) keeps two stub processes from losing
+// each other's state update: held from loadState to saveState. A lock
+// older than two seconds belongs to a process that ended without
+// saving.
+func lockState(p string) {
+	if os.Getenv("JFROG_STUB_LOCK") != "1" {
+		return
+	}
+	for {
+		f, err := os.OpenFile(p+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_ = f.Close()
+			return
+		}
+		if fi, serr := os.Stat(p + ".lock"); serr == nil && time.Since(fi.ModTime()) > 2*time.Second {
+			_ = os.Remove(p + ".lock")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

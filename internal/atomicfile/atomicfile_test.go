@@ -16,6 +16,9 @@ func swapSeams(t *testing.T, rename func(string, string) error) {
 	t.Helper()
 	oldRename, oldSleep, oldTransient := renameFn, sleepFn, transientFn
 	renameFn = rename
+	oldSync := syncFn
+	syncFn = func(string) error { return nil } // these tests use names without files
+	t.Cleanup(func() { syncFn = oldSync })
 	sleepFn = func(time.Duration) {}
 	transientFn = func(err error) bool { return errors.Is(err, errTransient) }
 	t.Cleanup(func() { renameFn, sleepFn, transientFn = oldRename, oldSleep, oldTransient })

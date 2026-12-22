@@ -97,6 +97,9 @@ func (s *Store) hashTreeOnce(layerRel string, tree *layerTree, onFile func(size 
 	}
 	for _, j := range jobs {
 		mu.Lock()
+		if firstErr == nil && s.closing.Load() {
+			firstErr = errClosing
+		}
 		stop := firstErr != nil
 		mu.Unlock()
 		if stop {
