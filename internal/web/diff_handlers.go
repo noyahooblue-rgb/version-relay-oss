@@ -91,12 +91,20 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 		})
 	}
 
-	go ioprio.Background("snapshot", func() {
-		for _, name := range folders {
-			verRel := layerRel + "/" + name
-			verAbs := filepath.Join(abs, name)
-			s.captureAndDiffVersionFolderDigest(verRel, verAbs, digests[name])
-		}
+	// Close waits for the version being captured, not for the rest: a
+	// write after the stores are closed would hit files the next
+	// instance may already own.
+	s.goBackground(func() {
+		ioprio.Background("snapshot", func() {
+			for _, name := range folders {
+				select {
+				case <-s.stopCleanup:
+					return
+				default:
+				}
+				s.captureAndDiffVersionFolderDigest(layerRel+"/"+name, filepath.Join(abs, name), digests[name])
+			}
+		})
 	})
 }
 
