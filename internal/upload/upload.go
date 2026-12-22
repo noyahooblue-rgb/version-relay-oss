@@ -42,6 +42,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"version-relay/internal/atomicfile"
@@ -119,6 +120,10 @@ type Meta struct {
 	// release its reservation and temp file, never convert into an
 	// overwrite of the winner's file.
 	ExistedAtInit bool `json:"existed_at_init,omitempty"`
+	// Parts sessions only (parts.go; SHA256 is ""): the browser's
+	// time stamp of the file and the digest of every received chunk.
+	Modified int64  `json:"modified,omitempty"`
+	Sums     string `json:"sums,omitempty"`
 }
 
 // Received counts completed chunks.
@@ -141,11 +146,35 @@ func (m *Meta) chunkLen(index int) int64 {
 	return end - start
 }
 
+// session.meta is written under mu. A Complete holds mu for as long as
+// it hashes and lands the file, so readers that only list or match
+// sessions use snapshot() instead of waiting (audit A4: they used to
+// read meta without any lock). ID, Username, TargetRel, Size, SHA256
+// and SpaceID never change after creation.
 type session struct {
 	meta   Meta
+	view   atomic.Pointer[Meta] // copy of meta after the last change
 	mu     sync.Mutex
 	file   *os.File
 	stream *streamHash // nil after a restart: Complete reads again
+	known  *known      // reusable content, see Known
+}
+
+// publish makes the current meta visible to snapshot. Caller holds mu
+// (or owns the session alone).
+func (s *session) publish() {
+	cp := s.meta
+	s.view.Store(&cp)
+}
+
+// snapshot is the session state after its last change.
+func (s *session) snapshot() Meta {
+	if v := s.view.Load(); v != nil {
+		return *v
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.meta
 }
 
 // Digests is the digest triple of a landed file (rc5 §11.1). SHA1
@@ -307,7 +336,9 @@ func New(tmpDir, trashDir string, st *store.Store, seal SealChecker, manifestNam
 		if err != nil {
 			continue // temp data gone; the session is unrecoverable
 		}
-		m.sessions[meta.ID] = &session{meta: meta, file: f}
+		sess := &session{meta: meta, file: f}
+		sess.publish()
+		m.sessions[meta.ID] = sess
 	}
 	return m, nil
 }
@@ -322,6 +353,7 @@ func (m *Manager) metaPath(id string) string { return filepath.Join(m.tmpDir, id
 // saveMetaLocked persists the session meta atomically (temp + rename).
 // Caller holds the session mutex.
 func (m *Manager) saveMetaLocked(sess *session) error {
+	sess.publish()
 	data, err := json.MarshalIndent(&sess.meta, "", "  ")
 	if err != nil {
 		return err
@@ -330,7 +362,7 @@ func (m *Manager) saveMetaLocked(sess *session) error {
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return fmt.Errorf("写上传会话元数据失败: %w", err)
 	}
-	if err := atomicfile.Replace(tmp, m.metaPath(sess.meta.ID)); err != nil {
+	if err := atomicfile.ReplaceNoSync(tmp, m.metaPath(sess.meta.ID)); err != nil {
 		return fmt.Errorf("替换上传会话元数据失败: %w", err)
 	}
 	return nil
@@ -374,15 +406,19 @@ func versionKey(dirRel string) string {
 
 // Init opens (or resumes) an upload session.
 func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string, chunkSize int64, spaceID string) (*Meta, error) {
-	if size < 0 {
-		return nil, fmt.Errorf("%w: 文件大小不能为负", store.ErrInvalid)
-	}
 	sha256Hex = strings.ToLower(strings.TrimSpace(sha256Hex))
 	if len(sha256Hex) != 64 {
 		return nil, fmt.Errorf("%w: SHA256 声明值必须是 64 位十六进制", store.ErrInvalid)
 	}
 	if _, err := hex.DecodeString(sha256Hex); err != nil {
 		return nil, fmt.Errorf("%w: SHA256 声明值必须是 64 位十六进制", store.ErrInvalid)
+	}
+	return m.open(username, targetRel, size, sha256Hex, 0, chunkSize, spaceID)
+}
+
+func (m *Manager) open(username, targetRel string, size int64, sha256Hex string, modified, chunkSize int64, spaceID string) (*Meta, error) {
+	if size < 0 {
+		return nil, fmt.Errorf("%w: 文件大小不能为负", store.ErrInvalid)
 	}
 	segs, err := store.SplitRel(targetRel)
 	if err != nil {
@@ -405,9 +441,9 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 	// continues where it left off (§4.2).
 	m.mu.Lock()
 	for _, sess := range m.sessions {
-		sm := sess.meta
+		sm := sess.snapshot()
 		if sm.Username == username && sm.TargetRel == targetRel &&
-			sm.Size == size && sm.SHA256 == sha256Hex && sm.State == "active" &&
+			sm.Size == size && sm.SHA256 == sha256Hex && sm.Modified == modified && sm.State == "active" &&
 			sm.SpaceID == spaceID {
 			cp := sm
 			m.mu.Unlock()
@@ -460,7 +496,7 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 		Size: size, SHA256: sha256Hex, ChunkSize: chunkSize,
 		TotalChunks: total, Bitmap: strings.Repeat("0", total),
 		State: "active", CreatedAt: time.Now(), LastActive: time.Now(),
-		SpaceID: spaceID, ExistedAtInit: existedAtInit,
+		SpaceID: spaceID, ExistedAtInit: existedAtInit, Modified: modified,
 	}}
 	f, err := os.OpenFile(m.partPath(id), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
@@ -493,13 +529,16 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 // an implicit §14.3 reservation on a session-less retry
 // instead of holding the same bytes twice (rc3).
 func (m *Manager) FindResumable(username, targetRel string, size int64, sha256Hex string) (spaceID string, ok bool) {
-	sha256Hex = strings.ToLower(strings.TrimSpace(sha256Hex))
+	return m.findResumable(username, targetRel, size, strings.ToLower(strings.TrimSpace(sha256Hex)), 0)
+}
+
+func (m *Manager) findResumable(username, targetRel string, size int64, sha256Hex string, modified int64) (spaceID string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, sess := range m.sessions {
-		sm := sess.meta
+		sm := sess.snapshot()
 		if sm.Username == username && sm.TargetRel == targetRel &&
-			sm.Size == size && sm.SHA256 == sha256Hex && sm.State == "active" {
+			sm.Size == size && sm.SHA256 == sha256Hex && sm.Modified == modified && sm.State == "active" {
 			return sm.SpaceID, true
 		}
 	}
@@ -525,6 +564,13 @@ func (m *Manager) Chunk(id, username string, index int, data []byte) (*Meta, err
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.meta.SHA256 == "" {
+		return nil, fmt.Errorf("%w: 这个上传会话的分块必须带校验值", store.ErrInvalid)
+	}
+	return m.storeChunkLocked(sess, index, data, "")
+}
+
+func (m *Manager) storeChunkLocked(sess *session, index int, data []byte, sum string) (*Meta, error) {
 	meta := &sess.meta
 	if meta.State != "active" {
 		return nil, fmt.Errorf("%w: 会话状态为 %s，不能继续上传", ErrConflict, meta.State)
@@ -550,6 +596,9 @@ func (m *Manager) Chunk(id, username string, index int, data []byte) (*Meta, err
 	b := []byte(meta.Bitmap)
 	b[index] = '1'
 	meta.Bitmap = string(b)
+	if sum != "" {
+		meta.setSum(index, sum)
+	}
 	meta.LastActive = time.Now()
 	if err := m.saveMetaLocked(sess); err != nil {
 		return nil, err
@@ -577,7 +626,7 @@ type ReplaceInfo struct {
 
 // Complete lands a fully received session (see completeWithInfo).
 func (m *Manager) Complete(id, username string, overwrite bool) (string, error) {
-	landed, _, err := m.completeWithInfo(id, username, overwrite)
+	landed, _, err := m.completeWithInfo(id, username, "", overwrite)
 	return landed, err
 }
 
@@ -585,10 +634,16 @@ func (m *Manager) Complete(id, username string, overwrite bool) (string, error) 
 // for overwrite landings (nil *ReplaceInfo when nothing was
 // replaced).
 func (m *Manager) CompleteWithInfo(id, username string, overwrite bool) (string, *ReplaceInfo, error) {
-	return m.completeWithInfo(id, username, overwrite)
+	return m.completeWithInfo(id, username, "", overwrite)
 }
 
-func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string, *ReplaceInfo, error) {
+// CompleteParts lands a parts session; listSum is the digest of the
+// ordered chunk digests.
+func (m *Manager) CompleteParts(id, username, listSum string, overwrite bool) (string, *ReplaceInfo, error) {
+	return m.completeWithInfo(id, username, listSum, overwrite)
+}
+
+func (m *Manager) completeWithInfo(id, username, listSum string, overwrite bool) (string, *ReplaceInfo, error) {
 	var rep *ReplaceInfo
 	sess, err := m.get(id, username)
 	if err != nil {
@@ -616,15 +671,24 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	// rc5 §11.1: chunks that all came in order were hashed while
 	// they were written; otherwise read the file once more.
 	dg, streamed := sess.stream.result(meta.TotalChunks)
-	if !streamed {
+	parts := meta.SHA256 == ""
+	if parts && listSum != meta.listSum() {
+		// Not the file the received chunks came from. Nothing is lost:
+		// the browser compares the chunk list and sends what differs.
+		return "", nil, ErrHashMismatch
+	}
+	if !streamed && parts {
+		if dg, err = m.verifyParts(sess); err != nil {
+			return "", nil, err
+		}
+	} else if !streamed {
 		sum, err := rereadHash(m.partPath(meta.ID))
 		if err != nil {
 			return "", nil, fmt.Errorf("计算临时文件哈希失败: %w", err)
 		}
 		dg = Digests{SHA256: sum}
 	}
-	sum := dg.SHA256
-	if sum != meta.SHA256 {
+	if !parts && dg.SHA256 != meta.SHA256 {
 		meta.State = "hash_mismatch"
 		meta.LastActive = time.Now()
 		_ = m.saveMetaLocked(sess)
@@ -703,6 +767,7 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 			return "", nil, fmt.Errorf("创建回收区目录失败: %w", err)
 		}
 		if err := moveFile(targetAbs, trashAbs); err != nil {
+			removeEmptyTree(filepath.Join(m.trashDir, repSession)) // nothing was moved
 			return "", nil, fmt.Errorf("%w: 备份旧文件失败（目标可能正被占用）: %v", ErrConflict, err)
 		}
 		rep = &ReplaceInfo{Session: repSession, OldSize: fi.Size()}
@@ -715,8 +780,20 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	// rename reopens the handle on the next Complete attempt.
 	sess.file.Close()
 	sess.file = nil
-	if err := os.Rename(m.partPath(meta.ID), targetAbs); err != nil {
-		return "", nil, fmt.Errorf("%w: 落位重命名失败（目标可能正被占用），临时文件已保留: %v", ErrConflict, err)
+	if err := commitRename(m.partPath(meta.ID), targetAbs); err != nil {
+		if rep == nil {
+			return "", nil, fmt.Errorf("%w: 落位重命名失败（目标可能正被占用），临时文件已保留: %v", ErrConflict, err)
+		}
+		// Audit A2: put the old file back; a failed replacement must
+		// leave the version as it was.
+		trashAbs := filepath.Join(m.trashDir, rep.Session, filepath.FromSlash(meta.TargetRel))
+		if uerr := undoMove(trashAbs, targetAbs); uerr != nil {
+			// The caller registers the trash session (rep), so the old
+			// file is listed and restorable.
+			return "", rep, fmt.Errorf("%w: 新文件落位失败，旧文件也没能放回原位，已保留在回收区 %s，可从那里恢复: %v", ErrConflict, rep.Session, err)
+		}
+		removeEmptyTree(filepath.Join(m.trashDir, rep.Session))
+		return "", nil, fmt.Errorf("%w: 新文件落位失败（目标可能正被占用），旧文件已放回原位，临时文件已保留: %v", ErrConflict, err)
 	}
 	os.Remove(m.metaPath(meta.ID))
 	m.mu.Lock()
@@ -727,6 +804,39 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 		sink(meta.TargetRel, targetAbs, dg)
 	}
 	return meta.TargetRel, rep, nil
+}
+
+// commitRename moves the finished temp file into place, riding out the
+// short locks a virus scanner takes on fresh files; undoMove brings a
+// replaced file back. Seams for fault-injection tests.
+var (
+	commitRename = atomicfile.ReplaceNoSync // the data was flushed before hashing
+	undoMove     = moveBack
+)
+
+func moveBack(from, to string) error {
+	if _, err := os.Lstat(to); err == nil {
+		return errors.New("原位置已有文件")
+	}
+	if err := atomicfile.ReplaceNoSync(from, to); err == nil {
+		return nil
+	}
+	return moveFile(from, to) // the trash area may be on another drive
+}
+
+// removeEmptyTree removes dir and its subdirectories only as far as
+// they are empty; a file in there stays.
+func removeEmptyTree(dir string) {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		if de.IsDir() {
+			removeEmptyTree(filepath.Join(dir, de.Name()))
+		}
+	}
+	_ = os.Remove(dir)
 }
 
 // Close releases every live session's temp-file handle WITHOUT
@@ -828,13 +938,11 @@ func (m *Manager) ListUnfinished(username string, now time.Time, ttl time.Durati
 	defer m.mu.Unlock()
 	var out []Meta
 	for _, sess := range m.sessions {
-		if sess.meta.Username != username || sess.meta.State != "active" {
+		sm := sess.snapshot()
+		if sm.Username != username || sm.State != "active" || now.Sub(sm.LastActive) > ttl {
 			continue
 		}
-		if now.Sub(sess.meta.LastActive) > ttl {
-			continue
-		}
-		out = append(out, sess.meta)
+		out = append(out, sm)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastActive.After(out[j].LastActive) })
 	return out
@@ -847,7 +955,7 @@ func (m *Manager) CleanupExpired(now time.Time, ttl time.Duration) int {
 	m.mu.Lock()
 	var stale []*session
 	for id, sess := range m.sessions {
-		if now.Sub(sess.meta.LastActive) > ttl {
+		if now.Sub(sess.snapshot().LastActive) > ttl {
 			stale = append(stale, sess)
 			delete(m.sessions, id)
 		}

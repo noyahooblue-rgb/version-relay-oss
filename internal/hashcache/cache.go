@@ -40,6 +40,7 @@ package hashcache
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,9 +84,19 @@ type Cache struct {
 	mu      sync.Mutex
 	entries map[key]string
 	triples map[key]Hashes
-	appends int // lines appended since load / last compaction
+	byRel   map[string]key // the newest identity filed per path
+	busy    map[key]*pending
+	appends int // log lines that no longer describe a live entry, or were added since the last compaction
 	hits    int
 	misses  int
+}
+
+// pending is one file being hashed; later callers for the same identity
+// wait for it instead of reading the file again.
+type pending struct {
+	done chan struct{}
+	h    Hashes
+	err  error
 }
 
 // compactAfter bounds the append log before a full rewrite.
@@ -98,7 +109,8 @@ func Open(path string) (*Cache, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("创建哈希缓存目录失败: %w", err)
 	}
-	c := &Cache{path: path, entries: map[key]string{}, triples: map[key]Hashes{}}
+	c := &Cache{path: path, entries: map[key]string{}, triples: map[key]Hashes{},
+		byRel: map[string]key{}, busy: map[key]*pending{}}
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -109,17 +121,71 @@ func Open(path string) (*Cache, error) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	lines := 0
 	for sc.Scan() {
+		lines++
 		var rec record
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil || rec.Hash == "" {
 			continue
 		}
-		c.entries[rec.key] = rec.Hash
-		if rec.SHA1 != "" && rec.MD5 != "" {
-			c.triples[rec.key] = Hashes{SHA256: rec.Hash, SHA1: rec.SHA1, MD5: rec.MD5}
+		c.setLocked(rec.key, Hashes{SHA256: rec.Hash, SHA1: rec.SHA1, MD5: rec.MD5})
+	}
+	c.appends = lines - len(c.entries)
+	return c, nil
+}
+
+// setLocked files h under k and drops the entry of an older version of
+// the same path: that identity cannot come back. Caller holds mu.
+func (c *Cache) setLocked(k key, h Hashes) {
+	if old, ok := c.byRel[k.Rel]; ok && old != k {
+		delete(c.entries, old)
+		delete(c.triples, old)
+	}
+	c.byRel[k.Rel] = k
+	c.entries[k] = h.SHA256
+	if h.SHA1 != "" && h.MD5 != "" {
+		c.triples[k] = h
+	}
+}
+
+// putLocked is setLocked plus the log line. Caller holds mu.
+func (c *Cache) putLocked(k key, h Hashes) {
+	c.setLocked(k, h)
+	rec := record{key: k, Hash: h.SHA256}
+	if h.SHA1 != "" && h.MD5 != "" {
+		rec.SHA1, rec.MD5 = h.SHA1, h.MD5
+	}
+	c.appendLocked(rec)
+}
+
+// Prune drops the entries of paths that exist reports gone and rewrites
+// the log when that made it shorter. Returns how many were dropped.
+func (c *Cache) Prune(exists func(rel string) bool) int {
+	c.mu.Lock()
+	rels := make([]string, 0, len(c.byRel))
+	for rel := range c.byRel {
+		rels = append(rels, rel)
+	}
+	c.mu.Unlock()
+	var gone []string
+	for _, rel := range rels {
+		if !exists(rel) {
+			gone = append(gone, rel)
 		}
 	}
-	return c, nil
+	if len(gone) == 0 {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, rel := range gone {
+		k := c.byRel[rel]
+		delete(c.byRel, rel)
+		delete(c.entries, k)
+		delete(c.triples, k)
+	}
+	c.compactLocked()
+	return len(gone)
 }
 
 // keyFor stats abs and builds its current cache identity.
@@ -152,23 +218,53 @@ func (c *Cache) Hash(abs, rel string) (string, error) {
 		c.mu.Unlock()
 		return sum, nil
 	}
-	c.misses++
 	c.mu.Unlock()
+	h, err := c.compute(k, abs, rel)
+	return h.SHA256, err
+}
 
-	sum, err := hashman.HashFile(abs)
+// hashFile is a seam for tests that count reads.
+var hashFile = hashman.HashFileMulti
+
+// compute reads the file once for all three digests — the read is what
+// costs, and a later seal needs the other two (audit: files hashed for
+// the page used to be read again by the seal).
+func (c *Cache) compute(k key, abs, rel string) (Hashes, error) {
+	c.mu.Lock()
+	if h, ok := c.triples[k]; ok {
+		c.hits++
+		c.mu.Unlock()
+		return h, nil
+	}
+	if p, ok := c.busy[k]; ok {
+		c.hits++
+		c.mu.Unlock()
+		<-p.done
+		return p.h, p.err
+	}
+	c.misses++
+	p := &pending{done: make(chan struct{}), err: errors.New("计算哈希中断")}
+	c.busy[k] = p
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.busy, k)
+		c.mu.Unlock()
+		close(p.done)
+	}()
+	s256, s1, smd5, err := hashFile(abs)
+	p.h, p.err = Hashes{SHA256: s256, SHA1: s1, MD5: smd5}, err
 	if err != nil {
-		return "", err
+		return Hashes{}, err
 	}
 	// The file may have changed while it was being hashed; only file
 	// the result if the identity is still the one we keyed on.
-	k2, err := keyFor(abs, rel)
-	if err == nil && k2 == k {
+	if k2, err := keyFor(abs, rel); err == nil && k2 == k {
 		c.mu.Lock()
-		c.entries[k] = sum
-		c.appendLocked(record{key: k, Hash: sum})
+		c.putLocked(k, p.h)
 		c.mu.Unlock()
 	}
-	return sum, nil
+	return p.h, nil
 }
 
 // Hashes returns the SHA256+SHA1+MD5 triple of the file at abs,
@@ -190,23 +286,8 @@ func (c *Cache) Hashes(abs, rel string) (Hashes, error) {
 		c.mu.Unlock()
 		return h, nil
 	}
-	c.misses++
 	c.mu.Unlock()
-
-	s256, s1, smd5, err := hashman.HashFileMulti(abs)
-	if err != nil {
-		return Hashes{}, err
-	}
-	h := Hashes{SHA256: s256, SHA1: s1, MD5: smd5}
-	k2, err := keyFor(abs, rel)
-	if err == nil && k2 == k {
-		c.mu.Lock()
-		c.entries[k] = s256
-		c.triples[k] = h
-		c.appendLocked(record{key: k, Hash: s256, SHA1: s1, MD5: smd5})
-		c.mu.Unlock()
-	}
-	return h, nil
+	return c.compute(k, abs, rel)
 }
 
 // appendLocked adds one line to the log, compacting when it grows too
@@ -259,7 +340,7 @@ func (c *Cache) compactLocked() {
 		os.Remove(tmp)
 		return
 	}
-	if err := atomicfile.Replace(tmp, c.path); err == nil {
+	if err := atomicfile.ReplaceNoSync(tmp, c.path); err == nil {
 		c.appends = 0
 	}
 }
@@ -294,12 +375,6 @@ func (c *Cache) Put(abs, rel string, h Hashes) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[k] = h.SHA256
-	rec := record{key: k, Hash: h.SHA256}
-	if h.SHA1 != "" && h.MD5 != "" {
-		c.triples[k] = h
-		rec.SHA1, rec.MD5 = h.SHA1, h.MD5
-	}
-	c.appendLocked(rec)
+	c.putLocked(k, h)
 	return nil
 }

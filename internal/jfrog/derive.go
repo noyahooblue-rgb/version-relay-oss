@@ -329,7 +329,7 @@ func (m *Manager) saveRecheckLocked() {
 	}
 	tmp := m.recheckPath + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err == nil {
-		_ = atomicfile.Replace(tmp, m.recheckPath)
+		_ = atomicfile.ReplaceNoSync(tmp, m.recheckPath)
 	}
 }
 

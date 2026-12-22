@@ -52,6 +52,8 @@ var errorCodes = map[string]errorCodeInfo{
 	// Upload sessions / space reservations (§14.3).
 	"session_not_found": {http.StatusNotFound, "会话不存在或已过期"},
 	"target_exists":     {http.StatusConflict, "目标位置已存在同名文件/文件夹"},
+	"chunk_mismatch":    {http.StatusUnprocessableEntity, "分块内容与校验值不一致"},
+	"reuse_unavailable": {http.StatusConflict, "引用的已有内容不可用"},
 	"hash_mismatch":     {http.StatusUnprocessableEntity, "文件内容与声明的哈希不一致"},
 	"sealed":            {http.StatusForbidden, "目标已封版或所在类型层已冻结"},
 	"quota_exceeded":    {http.StatusConflict, "超过存储上限"},

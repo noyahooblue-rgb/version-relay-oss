@@ -33,7 +33,7 @@ var (
 	}
 
 	// <data_dir>/seals/<64-hex>.checks.json.tmp or <64-hex>.json.tmp
-	reSealTmpFile = regexp.MustCompile(`^[0-9a-f]{64}(\.checks)?\.json\.tmp$`)
+	reSealTmpFile = regexp.MustCompile(`^[0-9a-f]{64}(\.checks)?\.json(\.bak)?\.tmp$`)
 
 	// <data_dir>/jfrog-tasks/<32-hex>.json.tmp
 	reTaskTmpFile   = regexp.MustCompile(`^[0-9a-f]{32}\.json\.tmp$`)

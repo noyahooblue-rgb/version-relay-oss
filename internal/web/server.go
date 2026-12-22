@@ -272,13 +272,6 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// on it; JFrog tasks mirror their non-terminal set into it.
 	ops := oplock.New(sealStore.LayerFrozen)
 	sealStore.SetOps(ops)
-	// §3 startup reconciliation: a layer left "sealing" by a crash
-	// reverts to unsealed (the seal is void).
-	if n, err := sealStore.ReconcileStartup(); err != nil {
-		return nil, fmt.Errorf("封版启动对账失败: %w", err)
-	} else if n > 0 {
-		fmt.Fprintf(os.Stderr, "封版启动对账：%d 个类型层的封版中状态已回退为未封版\n", n)
-	}
 	hashCache, err := hashcache.Open(filepath.Join(cfg.Storage.DataDir, "hashcache.db"))
 	if err != nil {
 		return nil, err
@@ -286,6 +279,13 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// rc5 §11.2: the seal reuses digests of files unchanged since they
 	// were hashed (upload, earlier seal) and files its own.
 	sealStore.SetHashCache(hashCache)
+	// §3 startup reconciliation: a layer left "sealing" by a crash
+	// reverts to unsealed (the seal is void).
+	if n, err := sealStore.ReconcileStartup(); err != nil {
+		return nil, fmt.Errorf("封版启动对账失败: %w", err)
+	} else if n > 0 {
+		fmt.Fprintf(os.Stderr, "封版启动对账：%d 个类型层的封版中状态已回退为未封版\n", n)
+	}
 	trashDir := filepath.Join(cfg.Storage.DataDir, "trash")
 	um, err := upload.New(cfg.Storage.TmpDir, trashDir,
 		st, sealStore, cfg.Seal.ManifestFileName)
@@ -430,6 +430,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	jm.ParallelFolders = cfg.JFrog.ParallelFolders
 	s.jfrog = jm
 	jm.SetOps(ops)
 	jm.SetHashCache(hashCache)
@@ -473,9 +474,13 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// §11 M3 prerequisite): method, path, required permission and
 	// handler are recorded in s.routes for the guard-matrix test,
 	// and no other code may register on the mux directly.
+	static, err := newStaticHandler(staticFS)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	reg := &routeRegistry{mux: mux}
-	s.registerRoutes(reg, http.StripPrefix("/static/", http.FileServerFS(staticFS)))
+	s.registerRoutes(reg, http.StripPrefix("/static/", static))
 	s.routes = reg.entries
 
 	s.handler = s.accessLog(s.withSanitizer(mux))
@@ -530,6 +535,7 @@ func (s *Server) Close() {
 	<-s.searchDone
 	<-s.pendingDone
 	s.bgWG.Wait()
+	s.seals.Close()
 	s.flushRejectAgg()
 	s.jfrog.Close()
 	s.sessions.Flush()
@@ -553,6 +559,10 @@ func (s *Server) calibrateAndPrune() error {
 		return err
 	}
 	s.pruneFilemetaOrphans()
+	s.cache.Prune(func(rel string) bool {
+		_, err := os.Lstat(filepath.Join(s.cfg.Storage.Root, filepath.FromSlash(rel)))
+		return !os.IsNotExist(err)
+	})
 	return nil
 }
 
@@ -1703,24 +1713,33 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) {
 		sealed = true
+		// Audit A3: the layer manifest already holds the answer, and it
+		// is the better one: a file that rotted on disk fails the
+		// caller's check against the sealed digest, while a digest of
+		// the rotten bytes would pass it. This is a login-free route, so
+		// it must not read the whole version on every request either.
+		body, err := s.seals.LayerManifestSlice(layer, strings.TrimPrefix(rel, layer+"/"))
+		if err == nil {
+			s.writeManifest(w, r, body, true)
+			return
+		}
+		if errors.Is(err, seal.ErrManifestTampered) || os.IsNotExist(err) {
+			writePlainError(w, http.StatusConflict, "封版清单缺失或与服务记录不一致，无法给出可信的校验值")
+			return
+		}
+		// Sealing in progress: no manifest yet, compute below.
 	}
 	entries, err := hashman.Collect(abs, s.cfg.Seal.ManifestFileName)
 	if err != nil {
 		writePlainError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Inside a sealed version the content is frozen and integrity is
-	// the whole point: hash fresh. The cache (§6.4) serves the
-	// everyday unsealed case only.
 	hashFn := func(e hashman.Entry) (string, error) {
 		rootRel := e.Rel
 		if rel != "" {
 			rootRel = rel + "/" + e.Rel
 		}
 		return s.cache.Hash(e.Abs, rootRel)
-	}
-	if sealed {
-		hashFn = func(e hashman.Entry) (string, error) { return hashman.HashFile(e.Abs) }
 	}
 	body, err := hashman.ManifestWith(entries, hashFn)
 	if err != nil {

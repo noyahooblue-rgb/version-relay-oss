@@ -27,6 +27,7 @@ upload:
   chunk_size_mb: 8         # 分块大小（范围 1–64）
   # ip_whitelist 已废弃（账号 IP 限制已取消），旧配置里留着也会被忽略
   session_expire_hours: 24 # 上传会话无活动过期时间
+  reuse_content: true      # 新版 jar/war/zip 里和旧版相同的部分不再重传（整块仍做 SHA-256 校验）
 seal:
   manifest_file_name: "SHA256SUMS.txt"  # 封版清单文件名（Q6 定版：可配置）
   read_limit_mb_s: 0       # 封版哈希读取限速 MB/s（0.8.0 §15 干扰防护）：0 = 不限速；仅当压测判据超标时开启（建议 60）
@@ -40,6 +41,7 @@ jfrog:
   cli_path: ""             # jfrog.exe 绝对路径（仅 v1，目标机 1.39.7）；空 = 在 PATH 中自动探测
   repo_name: ""            # 一键上传目标仓库名（原 JFROG_REPO_NAME）；空 = 未启用一键上传
   server_id: ""            # 可选：JFrog CLI 配置中的服务器 ID；空 = 用其默认配置
+  parallel_folders: ""     # 多个版本文件夹同时推：空 = 按上次自诊断自动决定；on = 总是；off = 逐个推
   # 凭据不在本文件：运维一次性执行 jfrog rt config 写进 JFrog CLI 自身配置（§7.5），
   # 配置后用 `version-relay.exe jfrog-ping` 自检连通性。
 # （0.7.0 起）日志无保留天数配置：日志按天切分到 <data_dir>/logs/ 下，

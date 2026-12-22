@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"version-relay/internal/atomicfile"
 	"version-relay/internal/diffstore"
 	"version-relay/internal/seal"
 	"version-relay/internal/upload"
@@ -102,7 +103,7 @@ func (s *Server) saveCleanupJournal(j *featureCleanupJournal) error {
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return atomicfile.Replace(tmp, p)
 }
 
 func (s *Server) dropCleanupJournal(layer string) {
