@@ -13,7 +13,9 @@ mkdirSync(out, { recursive: true });
 const dialogs = { 封版: "#btn-seal", 删除版本: "#jfrog-detail .btn-del", 清理旧版: "#btn-fclean-all", 上传到JFrog: "#btn-jfrog" };
 let failed = 0;
 
-for (const scale of [1, 1.25, 1.5]) {
+// 封版弹框要在封版之前截，其余三个在之后：先把三种缩放的封版截完，再封版。
+const rounds = [true, false].flatMap((before) => [1, 1.25, 1.5].map((scale) => [before, scale]));
+for (const [before, scale] of rounds) {
   const browser = await chromium.launch({
     channel: process.env.BROWSER_CHANNEL,
     headless: process.env.SHOTS_HEADLESS === "1",
@@ -26,12 +28,11 @@ for (const scale of [1, 1.25, 1.5]) {
   await page.fill('input[name="password"]', process.env.SMOKE_PASS || "");
   await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login")), page.click('button[type="submit"]')]);
   for (const [name, button] of Object.entries(dialogs)) {
+    if ((name === "封版") !== before) continue;
     const where = Math.round(scale * 100) + "% " + name;
     try {
       await page.goto(url, { waitUntil: "load" });
       await page.waitForTimeout(1500);
-      const sealed = !(await page.locator("#btn-seal").count());
-      if (name === "封版" && sealed) continue; // 只有第一轮还没封版
       await page.locator(button).first().click();
       const box = page.locator(".modal, .sheet.is-open, .upload-drawer.is-open").filter({ visible: true }).first();
       await box.waitFor();
@@ -52,7 +53,7 @@ for (const scale of [1, 1.25, 1.5]) {
       console.log("FAIL " + where + " 打不开：" + String(e).split("\n")[0]);
     }
     await page.screenshot({ path: out + "/" + Math.round(scale * 100) + "-" + name + ".png" });
-    if (name === "封版") {
+    if (before && scale === 1.5) {
       const r = await page.evaluate(async (path) => {
         const x = await fetch("/api/seal", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": window.__VR__.csrf }, body: JSON.stringify({ path }) });
         return x.status;

@@ -748,10 +748,11 @@
     });
   }
   // An outage or an expired login: what was sent stays on the server
-  // and 「重试」 goes on from there. After any other error the session
+  // and 「重试」 goes on from there. After any other error, a full disk
+  // (507) included since what was sent takes up that disk, the session
   // is released (§14.3) and a retry starts anew.
   function keepsSession(it, err) {
-    return !!it.uploadId && (code(err) === "network" || err.status === 401 || err.status >= 500);
+    return !!it.uploadId && (code(err) === "network" || err.status === 401 || err.status >= 500 && err.status !== 507);
   }
   function transferStage(p) {
     if (p.phase === "preparing") return "准备中…";

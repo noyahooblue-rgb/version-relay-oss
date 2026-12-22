@@ -137,6 +137,17 @@ await page.waitForTimeout(800);
 check((await api("/api/upload/unfinished", {})).body.count === 0, "移出后没有留下会话");
 check((await api("/api/space/status", {})).body.reserved === 0, "移出后没有占着空间");
 
+// 5b 磁盘满（507）：已传的部分本身就占着盘，会话和预留要马上放掉，不等用户移出。
+await page.route("**/api/upload/chunk?**", (r) => (/index=2/.test(r.request().url())
+  ? r.fulfill({ status: 507, json: { error: "磁盘空间不足（含安全余量）", code: "disk_insufficient" } }) : r.continue()));
+await add("g.bin", 32);
+t = await until("g.bin", /失败/);
+await page.waitForTimeout(800);
+check(t && !/保留/.test(t), "磁盘满时不说已传部分还在：" + t);
+check((await api("/api/upload/unfinished", {})).body.count === 0 && (await api("/api/space/status", {})).body.reserved === 0, "磁盘满时会话和预留空间都放掉了");
+await page.unroute("**/api/upload/chunk?**");
+await act("g.bin", "remove");
+
 // 6 刷新后续传，第一次查询就断网：记录不丢，重试接着传。
 await add("f.bin", 40);
 await until("f.bin", /已传 1\d/);
