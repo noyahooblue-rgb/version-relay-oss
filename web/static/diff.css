@@ -17,8 +17,7 @@
 
 /* Report summary header inside workspace */
 .df-summary {
-  padding: var(--sp-5);
-  background: var(--bg-card-sub);
+  padding: var(--sp-5) var(--panel-x);
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -77,7 +76,6 @@
 .df-line-link.is-cur {
   background: var(--bg-card);
   color: var(--text-1);
-  box-shadow: var(--shadow-card);
 }
 
 .df-kpis {
@@ -224,7 +222,7 @@
 
 /* Empty / loading states */
 .df-empty {
-  padding: var(--sp-10) var(--sp-5);
+  padding: var(--sp-10) var(--panel-x);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -267,7 +265,7 @@
 }
 
 .df-group {
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-4) var(--panel-x);
   border-bottom: 1px solid var(--line);
 }
 
@@ -401,12 +399,12 @@
 
 .df-table thead th:first-child,
 .df-table tbody td:first-child {
-  padding-left: var(--sp-5);
+  padding-left: var(--panel-x);
 }
 
 .df-table thead th:last-child,
 .df-table tbody td:last-child {
-  padding-right: var(--sp-5);
+  padding-right: var(--panel-x);
 }
 
 .df-table tbody td {
@@ -433,7 +431,7 @@
 
 /* SQL tab */
 .df-sql-wrap {
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-4) var(--panel-x);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -510,8 +508,7 @@
 
 /* Snapshots tab: manual compare strip + list */
 .df-compare-bar {
-  padding: var(--sp-4) var(--sp-5);
-  background: var(--bg-card-sub);
+  padding: var(--sp-4) var(--panel-x);
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -551,7 +548,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  padding: var(--sp-4) var(--panel-x) var(--sp-3);
 }
 
 .df-list-head h3 {
@@ -587,7 +584,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-5);
+  padding: var(--sp-3) var(--panel-x);
   cursor: pointer;
   list-style: none;
   font-size: var(--fs-15);
@@ -625,7 +622,7 @@
 }
 
 .df-fold-body {
-  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  padding: var(--sp-4) var(--panel-x) var(--sp-5);
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -704,8 +701,8 @@
   .df-sql-wrap,
   .df-fold summary,
   .df-fold-body {
-    padding-left: var(--sp-4);
-    padding-right: var(--sp-4);
+    padding-left: var(--panel-x);
+    padding-right: var(--panel-x);
   }
   .df-cfg-grid {
     grid-template-columns: 1fr;
@@ -717,10 +714,10 @@
   }
   .df-table thead th:first-child,
   .df-table tbody td:first-child {
-    padding-left: var(--sp-4);
+    padding-left: var(--panel-x);
   }
   .df-table thead th:last-child,
   .df-table tbody td:last-child {
-    padding-right: var(--sp-4);
+    padding-right: var(--panel-x);
   }
 }

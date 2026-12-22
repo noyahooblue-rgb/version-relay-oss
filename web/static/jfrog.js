@@ -2305,24 +2305,33 @@
   // ---------- N9-08 一键发布 + N9-09 清理单与自动复检 ----------
   (function initOneClickPublish() {
     if (!layer || !C.api) return;
-    var host = document.getElementById("jfrog-panel") || document.getElementById("jfrog-detail");
+    var host = document.getElementById("pub-strip");
     if (!host) return;
 
     var bar = document.createElement("section");
     bar.id = "vr-oneclick-bar";
     bar.className = "vr-oneclick-bar";
+    bar.setAttribute("aria-live", "polite");
     bar.innerHTML =
-      '<div class="vr-oneclick-head">' +
-        '<button type="button" class="btn btn-primary" id="btn-oneclick-publish">完成并发布</button>' +
+      '<div class="vr-oneclick-head" hidden>' +
         '<span class="vr-pub-pill" id="vr-pub-pill" data-state="idle">待发布</span>' +
-        '<span class="muted t13" id="vr-pub-msg"></span>' +
+        '<span id="vr-pub-msg"></span>' +
       '</div>' +
       '<div id="vr-cleanup-box" class="vr-cleanup-box" hidden></div>';
-    host.insertBefore(bar, host.firstChild);
+    var stripMain = host.querySelector(".strip-main");
+    var oneBtn = document.createElement("button");
+    oneBtn.type = "button";
+    oneBtn.className = "btn";
+    oneBtn.id = "btn-oneclick-publish";
+    oneBtn.textContent = "完成并发布";
+    oneBtn.setAttribute("data-tip", "封版、预检、上传到 JFrog、核对，一次做完");
+    stripMain.insertBefore(oneBtn, stripMain.children[1] || null);
+    stripMain.parentNode.insertBefore(bar, stripMain.nextSibling);
 
     var btnPub = document.getElementById("btn-oneclick-publish");
     var pill = document.getElementById("vr-pub-pill");
     var msgEl = document.getElementById("vr-pub-msg");
+    var pubHead = bar.firstChild;
     var cleanupBox = document.getElementById("vr-cleanup-box");
     var pollTimer = null;
 
@@ -2335,6 +2344,7 @@
 
     function renderPipeline(p) {
       if (!p) return;
+      pubHead.hidden = false;
       pill.setAttribute("data-state", p.state || "idle");
       pill.textContent = stateLabels[p.state] || "待发布";
       msgEl.textContent = p.reason || (p.state === "published" ? "已完成封版、预检、上传与核对" : "");
@@ -2354,9 +2364,7 @@
         var copyBtn = document.getElementById("btn-copy-cleanup");
         if (copyBtn) {
           copyBtn.addEventListener("click", function () {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(p.cleanup.copy_text);
-            }
+            C.copyText(p.cleanup.copy_text, copyBtn);
           });
         }
         var rcBtn = document.getElementById("btn-recheck-now");
@@ -2387,15 +2395,25 @@
     }
 
     btnPub.addEventListener("click", function () {
+      C.confirm({
+        title: "完成并发布？",
+        lead: "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
+        cons: ["封版后，本层内容不能再改。", "上传到 JFrog 的版本永久保留，本平台不能删除。"],
+        confirmText: "完成并发布"
+      }).then(function (ok) { if (ok) startPublish(); });
+    });
+
+    function startPublish() {
       btnPub.disabled = true;
       C.api("/api/publish/start", { path: layer }).then(function (d) {
         if (d && d.pipeline) renderPipeline(d.pipeline);
       }).catch(function (err) {
+        pubHead.hidden = false;
         msgEl.textContent = err && err.message ? err.message : "启动发布失败";
       }).finally(function () {
         btnPub.disabled = false;
       });
-    });
+    }
 
     refreshStatus();
   })();

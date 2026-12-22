@@ -26,7 +26,7 @@
   border-radius: 18px;
   background: var(--bg-elevated);
   border: 1px solid var(--line-strong);
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--shadow-dialog);
   display: flex;
   flex-direction: column;
   overflow: hidden;

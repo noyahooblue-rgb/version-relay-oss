@@ -1485,6 +1485,10 @@
     if (old.children.length > 1) box.appendChild(old);
   };
   VR.groupAnonCards();
+  document.querySelectorAll("[data-build-of]").forEach(function (el) {
+    var p = VR.verParts(el.getAttribute("data-build-of"));
+    el.textContent = p.num ? p.build : "";
+  });
 
   // ---------- self-service password change ----------
   var pwBtn = document.getElementById("menu-password");

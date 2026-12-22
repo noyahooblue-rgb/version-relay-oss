@@ -152,27 +152,6 @@
       {{end}}
     </div>
   </div>
-  {{if and (eq .Depth 0) .LatestChains}}
-  <section class="card br-chains" id="vr-home-latest-chains" aria-labelledby="h-chains">
-    <div class="br-chains-head">
-      <h2 id="h-chains">最新发布</h2>
-      <span class="muted t12">按版本链直达最新版</span>
-    </div>
-    <div class="br-chains-grid">
-      {{range .LatestChains}}
-      {{$verRel := .VersionRel}}
-      <div class="br-chain-item">
-        <div class="br-chain-label">{{.ChainLabel}}</div>
-        <a class="br-chain-ver" href="{{.Permalink}}" title="{{.VersionName}}">{{.VersionName}}</a>
-        <div class="br-chain-acts">
-          <a class="btn btn-sm btn-tinted" href="{{.LatestURL}}">最新版书签</a>
-          {{range .TopFiles}}<a class="br-chain-file" href="/dl/{{$verRel}}/{{.}}" title="{{.}}">{{.}}</a>{{end}}
-        </div>
-      </div>
-      {{end}}
-    </div>
-  </section>
-  {{end}}
   {{else if not $layerPage}}
   {{/* ================= 其他层级（版本文件夹以下 / 非法类型名）：沿用现行版面 ================= */}}
   <div class="page-head">
@@ -259,7 +238,7 @@
       <li class="step" data-step="verify" data-state="todo" tabindex="0"><span class="n">3</span><span class="txt"><span class="lbl">开发验证</span><br><span class="hint">仅提示，不强制</span></span><span class="line"></span></li>
       <li class="step" data-step="jfrog" data-state="todo" tabindex="0"><span class="n">4</span><span class="txt"><span class="lbl">上传 JFrog</span><br><span class="hint">封版后可用</span></span></li>
     </ol>
-    <div class="hint-line" id="first-hint" hidden><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span class="grow">第一次来？发布按 ① 上传 → ② 封版 → ③ 通知开发验证 → ④ 上传 JFrog 的顺序走，当前该做的那一步会亮蓝色。</span><button type="button" class="btn btn-sm btn-ghost btn-icon" id="hint-x" aria-label="关闭提示" data-tip="不再显示"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="hint-line" id="first-hint" hidden><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span class="grow">第一次来？按上传、封版、通知开发验证、上传 JFrog 的顺序走，当前该做的那一步会点亮。</span><button type="button" class="btn btn-sm btn-ghost btn-icon" id="hint-x" aria-label="关闭提示" data-tip="不再显示"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <script>(function(){try{if(!localStorage.getItem("vr-hint-publish-first")){document.getElementById("first-hint").hidden=false;}}catch(e){}})();</script>
         <div class="strip-foot"><div class="sel-bar" id="sel-bar"></div><a class="t13" href="/settings/jfrog">JFrog 仓库路径设置</a></div>
         <p id="seal-result" class="msg info" aria-live="polite"></p>
@@ -399,6 +378,26 @@
     {{else if not $hasRow}}
     <div class="empty"><div class="art" data-tone="idle"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></div><h3>这里还是空的</h3><p>{{if $.LoggedIn}}点右上角「上传」或「新建文件夹」，也可以把文件、文件夹直接拖进本页。{{else}}登录后可以上传文件到这里。{{end}}</p></div>
     {{end}}
+  </section>
+  {{end}}
+
+  {{if and (eq .Depth 0) .LatestChains}}
+  <section class="card br-chains" id="vr-home-latest-chains" aria-labelledby="h-chains">
+    <div class="br-chains-head">
+      <h2 id="h-chains">最新发布</h2>
+      <span class="muted t13">点版本名进入最新版；「最新版书签」是固定网址，以后也一直指向最新版</span>
+    </div>
+    <div class="br-chains-grid">
+      {{range .LatestChains}}
+      {{$verRel := .VersionRel}}
+      <div class="br-chain-item">
+        <span class="br-chain-num" data-build-of="{{.VersionName}}" aria-hidden="true"></span>
+        <div><a class="br-chain-ver" href="{{.Permalink}}">{{.VersionName}}</a><div class="br-chain-label">{{.ChainLabel}}</div></div>
+        <div class="br-chain-files">{{range .TopFiles}}<a class="br-chain-file" href="/dl/{{$verRel}}/{{.}}" title="{{.}}">{{.}}</a>{{end}}</div>
+        <a class="btn btn-sm" href="{{.LatestURL}}">最新版书签</a>
+      </div>
+      {{end}}
+    </div>
   </section>
   {{end}}
 

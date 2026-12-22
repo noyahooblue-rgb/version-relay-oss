@@ -55,7 +55,7 @@
 
   /* 表面 */
   --bg-page: #FFFFFF;
-  --bg-card: #F3F6FD;
+  --bg-card: #F3F6FD; --bg-tint: #F3F6FD;
   --bg-card-sub: #FFFFFF;      /* 卡片内的次级区块，带蓝调 */
   --bg-elevated: #FFFFFF;      /* sheet / 弹窗实底（玻璃退回时用） */
   --bg-input: #FFFFFF;
@@ -141,7 +141,7 @@
   --on-accent: #FFFFFF;
 
   --bg-page: #0A1022;
-  --bg-card: #141C33;
+  --bg-card: #141C33; --bg-tint: #141C33;
   --bg-card-sub: #0E152A;
   --bg-elevated: #18213B;
   --bg-input: #0C1326;
@@ -225,7 +225,7 @@
     --on-accent: #FFFFFF;
 
     --bg-page: #0A1022;
-    --bg-card: #141C33;
+    --bg-card: #141C33; --bg-tint: #141C33;
     --bg-card-sub: #0E152A;
     --bg-elevated: #18213B;
     --bg-input: #0C1326;

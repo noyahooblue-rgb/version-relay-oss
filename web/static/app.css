@@ -247,7 +247,12 @@ main.container { padding-top: var(--sp-12); padding-bottom: calc(96px + var(--dr
 .tip b { display: block; font-size: var(--fs-12); color: var(--text-2); font-weight: var(--fw-semibold); margin-bottom: 2px; }
 
 /* ---------- 卡片 ---------- */
-.card { position: relative; background: var(--bg-card); border-radius: var(--r-card); }
+/* 页面上的工作区（列表、表格、设置）：直接放在页面底色上，用细线分行，不再套一层框；
+   里面需要成块的内容用淡蓝底。.card.section 是可以收起的附属区，整块淡蓝底。
+   --panel-x 是工作区左右内边距，各页面的行和标题都用它，左边缘才能对齐。 */
+.card { --panel-x: 0px; --bg-card: var(--bg-page); --bg-card-sub: var(--bg-tint); position: relative; background: var(--bg-card); }
+.card.section { --panel-x: 22px; --bg-card: var(--bg-tint); --bg-card-sub: var(--bg-page); border-radius: var(--r-card); }
+.card.is-flat { --panel-x: 0px; --bg-card: var(--bg-page); --bg-card-sub: var(--bg-tint); border-radius: 0; }
 .card-pad { padding: var(--sp-5); }
 .card-link { display: block; color: inherit; cursor: pointer; }
 .card-link:hover { text-decoration: none; background: color-mix(in srgb, var(--c-primary) 6%, var(--bg-card)); }
@@ -289,10 +294,10 @@ main.container { padding-top: var(--sp-12); padding-bottom: calc(96px + var(--dr
 .type-row:hover { text-decoration: none; }
 .type-row:hover::before { opacity: .08; transition: opacity var(--dur-micro) var(--ease-enter); }
 .type-row:active { transform: scale(var(--press)); }
-.type-row .bar { width: 4px; align-self: stretch; border-radius: 4px; background: var(--_c); }
+.type-row .bar { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--_c); }
 .type-row .name { font-weight: var(--fw-semibold); }
 .type-row .sub { font-size: var(--fs-12); color: var(--text-2); }
-.type-row .chev { color: var(--text-3); }
+.type-row .chev { color: var(--text-3); flex: none; align-self: center; }
 .type-card { padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
 
 /* ---------- 文件列表 ---------- */
@@ -300,7 +305,6 @@ main.container { padding-top: var(--sp-12); padding-bottom: calc(96px + var(--dr
 .ftable > .frow:first-child { border-radius: var(--r-card) var(--r-card) 0 0; }
 .ftable > .frow:last-child { border-radius: 0 0 var(--r-card) var(--r-card); }
 .frow:has(.popover) { z-index: 5; content-visibility: visible; }
-.arow:has(.menu.is-open) { z-index: 5; }
 .frow { --cols: minmax(0, 1fr) 110px 150px 200px;
   position: relative; isolation: isolate; display: grid; grid-template-columns: var(--cols); align-items: center; gap: var(--sp-3);
   min-height: 60px; padding: 8px 20px 8px 24px; border-top: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 56px; }
@@ -610,6 +614,9 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 input[type="number"] { -moz-appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
 ::placeholder { color: var(--text-3); opacity: 1; }
+/* 筛选、搜索类输入框全站同一个样子：淡底胶囊，和顶栏搜索一致 */
+.field:has(input[type="search"]) { border-radius: var(--r-pill); min-height: var(--ctl-h-sm); background: color-mix(in srgb, var(--c-idle) 13%, transparent); box-shadow: none; }
+.field:has(input[type="search"]):focus-within { background: var(--bg-input); box-shadow: inset 0 0 0 2px var(--c-primary); }
 /* 单选、以及没用 .check 包的复选框 */
 input[type="radio"], input[type="checkbox"]:not(.check input, [role="switch"]) { appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; margin: 0; cursor: pointer; background: var(--bg-input); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 input[type="radio"] { border-radius: 50%; }
@@ -663,16 +670,6 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; po
 
 /* ---------- 账号表（版本管理员） ---------- */
 .atable { overflow: visible; }
-.arow { --cols: minmax(150px, 1.6fr) minmax(104px, 1fr) 112px 136px minmax(132px, 1fr) 132px;
-  position: relative; display: grid; grid-template-columns: var(--cols); gap: var(--sp-3); align-items: center; padding: 12px 12px 12px 16px; border-top: 1px solid var(--line); min-height: 64px; }
-.arow:first-child { border-top: 0; }
-.arow.head { min-height: 40px; font-size: var(--fs-13); color: var(--text-2); }
-.arow .nm { font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 10px; min-width: 0; }
-.arow .nm .sub { font-size: var(--fs-12); color: var(--text-2); font-weight: 400; }
-.arow .login { font-family: var(--font-mono); font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
-.arow .sub-login { display: none; }
-.arow .last { font-size: var(--fs-12); color: var(--text-2); line-height: 1.5; }
-.arow .ops { display: flex; justify-content: flex-end; gap: 4px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
 .form-grid .full { grid-column: 1 / -1; }
 .lf { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-13); font-weight: var(--fw-semibold); }
@@ -688,9 +685,6 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; po
 @media (max-width: 1100px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .search { width: 190px; }
-  .arow { --cols: minmax(140px, 1.6fr) 108px 132px minmax(118px, 1fr) 132px; }
-  .arow .login { display: none; }
-  .arow .sub-login { display: block; font-family: var(--font-mono); font-size: 12px; color: var(--text-2); font-weight: 400; }
 }
 @media (max-width: 1000px) {
   .crumbs .mid { display: none; }
@@ -715,12 +709,8 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; po
   .search { width: 150px; }
   .topbar-search.is-open { left: var(--sp-5); right: var(--sp-5); }
   .sheet { width: calc(100vw - 24px); }
-  .arow { --cols: minmax(0, 1fr) 108px 132px 132px; }
-  .arow .last, .arow.head > .c-last { display: none; }
 }
 @media (max-width: 720px) {
-  .arow { --cols: minmax(0, 1fr) 132px 132px; }
-  .arow .rolec, .arow.head > .c-role { display: none; }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
     .frow, .frow.cols5 { --cols: minmax(0, 1fr) auto; }
   .frow .size, .frow .by, .frow.head > :not(:first-child) { display: none; }

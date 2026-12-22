@@ -290,11 +290,7 @@
       if (copyBtn && pv.permalink) {
         copyBtn.addEventListener("click", function () {
           var full = window.location.origin + pv.permalink;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(full).then(function () {
-              if (C.toast) C.toast("已复制永久链接");
-            });
-          }
+          C.copyText(full, copyBtn);
         });
       }
 
