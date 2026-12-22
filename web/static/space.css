@@ -12,7 +12,7 @@
 /* ---------- workspace header & usage meter ---------- */
 .sp-head {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  padding: 14px var(--panel-x) 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
 }
 .sp-head-info { display: flex; align-items: center; gap: 18px; min-width: 0; flex-wrap: wrap; }
 .sp-head-acts { display: flex; align-items: center; gap: 8px; }
@@ -37,18 +37,18 @@
 /* ---------- metric strip ---------- */
 .sp-metrics {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
-  padding: 12px 20px; background: var(--bg-card-sub); border-bottom: 1px solid var(--line);
+  padding: 12px var(--panel-x); border-bottom: 1px solid var(--line);
 }
 .sp-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sp-metric-lbl { font-size: var(--fs-12); color: var(--text-2); }
 .sp-metric-val { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); font-variant-numeric: tabular-nums; }
 
 /* ---------- alerts & 401 banner ---------- */
-.sp-alerts { display: grid; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.sp-alerts { display: grid; gap: 8px; padding: 12px var(--panel-x); border-bottom: 1px solid var(--line); }
 .sp-alerts .banner { margin: 0; }
 .sp-auth-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 12px 20px; border-bottom: 1px solid var(--line);
+  padding: 12px var(--panel-x); border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--c-danger) 8%, var(--bg-card));
   color: var(--ink-danger); font-size: var(--fs-13); font-weight: var(--fw-medium);
 }
@@ -57,10 +57,10 @@
 /* ---------- batch section inside workspace ---------- */
 .sp-sec-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 14px 20px; border-bottom: 1px solid var(--line);
+  padding: 14px var(--panel-x); border-bottom: 1px solid var(--line);
 }
 .sp-sec-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sp-sec-title { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
+.sp-sec-title { font-size: var(--fs-22); font-weight: var(--fw-semibold); color: var(--text-1); }
 .sp-sec-sub { font-size: var(--fs-13); color: var(--text-2); }
 .sp-count {
   min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); display: inline-grid; place-items: center;
@@ -72,15 +72,14 @@
 .sp-filter-field input { font-family: var(--font-sans); font-size: var(--fs-13); }
 
 /* ---------- outcome box ---------- */
-.sp-outcome-wrap { padding: 14px 20px 0; }
+.sp-outcome-wrap { padding: 14px var(--panel-x) 0; }
 .sp-outcome-wrap .outcome { margin-bottom: 0; }
 
 /* ---------- batch items ---------- */
-.sp-batch-list { padding: 14px 20px 20px; display: grid; gap: 12px; }
+.sp-batch-list { padding: 14px var(--panel-x) 20px; display: grid; gap: 12px; }
 .sp-batch {
-  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 12px; padding: 20px 22px 22px;
   border-radius: var(--r-card); background: var(--bg-card-sub);
-  box-shadow: inset 0 0 0 1px var(--line);
   transition: background var(--dur-micro) var(--ease-enter), box-shadow var(--dur-micro) var(--ease-enter);
 }
 .sp-batch.is-picked {
@@ -95,7 +94,6 @@
 .sp-proj-badge {
   font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
   padding: 1px 8px; border-radius: var(--r-pill); background: var(--bg-card);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 .sp-batch-meta { display: flex; align-items: center; gap: 12px; margin-top: 2px; font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
 
@@ -104,11 +102,10 @@
 .sp-layer-row {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px;
   border-radius: var(--r-ctl); background: var(--bg-card);
-  box-shadow: inset 0 0 0 1px var(--line);
   transition: background var(--dur-micro) var(--ease-enter);
 }
 .sp-layer-row:hover { background: var(--bg-hover); }
-.sp-layer-bar { width: 4px; height: 28px; border-radius: var(--r-pill); background: var(--c-kind-formal); flex: none; }
+.sp-layer-bar { width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--c-kind-formal); flex: none; }
 .sp-layer-row[data-tone="feature"] .sp-layer-bar { background: var(--c-kind-feature); }
 .sp-layer-info { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sp-layer-name { font-size: var(--fs-15); font-weight: var(--fw-medium); color: var(--text-1); }
@@ -128,7 +125,7 @@
 /* ---------- collapsible trash & archive sections (mirrors share.css .sh-trash) ---------- */
 .sp-trash, .sp-archive { overflow: hidden; }
 .sp-fold-head {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 20px;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px var(--panel-x);
   border: 0; background: transparent; font: inherit; color: var(--text-1); text-align: left; cursor: pointer;
 }
 .sp-fold-bar {
@@ -150,8 +147,8 @@
   text-align: left; font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
   padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.sp-table th:first-child, .sp-table td:first-child { padding-left: 20px; }
-.sp-table th:last-child, .sp-table td:last-child { padding-right: 16px; }
+.sp-table th:first-child, .sp-table td:first-child { padding-left: var(--panel-x); }
+.sp-table th:last-child, .sp-table td:last-child { padding-right: var(--panel-x); }
 .sp-table td { padding: 0 12px; height: 52px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .sp-table tbody tr:last-child td { border-bottom: 0; }
 .sp-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--fs-13); }
@@ -193,7 +190,7 @@
 .sp-blank-art[data-tone="idle"] { --_c: var(--c-idle); }
 .sp-blank-art .i { width: 26px; height: 26px; }
 
-.sp-skeleton { padding: 18px 20px; display: grid; gap: 14px; }
+.sp-skeleton { padding: 18px var(--panel-x); display: grid; gap: 14px; }
 .sp-skeleton i { display: block; height: 22px; border-radius: 6px; background: var(--bg-card-sub); }
 .sp-skeleton i:nth-child(2) { width: 85%; }
 .sp-skeleton i:nth-child(3) { width: 65%; }
@@ -205,18 +202,18 @@
   .sp-sub-mobile { display: inline; }
 }
 @media (max-width: 520px) {
-  .sp-head { padding: 12px 14px; }
+  .sp-head { padding: 12px var(--panel-x); }
   .sp-head-acts { width: 100%; }
   .sp-head-acts .btn { flex: 1; }
   .sp-meter-track { width: 84px; }
-  .sp-metrics { padding: 10px 14px; }
-  .sp-sec-head { padding: 12px 14px; }
+  .sp-metrics { padding: 10px var(--panel-x); }
+  .sp-sec-head { padding: 12px var(--panel-x); }
   .sp-filter-field { width: 100%; flex: 1 1 100%; }
-  .sp-batch-list { padding: 12px 14px 16px; }
+  .sp-batch-list { padding: 12px var(--panel-x) 16px; }
   .sp-batch { padding: 12px; }
-  .sp-fold-head { padding: 12px 14px; }
+  .sp-fold-head { padding: 12px var(--panel-x); }
   .sp-fold-bar .sp-fold-act { margin-right: 10px; }
-  .sp-table th:first-child, .sp-table td:first-child { padding-left: 14px; }
+  .sp-table th:first-child, .sp-table td:first-child { padding-left: var(--panel-x); }
   .sp-table td { height: 56px; }
   .sp-col-size { display: none; }
 }

@@ -32,5 +32,5 @@ Go 单 exe，部署在 Windows；上传者登录、下载者免登录；只往 J
 - 现场部署机是办公网 Windows PC，装的是老版 jfrog CLI v1（命令 `jfrog rt`）。给用户的命令写 cmd 写法。
 - Linux 上跑不到 Windows 专有行为（junction、文件锁、只读属性），这些由 windows-ci 覆盖。
 - 和上一个现场版本的对比测速、基线对比只能在私有仓本机跑，见 `quality/README.md`。
-- 界面只用一套设计语言：按 docs/design-system.md 做（底座是 tokens.css 的 Apple 风格令牌，不用中性灰）；规范不够用先改规范再改代码。
+- 界面只用一套设计语言：按 docs/design-system.md 做（令牌在 tokens.css，不用中性灰；改完跑 quality/ui-consistency.mjs）；规范不够用先改规范再改代码。
 - 设计上位文档在私有资料库（docs/overall-design.md），不在本仓。

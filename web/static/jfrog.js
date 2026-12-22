@@ -59,7 +59,11 @@
   var layer = J.layer || "";
   var resultEl = document.getElementById("jfrog-result");
   var gridEl = document.getElementById("jfrog-detail");
-  if (!resultEl || !gridEl || !layer) return;
+  var latestEl = document.getElementById("pv-latest");
+  var oldEl = document.getElementById("pv-old");
+  var oldBox = document.getElementById("pv-old-box");
+  var oldTitle = document.getElementById("pv-old-title");
+  if (!resultEl || !gridEl || !latestEl || !oldEl || !layer) return;
   var selBar = document.getElementById("sel-bar");
   var copySlot = document.getElementById("sec-copy-slot");
   var lastTaskEl = document.getElementById("jfrog-lasttask");
@@ -482,6 +486,28 @@
       prevPickable[fs.name] = now;
     });
   }
+  // The names ticked for upload: what 「完成并发布」 sends for a
+  // sealed layer.
+  function pickedNames() {
+    return liveRows(lastLatest).filter(function (fs) {
+      var ps = pickState(fs);
+      return !ps.dis && isPicked(fs, ps);
+    }).map(function (fs) { return fs.name; });
+  }
+  // What 「完成并发布」 sends for an unsealed layer. The server refuses
+  // the whole request for one folder it cannot upload, so those stay
+  // out: empty folders never enter the seal manifest, and the name
+  // rule is jfrog.JFrogForbiddenChars plus control/format characters.
+  function unsealedNames() {
+    var out = { names: [], skipped: [] };
+    liveRows(lastLatest).forEach(function (fs) {
+      var mf = manifestFolder(fs.name);
+      if (!mf || !mf.file_count) out.skipped.push(fs.name + "（空文件夹）");
+      else if (/[;%#{}()[\] \p{Cc}\p{Cf}\u2028\u2029]/u.test(fs.name)) out.skipped.push(fs.name + "（名字含 JFrog 不允许的字符）");
+      else out.names.push(fs.name);
+    });
+    return out;
+  }
   function renderSelBar(live) {
     if (!selBar) return;
     var html;
@@ -500,6 +526,7 @@
         '<label class="check-label">' + C.check('id="sel-all"' + (can && n === can ? " checked" : "") + (can ? "" : " disabled")) + "全选可上传的</label>";
     }
     selBar.innerHTML = html;
+    if (C.syncOneClick) C.syncOneClick();
   }
   gridEl.addEventListener("change", function (e) {
     var cb = e.target;
@@ -797,6 +824,29 @@
     sumCap.hidden = false;
   }
 
+  // 发布条：一句话说清现在到哪一步、还差什么。
+  function renderStrip(latest) {
+    var t = document.getElementById("strip-title"), p = document.getElementById("strip-sub");
+    if (!t || !p) return;
+    var live = liveRows(latest), st = layerState(), title, sub;
+    var blocked = live.filter(function (fs) { return statusKey(fs) === "blocked" || !!fs.blocked; }).length;
+    var left = live.filter(function (fs) { return !/^uploaded/.test(statusKey(fs)); }).length;
+    if (st === "sealing") { title = "正在封版"; sub = "封版期间不能修改，页面可以照常浏览。"; }
+    else if (st === "abnormal") { title = "封版异常"; sub = "文件和封版清单对不上，先在「更多操作」里校验完整性。"; }
+    else if (st !== "sealed") {
+      title = live.length || (ls && ls.folders && ls.folders.length) ? "还没有封版" : "还没有版本";
+      sub = title === "还没有版本" ? "点上方「上传」，把版本文件夹放进来。" : "内容还可以修改。改完封版，才能上传到 JFrog。";
+    } else if (running) { title = "正在上传到 JFrog"; sub = "可以离开本页，任务在后台继续。"; }
+    else if (!live.length) { title = "已封版"; sub = "没有可以上传的版本。"; }
+    else if (!left) { title = "全部版本都已上传到 JFrog"; sub = "这一批不需要再做什么。"; }
+    else {
+      title = "还有 " + left + " 个版本没有上传到 JFrog";
+      sub = blocked ? "其中 " + blocked + " 个要先请 JFrog 管理员清理远端。" : "已封版，随时可以上传。";
+    }
+    if (t.textContent !== title) t.textContent = title;
+    if (p.textContent !== sub) p.textContent = sub;
+  }
+
   function renderPrimary(latest) {
     if (!startBtn) return;
     var chk = latest.self_check || {};
@@ -896,7 +946,7 @@
       if (fs && isTransferring(fs)) el.innerHTML = runHTML(fs);
     });
   }
-  function cardHTML(fs) {
+  function cardHTML(fs, g) {
     var waiting = isWaiting(fs);
     var capText = waiting ? PHASE_WAITING
       : isTransferring(fs) ? PHASE_UPLOADING
@@ -912,21 +962,25 @@
     var entry = entryOf(fs);
     var ps = pickState(fs);
     var picked = isPicked(fs, ps);
-    var html = '<article class="card jrow vf-card' + (fs.blocked || statusKey(fs) === "blocked" ? " is-blocked" : "") + (picked ? " is-picked" : "") + '" data-folder="' + esc(fs.name) + '">' +
-      "<header>" + C.check('class="vf-pick" value="' + esc(fs.name) + '" aria-label="选择「' + esc(fs.name) + '」上传到 JFrog"' +
-        (ps.dis ? " disabled" : "") + (picked ? " checked" : "")) +
-      '<span class="tile tile-sm" data-ft="folder">' + ICON.folder + "</span>" +
-      '<div class="grow"><h3>' + esc(fs.name) + "</h3>" + (meta ? '<div class="meta">' + esc(meta) + "</div>" : "") + "</div>" +
-      statusCap(fs, capText) + "</header>";
-    // components.md §6: the 「不能勾选」 reason line sits right
-    // under the header (prototype .why-off).
-    if (ps.why) {
-      html += '<p class="why-off">' + (fs.local_missing ? ICON.warn : ICON.info) + "<span>不能勾选：" + esc(ps.why) + "</span></p>";
+    // 同一份结构，两种样子：is-latest 是大卡，is-old 是一行（publish.css）。
+    // 「不能勾选」的原因挂在勾选框的提示上，也写在「更多」里；本地缺失是错误，直接显示。
+    var html = '<article class="vf-card jrow ' + (g.latest ? "is-latest" : "is-old") + (fs.blocked || statusKey(fs) === "blocked" ? " is-blocked" : "") + (picked ? " is-picked" : "") + '" data-folder="' + esc(fs.name) + '">' +
+      "<header><span" + (ps.why ? ' data-tip-title="不能勾选" data-tip="' + esc(ps.why) + '"' : "") + ">" +
+      C.check('class="vf-pick" value="' + esc(fs.name) + '" aria-label="选择「' + esc(fs.name) + '」上传到 JFrog"' +
+        (ps.dis ? " disabled" : "") + (picked ? " checked" : "")) + "</span>" +
+      '<span class="pv-label">' + esc(g.latest ? g.label : "") + "</span>" + statusCap(fs, capText) + "</header>" +
+      '<div class="pv-id"><span class="pv-num" aria-hidden="true">' + (g.latest ? C.bigBuild(g.p) : esc(g.p.build)) + "</span><h3>" + esc(fs.name) + "</h3>" +
+      (meta ? '<div class="meta">' + esc(meta) + "</div>" : "") + "</div>";
+    if (fs.local_missing) {
+      html += '<p class="why-off">' + ICON.warn + "<span>" + esc(ps.why || "本地文件夹缺失，与封版清单不一致") + "</span></p>";
     }
+    var more = "";
+    if (ps.why && !fs.local_missing) more += '<p class="why-off">' + ICON.info + "<span>不能勾选：" + esc(ps.why) + "</span></p>";
     if (fs.target_prefix) {
-      html += '<div class="path"><span class="lbl">目标</span><span class="mono" data-tip="' + esc(fs.target_prefix) + '">' + esc(fs.target_prefix) + "</span>" +
+      more += '<div class="path"><span class="lbl">目标</span><span class="mono" data-tip="' + esc(fs.target_prefix) + '">' + esc(fs.target_prefix) + "</span>" +
         '<button type="button" class="btn btn-sm btn-ghost btn-icon" data-copy="' + esc(fs.target_prefix) + '" aria-label="复制目标路径" data-tip="复制目标路径">' + ICON.copy + "</button></div>";
     }
+    more += factsOf(fs);
     var body = "";
     if (waiting) {
       // C (第二批): waiting is not transferring — a plain line,
@@ -987,7 +1041,6 @@
       body += '<div class="recheck-ok">' + ICON.check + "<span>重新检查已通过：远端已清理，可以单独上传。</span></div>";
     }
     if (body) html += '<div class="vf-body">' + body + "</div>";
-    html += factsOf(fs);
     // footer: the ONE entry the status gets + open
     var act = "";
     var dis = running ? ' aria-disabled="true" data-tip="' + BUSY_TIP + '"' : "";
@@ -1017,9 +1070,11 @@
     var fc = J.user && !running && cleanable && cleanable[fs.name]
       ? '<button type="button" class="btn btn-sm btn-ghost" data-fclean="' + esc(fs.name) + '" data-tip="已有更新的 ' + esc(cleanable[fs.name].newer_by) + '，移入回收区（保留 7 天），JFrog 上的文件保留">' + ICON.trash + "清理</button>"
       : "";
-    html += diffBarHTML(fs.name) + "<footer>" + act + cmpBtn + fc +
-      '<a class="btn btn-sm btn-soft push-right" href="' + esc(browseHref(layer + "/" + fs.name)) + '">' + ICON.open + "打开</a>" +
-      '<a class="btn btn-sm btn-ghost" href="' + esc(zipHref(layer + "/" + fs.name)) + '">' + ICON.down + "打包下载</a>" + del + "</footer>";
+    var zip = esc(zipHref(layer + "/" + fs.name));
+    html += diffBarHTML(fs.name) + "<footer>" +
+      '<a class="btn pv-dl ' + (g.latest ? "btn-primary" : "btn-sm") + '" href="' + zip + '" aria-label="打包下载 ' + esc(fs.name) + '">' + ICON.down + "打包下载</a>" +
+      act + '<a class="btn btn-sm btn-ghost" href="' + esc(browseHref(layer + "/" + fs.name)) + '">打开</a>' + cmpBtn + fc + del + "</footer>" +
+      (more ? '<details class="vf-more"><summary>更多' + ICON.chev + '</summary><div class="vf-more-in">' + more + "</div></details>" : "");
     return html + "</article>";
   }
 
@@ -1084,9 +1139,9 @@
   }
 
   function extraCardHTML(fs) {
-    return '<article class="card jrow vf-card is-extra" data-folder="' + esc(fs.name) + '">' +
-      '<header><span class="tile tile-sm" data-ft="folder">' + ICON.folder + "</span>" +
-      '<div class="grow"><h3>' + esc(fs.name) + "</h3></div>" + cap("extra", "不在封版清单中") + "</header>" +
+    return '<article class="vf-card jrow is-old is-extra" data-folder="' + esc(fs.name) + '">' +
+      "<header>" + cap("extra", "不在封版清单中") + "</header>" +
+      '<div class="pv-id"><h3>' + esc(fs.name) + "</h3></div>" +
       '<p class="why-off">' + ICON.warn + "<span>不在封版清单中（封版后加入），不会上传</span></p></article>";
   }
   function historyRowHTML(fs) {
@@ -1142,12 +1197,26 @@
     });
     var ae = document.activeElement;
     var focusPick = ae && ae.classList && ae.classList.contains("vf-pick") && gridEl.contains(ae) ? ae.value : null;
-    var html = live.map(cardHTML).join("") + extras.map(extraCardHTML).join("");
-    if (!html) {
-      html = '<div class="empty vf-empty"><div class="art" data-tone="idle">' + ICON.folder + "</div><h3>还没有版本文件夹</h3>" +
+    var byName = {};
+    live.forEach(function (fs) { byName[fs.name] = fs; });
+    var groups = C.verGroups(live.map(function (fs) { return fs.name; }));
+    var top = "", old = "", nOld = 0;
+    groups.forEach(function (g) {
+      top += cardHTML(byName[g.latest.name], { latest: true, label: g.label, p: g.latest });
+      if (!g.older.length) return;
+      nOld += g.older.length;
+      old += '<h3 class="pv-sub">' + esc(g.label) + "</h3>" +
+        g.older.map(function (p) { return cardHTML(byName[p.name], { latest: false, label: g.label, p: p }); }).join("");
+    });
+    if (extras.length) old += '<h3 class="pv-sub">不在封版清单中</h3>' + extras.map(extraCardHTML).join("");
+    if (!top && !old) {
+      top = '<div class="empty vf-empty"><div class="art" data-tone="primary">' + ICON.folder + "</div><h3>还没有版本文件夹</h3>" +
         "<p>点上方「上传」把版本文件夹放进本层，然后封版。</p></div>";
     }
-    gridEl.innerHTML = html;
+    latestEl.innerHTML = top;
+    oldEl.innerHTML = old;
+    oldTitle.textContent = nOld ? "旧版本" : "需要处理";
+    oldBox.hidden = !old && blocked.length < 2;
     gridEl.querySelectorAll("article[data-folder]").forEach(function (a) {
       var o = openDet[a.getAttribute("data-folder")];
       if (o) a.querySelectorAll("details").forEach(function (d, i) { if (o[i]) d.open = true; });
@@ -1196,6 +1265,7 @@
 
     renderSummaryCap(latest);
     renderPrimary(latest);
+    renderStrip(latest);
     updateSteps(latest);
     scheduleAuto(live.filter(function (fs) { return entryOf(fs) === "recheck"; }).map(function (fs) { return fs.name; }));
     tickAuto();
@@ -1301,10 +1371,9 @@
       var confirmTarget = prep.name || name;
       return C.confirm({
         title: "删除版本文件夹「" + name + "」？",
-        level: 3,
-        cons: cons,
+          cons: cons,
         bodyHtml:
-          '<div class="lf" style="margin-top:10px">' +
+          '<div class="lf">' +
           '<label for="vr-delete-reason">删除原因（必填）</label>' +
           '<span class="field"><textarea id="vr-delete-reason" class="sans" rows="2" placeholder="请填写删除原因（将写入审计日志）"></textarea></span>' +
           "</div>",
@@ -1384,7 +1453,7 @@
       copySlot.parentNode.insertBefore(fcleanSlot, copySlot.nextSibling);
     }
     fcleanSlot.innerHTML = cleanList.length
-      ? '<button type="button" class="btn btn-sm" id="btn-fclean-all" data-tip="每个子版本只保留最新的功能版，其余 ' + cleanList.length + ' 个移入回收区（保留 7 天），JFrog 上的文件保留">' + ICON.trash + "只保留最新功能版</button>"
+      ? '<button type="button" class="btn btn-sm" id="btn-fclean-all" data-tip="每个子版本只保留最新的功能版，其余 ' + cleanList.length + ' 个移入回收区（保留 7 天），JFrog 上的文件保留">' + ICON.trash + "清理 " + cleanList.length + " 个旧版</button>"
       : "";
   }
   function batchName() {
@@ -1397,17 +1466,16 @@
     if (!items.length) { C.toast("没有可清理的旧功能版", { error: true }); return; }
     var target = all ? batchName() : names[0];
     var total = items.reduce(function (a, c) { return a + (c.size || 0); }, 0);
-    var cons = items.map(function (c) { return c.name + "（" + C.fmtSize(c.size || 0) + "，已有更新的 " + c.newer_by + "）"; });
-    cons.push("合计 " + C.fmtSize(total) + "，移入回收区，保留 7 天，期间系统管理员可以恢复。");
-    cons.push("只删本站，JFrog 上的文件保留。");
+    var cons = ["7 天内系统管理员可以恢复。", "只删本站，JFrog 上的文件保留。"];
     if (isSealed()) cons.push("本层已封版：会先解封、移走再重新封版，其余版本内容不变。");
     var reasonDefault = "已被新功能版替代";
     C.confirm({
-      title: all ? "只保留最新功能版？（清理 " + items.length + " 个）" : "清理旧功能版「" + names[0] + "」？",
-      level: 3,
+      title: all ? "只保留最新功能版？" : "清理旧功能版「" + names[0] + "」？",
+      sum: { num: items.length, text: "个旧版移入回收区", note: "腾出 " + C.fmtSize(total) + (all ? "，每个子版本的最新版保留" : "，已有更新的 " + items[0].newer_by) },
+      more: all ? { label: "看是哪 " + items.length + " 个", items: items.map(function (c) { return [c.name, C.fmtSize(c.size || 0)]; }) } : null,
       cons: cons,
       bodyHtml:
-        '<div class="lf" style="margin-top:10px">' +
+        '<div class="lf">' +
         '<label for="vr-fclean-reason">原因（必填）</label>' +
         '<span class="field"><textarea id="vr-fclean-reason" class="sans" rows="2">' + esc(reasonDefault) + "</textarea></span>" +
         "</div>",
@@ -1686,6 +1754,7 @@
           return;
         }
         renderPlan(plan);
+        recordBlocked(plan);
       }).catch(function (e) {
         if (mine !== planSeq || sheetMode !== "plan") return;
         if (sessionExpired(e)) return;
@@ -1697,6 +1766,23 @@
       });
     }
     return ask();
+  }
+
+  // The plan's verdicts live only in the sheet. A folder found
+  // blocked there whose card does not say so yet is rechecked (read
+  // only on JFrog, recorded here), so that its card carries the
+  // details and the path to clean after the sheet is closed.
+  function recordBlocked(plan) {
+    var rows = {};
+    liveRows(lastLatest).forEach(function (fs) { rows[fs.name] = fs; });
+    var names = (plan.folders || []).filter(function (f) {
+      var fs = rows[f.name];
+      return f.precheck === "blocked" && fs && statusKey(fs) !== "blocked" && !fs.blocked;
+    }).map(function (f) { return f.name; });
+    if (!names.length) return;
+    names.reduce(function (chain, name) {
+      return chain.then(function () { return recheckOne(name).catch(function () {}); });
+    }, Promise.resolve()).then(function () { return loadLatest(); });
   }
 
   function planRowState(f) {
@@ -2260,26 +2346,56 @@
   // ---------- N9-08 一键发布 + N9-09 清理单与自动复检 ----------
   (function initOneClickPublish() {
     if (!layer || !C.api) return;
-    var host = document.getElementById("jfrog-panel") || document.getElementById("jfrog-detail");
+    var host = document.getElementById("pub-strip");
     if (!host) return;
 
     var bar = document.createElement("section");
     bar.id = "vr-oneclick-bar";
     bar.className = "vr-oneclick-bar";
+    bar.setAttribute("aria-live", "polite");
     bar.innerHTML =
-      '<div class="vr-oneclick-head">' +
-        '<button type="button" class="btn btn-primary" id="btn-oneclick-publish">完成并发布</button>' +
+      '<div class="vr-oneclick-head" hidden>' +
         '<span class="vr-pub-pill" id="vr-pub-pill" data-state="idle">待发布</span>' +
-        '<span class="muted t13" id="vr-pub-msg"></span>' +
+        '<span id="vr-pub-msg"></span>' +
       '</div>' +
       '<div id="vr-cleanup-box" class="vr-cleanup-box" hidden></div>';
-    host.insertBefore(bar, host.firstChild);
+    var stripMain = host.querySelector(".strip-main");
+    var oneBtn = document.createElement("button");
+    oneBtn.type = "button";
+    oneBtn.className = "btn";
+    oneBtn.id = "btn-oneclick-publish";
+    oneBtn.textContent = "完成并发布";
+    oneBtn.setAttribute("data-tip", "封版、预检、上传到 JFrog、核对，一次做完");
+    stripMain.insertBefore(oneBtn, stripMain.children[1] || null);
+    stripMain.parentNode.insertBefore(bar, stripMain.nextSibling);
 
     var btnPub = document.getElementById("btn-oneclick-publish");
     var pill = document.getElementById("vr-pub-pill");
     var msgEl = document.getElementById("vr-pub-msg");
+    var pubHead = bar.firstChild;
     var cleanupBox = document.getElementById("vr-cleanup-box");
     var pollTimer = null;
+    var shownState = "";
+
+    // 已封版时只推勾选的版本，一个没勾就不能点；没封版时封版后推本层能上传的全部。
+    function whyNot() {
+      if (running) return "本层有上传任务在进行，结束后可用";
+      var st = layerState();
+      if (st === "sealed" && !pickedNames().length) return "没有勾选要上传的版本";
+      if (st === "sealing") return "正在封版，完成后可用";
+      if (st === "abnormal") return "封版异常，校验通过后可用";
+      if (st === "unsealed" && lastLatest) {
+        if (!liveRows(lastLatest).length) return "本层还没有版本";
+        if (!ls || !ls.folders) return "正在读取本层状态，请稍候";
+        if (!unsealedNames().names.length) return "本层没有能上传的版本：文件夹是空的，或名字含 JFrog 不允许的字符";
+      }
+      return "";
+    }
+    C.syncOneClick = function () {
+      var why = whyNot();
+      if (why) btnPub.setAttribute("aria-disabled", "true"); else btnPub.removeAttribute("aria-disabled");
+      btnPub.setAttribute("data-tip", why || "封版、预检、上传到 JFrog、核对，一次做完");
+    };
 
     var stateLabels = {
       publishing: "发布中",
@@ -2290,8 +2406,13 @@
 
     function renderPipeline(p) {
       if (!p) return;
+      pubHead.hidden = false;
       pill.setAttribute("data-state", p.state || "idle");
       pill.textContent = stateLabels[p.state] || "待发布";
+      // The run ended: the strip, cards and buttons still show the
+      // state before it.
+      if (shownState === "publishing" && p.state !== "publishing") refreshLayerPage();
+      shownState = p.state || "";
       msgEl.textContent = p.reason || (p.state === "published" ? "已完成封版、预检、上传与核对" : "");
       if (p.cleanup && p.cleanup.copy_text) {
         var hint = (p.recheck && p.recheck.hint) ? p.recheck.hint : "";
@@ -2309,9 +2430,7 @@
         var copyBtn = document.getElementById("btn-copy-cleanup");
         if (copyBtn) {
           copyBtn.addEventListener("click", function () {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(p.cleanup.copy_text);
-            }
+            C.copyText(p.cleanup.copy_text, copyBtn);
           });
         }
         var rcBtn = document.getElementById("btn-recheck-now");
@@ -2342,16 +2461,34 @@
     }
 
     btnPub.addEventListener("click", function () {
+      var why = whyNot();
+      if (why || !lastLatest) { say(why || "正在读取本层状态，请稍候", true); return; }
+      var sealed = isSealed();
+      var pick = sealed ? { names: pickedNames(), skipped: [] } : unsealedNames();
+      var names = pick.names;
+      C.confirm({
+        title: "完成并发布？",
+        lead: sealed ? "依次预检、上传到 JFrog、核对，中途不用再点。" : "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
+        sum: { num: String(names.length), text: "个版本会上传到 JFrog", note: sealed ? "只含勾选的版本" : pick.skipped.length ? "本层能上传的全部，含旧版本" : "本层全部，含旧版本" },
+        more: { label: "查看版本名单", items: names.map(function (n) { return [n, ""]; }) },
+        cons: (sealed ? [] : ["封版后，本层内容不能再改。"]).concat(pick.skipped.length ? ["不上传：" + pick.skipped.join("、") + "。"] : [], ["上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"]),
+        confirmText: "完成并发布"
+      }).then(function (ok) { if (ok) startPublish(names); });
+    });
+
+    function startPublish(folders) {
       btnPub.disabled = true;
-      C.api("/api/publish/start", { path: layer }).then(function (d) {
+      C.api("/api/publish/start", { path: layer, folders: folders }).then(function (d) {
         if (d && d.pipeline) renderPipeline(d.pipeline);
       }).catch(function (err) {
+        pubHead.hidden = false;
         msgEl.textContent = err && err.message ? err.message : "启动发布失败";
       }).finally(function () {
         btnPub.disabled = false;
       });
-    });
+    }
 
+    C.syncOneClick();
     refreshStatus();
   })();
 })();

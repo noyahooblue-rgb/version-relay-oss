@@ -4,15 +4,15 @@
    role (Radix scale semantics: subtle bg / hover bg / border / solid /
    low- and high-contrast text). */
 
-.sh-main { overflow: hidden; margin-top: var(--sp-6); }
+.sh-main { overflow: visible; }
 
 /* ---------- header ---------- */
 .sh-head {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  padding: 14px var(--panel-x) 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
 }
 .sh-head-info { display: flex; align-items: center; gap: 20px; min-width: 0; flex-wrap: wrap; }
-.sh-count-text { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
+.sh-count-text { font-size: var(--fs-22); font-weight: var(--fw-semibold); color: var(--text-1); }
 .sh-head-acts { display: flex; align-items: center; gap: 8px; }
 
 /* quota meter: inline, quiet until it matters (75% amber, 90% red) */
@@ -30,7 +30,7 @@
 .sh-quota-field .suffix { font-size: var(--fs-13); }
 
 /* ---------- upload queue ---------- */
-.sh-queue { padding: 10px 20px 12px; border-bottom: 1px solid var(--line); background: var(--bg-card-sub); }
+.sh-queue { padding: 10px var(--panel-x) 12px; border-bottom: 1px solid var(--line); }
 .sh-queue-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; color: var(--text-2); }
 .sh-job {
   position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px;
@@ -53,8 +53,8 @@
   text-align: left; font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
   padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.sh-table th:first-child, .sh-table td:first-child { padding-left: 20px; }
-.sh-table th:last-child, .sh-table td:last-child { padding-right: 16px; }
+.sh-table th:first-child, .sh-table td:first-child { padding-left: var(--panel-x); }
+.sh-table th:last-child, .sh-table td:last-child { padding-right: var(--panel-x); }
 .sh-table td { padding: 0 12px; height: 52px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .sh-table tbody tr:last-child td { border-bottom: 0; }
 .sh-table .num { text-align: right; white-space: nowrap; }
@@ -62,7 +62,6 @@
 .sh-table td.num, .sh-col-time { color: var(--text-2); font-size: var(--fs-13); }
 .sh-col-act { width: 1%; white-space: nowrap; text-align: right; }
 .sh-row { transition: background var(--dur-micro) var(--ease-enter); }
-.sh-row:hover { background: var(--bg-hover); }
 .sh-name { max-width: 0; width: 60%; }
 .sh-link { display: flex; align-items: center; gap: 12px; min-width: 0; color: var(--text-1); text-decoration: none; }
 .sh-link:hover .sh-fname { color: var(--ink-primary); }
@@ -110,20 +109,20 @@
 .sh-blank-art .i { width: 26px; height: 26px; }
 button.sh-dropzone {
   border: 0; background: transparent; cursor: pointer; font: inherit;
-  margin: 16px; width: calc(100% - 32px); border-radius: var(--r-card);
+  margin: 16px 0; width: 100%; border-radius: var(--r-card);
   outline: 1.5px dashed color-mix(in srgb, var(--c-primary) 35%, transparent); outline-offset: -1.5px;
   transition: background var(--dur-micro) var(--ease-enter);
 }
 button.sh-dropzone:hover { background: color-mix(in srgb, var(--c-primary) 5%, transparent); }
 button.sh-dropzone:focus-visible { box-shadow: var(--focus-ring); }
 .sh-fake-link { color: var(--ink-primary); font-weight: var(--fw-medium); }
-.sh-skeleton { padding: 16px 20px; display: grid; gap: 14px; }
+.sh-skeleton { padding: 16px var(--panel-x); display: grid; gap: 14px; }
 .sh-skeleton i { display: block; height: 20px; border-radius: 6px; background: var(--bg-card-sub); }
 .sh-skeleton i:nth-child(2) { width: 80%; }
 .sh-skeleton i:nth-child(3) { width: 60%; }
 
 /* drag anywhere on the card */
-.sh-main[data-dragging="1"] { box-shadow: var(--shadow-card), inset 0 0 0 2px var(--c-primary); }
+.sh-main[data-dragging="1"] { box-shadow: inset 0 0 0 2px var(--c-primary); }
 .sh-drop-overlay {
   position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   background: color-mix(in srgb, var(--bg-card) 88%, var(--c-primary)); color: var(--ink-primary); font-size: var(--fs-15);
@@ -133,7 +132,7 @@ button.sh-dropzone:focus-visible { box-shadow: var(--focus-ring); }
 /* ---------- trash ---------- */
 .sh-trash { overflow: hidden; }
 .sh-trash-head {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 20px; border: 0; background: transparent;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px var(--panel-x); border: 0; background: transparent;
   font: inherit; color: var(--text-1); text-align: left; cursor: pointer;
 }
 .sh-trash-head:hover { background: var(--bg-hover); }
@@ -148,8 +147,8 @@ button.sh-dropzone:focus-visible { box-shadow: var(--focus-ring); }
 }
 .sh-trash-hint { margin-left: auto; }
 .sh-trash-body { border-top: 1px solid var(--line); }
-.sh-pad { padding: 16px 20px; }
-.sh-inline-err { padding: 16px 20px; color: var(--ink-danger); }
+.sh-pad { padding: 16px var(--panel-x); }
+.sh-inline-err { padding: 16px var(--panel-x); color: var(--ink-danger); }
 .sh-badge {
   --_c: var(--c-idle); --_ink: var(--ink-idle); display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
   border-radius: var(--r-pill); font-size: var(--fs-12); font-weight: var(--fw-medium);
@@ -163,17 +162,14 @@ button.sh-dropzone:focus-visible { box-shadow: var(--focus-ring); }
   .sh-trash-hint { display: none; }
 }
 @media (max-width: 520px) {
-  .page-head .tile { display: none; }
-  .page-head { flex-wrap: wrap; row-gap: 8px; }
-  .page-head .actions .btn { height: var(--ctl-h-sm); font-size: var(--fs-13); padding: 0 10px; }
   .sh-col-size { display: none; }
   .sh-sub { display: block; }
-  .sh-head { padding: 12px 14px; }
+  .sh-head { padding: 12px var(--panel-x); }
   .sh-head-info { gap: 12px; }
   .sh-head-acts { width: 100%; }
   .sh-head-acts .btn { flex: 1; }
   .sh-meter-track { width: 72px; }
-  .sh-table th:first-child, .sh-table td:first-child { padding-left: 14px; }
+  .sh-table th:first-child, .sh-table td:first-child { padding-left: var(--panel-x); }
   .sh-table td { height: 56px; }
   .sh-ficon { width: 30px; height: 30px; }
 }

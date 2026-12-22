@@ -15,8 +15,10 @@
 // verdict is decided locally in enqueueBatch because the server
 // precheck only sees what is already on disk. Once the earlier
 // item reaches a terminal state the target is released.
-// The transfer itself is unchanged: local SHA256 → init
-// (resume-aware) → missing chunks only → complete.
+// The bytes are moved by C.createTransfer (web/src/lib/transfer,
+// loaded as dist/transfer.js): it hashes while it sends, skips what
+// the server already has, survives short outages and continues after
+// a failure. This file owns the queue around it.
 //
 // Space reservations (§14.3): after the precheck, each batch's
 // to-upload files open ONE server reservation
@@ -28,10 +30,12 @@
 // item releases what it holds (upload session → abort; declared
 // file only → reserve/drop).
 //
-// Q1 (contract §2.2): 取消 (hashing / uploading) aborts the
-// upload session — or, before init, drops the file's declaration;
-// 移出 (queued) drops the declaration; 重试 (failed) reserves
-// again and re-inits the same target / size / sha256.
+// Q1 (contract §2.2): 取消 (uploading) aborts the upload session —
+// or, before init, drops the file's declaration; 移出 (queued)
+// drops the declaration; 重试 (failed) continues after an outage
+// where the file stopped, and reserves again after any other error.
+// 全部暂停 stops every running file after the chunk being sent and
+// starts no new one until 继续上传.
 //
 // #11 (0.8.3): the queue presents FOLDERS as
 // items. Files added under a top folder render inside one group
@@ -60,8 +64,8 @@
 // Q3: the caller's unfinished sessions (/api/upload/unfinished)
 // drive the bottom-right capsule 「有 N 个文件未传完」 and the
 // drawer's resume / abandon list. Resuming needs the user to pick
-// the file again; size and sha256 must both match the session
-// record, otherwise the resume stops with a mismatch notice.
+// the file again; its size and the parts already on the server must
+// match, otherwise the resume stops with a mismatch notice.
 //
 // Errors branch on the envelope `code` (contract §0.2) through
 // VRC.code — never on the Chinese message text.
@@ -71,7 +75,6 @@
   var C = window.VRC || (window.VRC = {});
   var csrf = cfg.csrf || "";
   var baseDir = cfg.dir || "";
-  var HASH_SLICE = 4 * 1024 * 1024;
   var MAX_PARALLEL_FILES = 3;
   var LEAVE_MSG = "有文件正在上传，离开将中断上传";
   var UNF_POLL_MS = 60000;
@@ -115,6 +118,7 @@
     '<div id="ud-next" class="ud-next" hidden></div>' +
     '<div id="ud-unf" class="ud-unf" hidden></div></div>' +
     '<div class="drawer-foot"><span class="grow muted" id="ud-foot-note"></span>' +
+    '<button type="button" class="btn btn-sm" id="ud-pause" hidden></button>' +
     '<button type="button" class="btn btn-sm" id="ud-clear">清空已完成</button></div>';
   document.body.appendChild(drawer);
   var fab = document.createElement("button");
@@ -198,7 +202,7 @@
   drawer.querySelector("#ud-close").addEventListener("click", closeDrawer);
   drawer.querySelector("#ud-clear").addEventListener("click", function () {
     items = items.filter(function (it) {
-      var fin = isTerminal(it.state);
+      var fin = isTerminal(it.state) && !it.transfer; // a failed file that can go on is not finished
       if (fin && it.row) it.row.remove();
       return !fin;
     });
@@ -251,19 +255,17 @@
     it.capText = text;
   }
   function setStage(it, text) { if (it.stageEl) it.stageEl.textContent = text; }
-  // rc6 B1: one progress number per file. Hashing owns the
-  // first HASH_WEIGHT, the transfer the rest (xferFrac). Within
-  // one attempt the number only grows; a retry starts over with
-  // `reset`. Every change schedules a head repaint (<= 4/s), so
-  // the queue's total — sum(size x frac) / sum(size) — moves
-  // with the rows instead of waiting for a state change or the
-  // 60 s poll.
-  var HASH_WEIGHT = 0.2;
-  // The last chunk stops at 99%: 100% means the server has checked and
-  // placed the file (complete() succeeded), not "all bytes sent".
+  // rc6 B1: one progress number per file: the share of its bytes
+  // that is safely on the server. Within one attempt the number only
+  // grows; a retry starts over with `reset`. Every change schedules
+  // a head repaint (<= 4/s), so the queue's total — sum(size x
+  // frac) / sum(size) — moves with the rows instead of waiting for
+  // a state change or the 60 s poll.
+  // The last byte stops at 99%: 100% means the server has checked and
+  // placed the file (start() resolved), not "all bytes sent".
   var XFER_CAP = 0.99;
   function xferFrac(done, total) {
-    return Math.min(XFER_CAP, HASH_WEIGHT + (1 - HASH_WEIGHT) * (total ? done / total : 1));
+    return Math.min(XFER_CAP, total ? done / total : 1);
   }
   // One rounding rule for rows, groups and the total.
   function pctOf(frac) { return Math.floor(frac * 100 + 1e-9); }
@@ -291,7 +293,6 @@
   // state changes so keyboard focus is not thrown away.
   function actsFor(it) {
     switch (it.state) {
-      case "hashing":
       case "uploading":
         return '<button type="button" class="btn btn-sm btn-ghost btn-icon" data-q-act="cancel" aria-label="取消 ' + esc(it.relPath) + '" data-tip="取消这一项：中止上传，已传的部分丢弃，预留的空间释放">' + ICON.x + "</button>";
       case "queued":
@@ -370,7 +371,7 @@
     return gel;
   }
   // Group-level actions reuse the per-item Q1 operations on every
-  // member they apply to (cancel only touches hashing/uploading
+  // member they apply to (cancel only touches uploading
   // members, remove only non-active ones, retry only failed ones —
   // cancelItem / removeItem / retryItem each guard their states).
   function groupAct(name, act) {
@@ -421,7 +422,7 @@
     });
     dsEl.textContent = dirTarget + " · " + members.length + " 个文件 · " + C.fmtSize(total);
     var state = "done";
-    if (members.some(function (m) { return m.state === "hashing" || m.state === "uploading" || m.state === "prechecking"; })) state = "active";
+    if (members.some(function (m) { return m.state === "uploading" || m.state === "prechecking"; })) state = "active";
     else if (members.some(function (m) { return m.state === "queued" || m.state === "waiting-confirm"; })) state = "queued";
     else if (byState.failed) state = "failed";
     var capSlot = gel.querySelector(".qgroup-head .cap-slot");
@@ -452,7 +453,7 @@
   function counts() {
     var c = { total: items.length, active: 0, queued: 0, blocked: 0, done: 0, failed: 0, skipped: 0, waiting: 0, cancelled: 0 };
     items.forEach(function (it) {
-      if (it.state === "hashing" || it.state === "uploading") c.active++;
+      if (it.state === "uploading") c.active++;
       else if (it.state === "queued" || it.state === "prechecking") c.queued++;
       else if (it.state === "blocked") c.blocked++;
       else if (it.state === "done") c.done++;
@@ -469,7 +470,7 @@
     refreshGroups();
     drawer.querySelector("#ud-title").textContent = "上传队列 · " + c.total + " 项";
     var l2 = [];
-    if (c.active) l2.push("正在上传 " + c.active);
+    if (c.active) l2.push((paused ? "已暂停 " : "正在上传 ") + c.active);
     if (c.queued) l2.push("等待 " + c.queued);
     if (c.waiting) l2.push("待确认替换 " + c.waiting);
     if (c.blocked) l2.push('<span class="bad">已拦截 ' + c.blocked + "</span>");
@@ -489,23 +490,26 @@
     if (ft) ft.textContent = "上传队列 · " + c.total + " 项（" + pct + "%）";
     drawer.querySelector("#ud-foot-note").textContent =
       c.waiting ? "有文件在等你确认是否替换（默认不替换）" : (c.blocked || c.failed ? "需要处理的写在每一项下面；被拦截的不会上传，其余照常进行。" : "");
+    renderPause(c);
     checkQ2();
     renderPill();
   }
 
   // ---------- Q1: cancel / remove / retry ----------
-  function cancelledErr() { var e = new Error("已取消"); e.cancelled = true; return e; }
   function cancelItem(it) {
-    if (it.state !== "hashing" && it.state !== "uploading") return;
+    if (it.state !== "uploading" || it.cancelled) return;
     it.cancelled = true;
     setStage(it, "正在取消…");
     renderActs(it);
+    // The running start() rejects with "aborted"; uploadOne ends the item.
+    if (it.transfer) it.transfer.cancel();
   }
   function removeItem(it) {
-    if (it.state === "hashing" || it.state === "uploading") { cancelItem(it); return; }
-    if (it.state === "queued") {
-      // A queued item holds at most a declared file in its batch
-      // reservation (no upload session yet): drop just that file.
+    if (it.state === "uploading") { cancelItem(it); return; }
+    if (it.state === "queued" || it.transfer) {
+      // A failed item may still hold its session: abort it. A queued
+      // item holds at most a declared file in its batch reservation
+      // (no upload session yet): drop just that file.
       // Still waiting for the reservation answer: reserveFor drops
       // it as soon as the session id arrives.
       it.removed = true;
@@ -523,9 +527,16 @@
     it.holdStart = true;
     it.cancelled = false;
     it.reReserveTried = false;
-    it.resumeId = ""; // the failed attempt's session was aborted
     setProgress(it, 0, true);
     setCap(it, "idle", "排队中");
+    if (it.transfer) { // an outage: the session still holds what was sent
+      it.holdStart = false;
+      setStage(it, "重试：从断开的地方继续");
+      renderHead();
+      pump();
+      return;
+    }
+    it.resumeId = ""; // the failed attempt's session was aborted
     setStage(it, "重试：重新预留空间…");
     renderHead();
     reserveFor([it]).then(function () {
@@ -563,11 +574,11 @@
       // Confirmed replacements form a NEW batch (§14.3); items
       // that arrived via the complete-time fallback already hold
       // a declared entry and keep it.
-      var fresh = waiting.filter(function (it) { return !it.spaceSession; });
+      var fresh = waiting.filter(function (it) { return !it.spaceSession && !it.uploadId; });
       waiting.forEach(function (it) {
         it.overwrite = true;
         it.state = "queued";
-        it.holdStart = !!fresh.length && !it.spaceSession;
+        it.holdStart = fresh.indexOf(it) >= 0;
         setCap(it, "idle", "排队中");
         setStage(it, "已确认替换，排队中");
       });
@@ -706,10 +717,10 @@
   // declared bytes); a declared file without a session is dropped
   // from its reservation (rc3, rc2 incremental item 2).
   function releaseUpload(it) {
+    it.transfer = null;
     if (it.uploadId) {
       var uid = it.uploadId;
       it.uploadId = "";
-      try { localStorage.removeItem(lsKey(it.target, it.file.size)); } catch (e) {}
       postJSON("/api/upload/abort", { upload_id: uid }).catch(function () {});
       return;
     }
@@ -720,7 +731,7 @@
     }
   }
 
-  // ---------- transfer (protocol unchanged) ----------
+  // ---------- transfer ----------
   function api(path, options) {
     options = options || {};
     options.headers = options.headers || {};
@@ -736,221 +747,115 @@
       body: JSON.stringify(obj)
     });
   }
-  // hashFile hashes in 4 MiB slices; `owner` (a queue item) may
-  // be cancelled between slices.
-  function hashFile(file, onProgress, owner) {
-    var hasher = new window.Sha256();
-    var offset = 0;
-    function step() {
-      if (owner && owner.cancelled) return Promise.reject(cancelledErr());
-      if (offset >= file.size) return Promise.resolve(hasher.hex());
-      var slice = file.slice(offset, offset + HASH_SLICE);
-      return slice.arrayBuffer().then(function (buf) {
-        hasher.update(new Uint8Array(buf));
-        offset += buf.byteLength;
-        if (onProgress) onProgress(offset / file.size);
-        return step();
-      });
-    }
-    if (file.size === 0) return Promise.resolve(hasher.hex());
-    return step();
+  // An outage or an expired login: what was sent stays on the server
+  // and 「重试」 goes on from there. After any other error, a full disk
+  // (507) included since what was sent takes up that disk, the session
+  // is released (§14.3) and a retry starts anew.
+  function keepsSession(it, err) {
+    return !!it.uploadId && (code(err) === "network" || err.status === 401 || err.status >= 500 && err.status !== 507);
   }
-  function lsKey(target, size) { return "vr-upload:" + target + ":" + size; }
+  function transferStage(p) {
+    if (p.phase === "preparing") return "准备中…";
+    if (p.phase === "finishing") return "服务器校验中…";
+    return "已传 " + C.fmtSize(p.done) + " / " + C.fmtSize(p.total) +
+      (p.reused ? "，其中 " + C.fmtSize(p.reused) + " 服务器上已有，不用重传" : "");
+  }
 
   function uploadOne(it) {
-    var file = it.file;
-    var target = it.target;
-    var session = null;
-    function guard(v) { if (it.cancelled) throw cancelledErr(); return v; }
-    function sendChunks(meta) {
-      session = meta;
-      var chunkSize = meta.chunk_size;
-      var missing = [];
-      for (var i = 0; i < meta.total_chunks; i++) {
-        if (meta.bitmap.charAt(i) !== "1") missing.push(i);
-      }
-      var done = meta.received;
-      setProgress(it, xferFrac(done, meta.total_chunks));
-      setStage(it, "上传中 " + done + "/" + meta.total_chunks + " 块");
-      var chain = Promise.resolve();
-      missing.forEach(function (index) {
-        chain = chain.then(function () {
-          guard();
-          var start = index * chunkSize;
-          var blob = file.slice(start, Math.min(start + chunkSize, file.size));
-          return api("/api/upload/chunk?id=" + encodeURIComponent(meta.upload_id) + "&index=" + index, {
-            method: "POST",
-            headers: { "Content-Type": "application/octet-stream" },
-            body: blob
-          }).then(function (m) {
-            done = m.received;
-            setProgress(it, xferFrac(done, m.total_chunks));
-            if (!it.cancelled) setStage(it, "上传中 " + done + "/" + m.total_chunks + " 块");
-          });
-        });
+    var reused = 0;
+    if (!it.transfer) {
+      it.transfer = C.createTransfer({
+        file: it.file,
+        target: it.target,
+        csrf: C.csrf || csrf,
+        spaceSession: it.spaceSession || "",
+        uploadId: it.resumeId || undefined,
+        onSession: function (id) { it.uploadId = id; },
+        onProgress: function (p) { if (it.onProgress) it.onProgress(p); }
       });
-      return chain.then(function () { return meta; });
+      if (it.resumeId) it.uploadId = it.resumeId;
     }
-    function markBlocked(text) {
+    // Nothing starts while the queue is paused, so a transfer that
+    // failed while paused has to be let go on here.
+    if (it.transfer.paused) it.transfer.resume();
+    it.onProgress = function (p) {
+      reused = p.reused;
+      if (p.phase !== "preparing") setProgress(it, xferFrac(p.done, p.total));
+      it.stageText = transferStage(p);
+      if (!it.cancelled && !paused) setStage(it, it.stageText);
+    };
+    function block(text) {
+      it.uploadId = ""; // the server dropped the session and its reservation
+      it.transfer = null;
       it.state = "blocked";
       it.row.classList.add("is-blocked");
       setCap(it, "danger", "已拦截");
       setStage(it, text);
     }
-    function complete(overwrite) {
-      return postJSON("/api/upload/complete", { upload_id: session.upload_id, overwrite: !!overwrite })
-        .then(function (resp) {
-          try { localStorage.removeItem(lsKey(target, file.size)); } catch (e) {}
-          it.uploadId = "";
-          setProgress(it, 1);
-          it.state = "done";
-          listingDirty = true; // 0.8.6 B5: the page behind the drawer has to catch up
-          setCap(it, "uploaded", resp.replaced ? "已替换" : "已完成");
-          setStage(it, resp.replaced ? "已替换（旧文件进回收区）" : "上传完成");
-        })
-        .catch(function (err) {
-          var c = code(err);
-          if (c === "target_exists" && !overwrite) {
-            // Two cases share target_exists: the target appeared
-            // AFTER init (someone else landed it — the server
-            // aborted this session, R4 loser) or it already
-            // existed at init (precheck raced — the session is
-            // kept and an overwrite confirmation may follow). The
-            // session's own status tells them apart.
-            return postJSON("/api/upload/status", { upload_id: session.upload_id }).then(function () {
-              it.state = "waiting-confirm";
-              setCap(it, "pending", "待确认替换");
-              setStage(it, "目标已存在，等你确认是否替换");
-              renderR4();
-            }, function (e2) {
-              if (code(e2) === "session_not_found") {
-                it.uploadId = "";
-                try { localStorage.removeItem(lsKey(target, file.size)); } catch (e) {}
-                markBlocked("同名文件刚刚被别人先传了上来，本次未覆盖");
-                return;
-              }
-              it.state = "waiting-confirm";
-              setCap(it, "pending", "待确认替换");
-              setStage(it, "目标已存在，等你确认是否替换");
-              renderR4();
-            });
+    // A reservation that idled out (the computer slept, …) is
+    // refused with `session_not_found`: re-reserve ONCE for just this
+    // file and start again under the new one. A refused re-reserve
+    // has already rendered the over-limit treatment — surface it as
+    // handled (rc3, rc2 item 1). The transfer itself keeps the
+    // reservation alive while it runs or is paused.
+    function initWithRetry() {
+      return it.transfer.start({ overwrite: !!it.overwrite }).catch(function (err) {
+        var expired = code(err) === "session_not_found" && !it.resumeId;
+        if (!expired || it.reReserveTried) throw err;
+        it.reReserveTried = true;
+        it.uploadId = "";
+        setStage(it, "预留已过期，重新预留…");
+        return reserveFor([it]).then(function (ok) {
+          if (it.cancelled) { var e = new Error("已取消"); e.code = "aborted"; throw e; }
+          if (!ok) {
+            var handled = new Error("重新预留未成功");
+            handled.handled = true;
+            throw handled;
           }
-          if (c === "sealed") {
-            // A seal won the race: the server dropped the
-            // reservation entry and the temp file (R1).
-            it.uploadId = "";
-            try { localStorage.removeItem(lsKey(target, file.size)); } catch (e) {}
-            markBlocked(err.message);
-            return;
-          }
-          throw err;
+          return it.transfer.start({ overwrite: !!it.overwrite, spaceSession: it.spaceSession || "" });
         });
+      });
     }
-    // §14.3 renewal-by-any-progress (rc3): hashing produces no
-    // server traffic, so ping the reservation every 20s meanwhile.
-    var keepAlive = null;
-    function stopKeepAlive() {
-      if (keepAlive) { clearInterval(keepAlive); keepAlive = null; }
+    // Two cases share target_exists: the target appeared while this
+    // file was on its way (someone else landed it — the server
+    // aborted this session, R4 loser) or the session is kept and an
+    // overwrite confirmation may follow. The session's own status
+    // tells them apart.
+    function askReplace() {
+      return postJSON("/api/upload/status", { upload_id: it.uploadId }).catch(function (e) { return code(e); }).then(function (r) {
+        if (r === "session_not_found") {
+          block("同名文件刚刚被别人先传了上来，本次未覆盖");
+          return;
+        }
+        it.state = "waiting-confirm";
+        setCap(it, "pending", "待确认替换");
+        setStage(it, "目标已存在，等你确认是否替换");
+        renderR4();
+      });
     }
-    var shaP;
-    if (it.sha) {
-      // Retry / resume with the hash already known: leave
-      // 「queued」 synchronously, or pump() would start it again.
-      it.state = "uploading";
-      setCap(it, "progress", "上传中");
-      renderHead();
-      shaP = Promise.resolve(it.sha);
-    } else {
-      it.state = "hashing";
-      setCap(it, "progress", "处理中");
-      setStage(it, "计算 SHA256…");
-      renderHead();
-      if (it.spaceSession) {
-        keepAlive = setInterval(function () {
-          if (it.spaceSession) {
-            postJSON("/api/space/reserve/touch", { session_id: it.spaceSession }).catch(function () {});
-          }
-        }, 20000);
-      }
-      shaP = hashFile(file, function (frac) {
-        setProgress(it, frac * HASH_WEIGHT);
-        if (!it.cancelled) setStage(it, "算摘要 " + pctOf(frac) + "%");
-      }, it);
-    }
-    return shaP
-      .then(function (sha) {
-        stopKeepAlive();
-        it.sha = sha;
-        guard();
-        setStage(it, it.resumeId ? "核对断点…" : "初始化上传…");
-        if (it.resumeId) {
-          // Q3 resume: the session is known; its bitmap says which
-          // chunks are still missing.
-          return postJSON("/api/upload/status", { upload_id: it.resumeId }).catch(function (err) {
-            if (code(err) === "session_not_found") {
-              var e = new Error("未完成记录已失效（会话已过期或已放弃），请重新上传这个文件");
-              e.code = "session_not_found";
-              throw e;
-            }
-            throw err;
-          });
-        }
-        var stored = null;
-        try { stored = localStorage.getItem(lsKey(target, file.size)); } catch (e) {}
-        var initBody = {
-          target: target, size: file.size, sha256: sha,
-          space_session: it.spaceSession || ""
-        };
-        function doInit() { return postJSON("/api/upload/init", initBody); }
-        // A reservation that idled out (keep-alive never got
-        // through, the tab slept, …) is refused at init with
-        // `session_not_found`: re-reserve ONCE for just this file
-        // and retry init under the new session. A refused
-        // re-reserve has already rendered the over-limit
-        // treatment — surface it as handled (rc3, rc2 item 1).
-        function initWithRetry() {
-          return doInit().catch(function (err) {
-            var expired = code(err) === "session_not_found" && it.spaceSession;
-            if (!expired || it.reReserveTried) throw err;
-            it.reReserveTried = true;
-            setStage(it, "预留已过期，重新预留…");
-            return reserveFor([it]).then(function (ok) {
-              if (!ok) {
-                var handled = new Error("重新预留未成功");
-                handled.handled = true;
-                throw handled;
-              }
-              initBody.space_session = it.spaceSession || "";
-              return doInit();
-            });
-          });
-        }
-        if (stored) {
-          return postJSON("/api/upload/status", { upload_id: stored }).catch(function () {
-            return initWithRetry();
-          });
-        }
-        return initWithRetry();
-      })
-      .then(function (meta) {
-        it.uploadId = meta.upload_id;
-        try { localStorage.setItem(lsKey(target, file.size), meta.upload_id); } catch (e) {}
-        guard();
-        it.state = "uploading";
-        setCap(it, "progress", "上传中");
-        renderHead();
-        return sendChunks(meta);
-      })
-      .then(function () {
-        guard();
-        setStage(it, "服务器校验中…");
-        return complete(!!it.overwrite);
+    it.state = "uploading";
+    setCap(it, "progress", "上传中");
+    setStage(it, "准备中…");
+    renderHead();
+    return initWithRetry()
+      .then(function (resp) {
+        it.uploadId = "";
+        it.transfer = null;
+        it.cancelled = false; // landed before the cancel got through
+        setProgress(it, 1);
+        it.state = "done";
+        listingDirty = true; // 0.8.6 B5: the page behind the drawer has to catch up
+        setCap(it, "uploaded", resp.replaced ? "已替换" : "已完成");
+        setStage(it, (resp.replaced ? "已替换（旧文件进回收区）" : "上传完成") +
+          (reused ? "，" + C.fmtSize(reused) + " 没有重传" : ""));
       })
       .catch(function (err) {
-        stopKeepAlive();
-        if (err.cancelled) {
+        var c = code(err);
+        if (it.cancelled) {
           var hadSession = !!it.uploadId;
-          releaseUpload(it);
+          // cancel() itself discards a session; without one the
+          // declared bytes are still to be released.
+          if (hadSession) { it.uploadId = ""; it.transfer = null; } else releaseUpload(it);
           it.state = "cancelled";
           it.cancelled = false;
           setCap(it, "idle", "已取消");
@@ -958,10 +863,32 @@
           return;
         }
         // Already rendered by the space-refusal path.
-        if (err.handled) return;
+        if (err.handled) { it.transfer = null; return; }
+        if (c === "target_exists" && !it.overwrite && it.uploadId) return askReplace();
+        if (c === "sealed") { block(err.message); return; } // a seal won the race (R1)
+        if (it.resumeId && (c === "different_file" || c === "old_session" || c === "file_unreadable" || c === "session_not_found")) {
+          // Nothing was sent and the record is untouched: back to the
+          // unfinished list with the reason.
+          unfMsg[it.resumeId] = c === "session_not_found"
+            ? "未完成记录已失效（已过期或已放弃），请重新上传这个文件。"
+            : c === "different_file"
+              ? "所选文件与未完成记录不符（校验值不同），已中止本次续传。"
+              : err.message;
+          if (c === "session_not_found") C.toast(unfMsg[it.resumeId], { error: true });
+          delete resuming[it.resumeId];
+          it.uploadId = "";
+          it.transfer = null;
+          items = items.filter(function (x) { return x !== it; });
+          it.row.remove();
+          return loadUnfinished();
+        }
         it.state = "failed";
         it.row.classList.add("is-failed");
         setCap(it, "danger", "失败");
+        if (keepsSession(it, err)) {
+          setStage(it, "失败：" + (c === "network" ? "网络中断" : err.message) + "。已传的部分会保留一段时间（默认 10 分钟），点「重试」接着传。");
+          return;
+        }
         setStage(it, "失败：" + err.message);
         // §14.3: aborting the session releases this file's
         // declared reservation bytes right away.
@@ -970,7 +897,28 @@
       .then(function () { renderHead(); refreshUnfinishedSoon(); });
   }
 
+  // ---------- pause ----------
+  var paused = false;
+  var pauseBtn = drawer.querySelector("#ud-pause");
+  pauseBtn.addEventListener("click", function () {
+    paused = !paused;
+    items.forEach(function (it) {
+      if (it.state !== "uploading" || it.cancelled || !it.transfer) return;
+      if (paused) it.transfer.pause(); else it.transfer.resume();
+      setCap(it, paused ? "pending" : "progress", paused ? "已暂停" : "上传中");
+      setStage(it, paused ? "已暂停，点「继续上传」接着传" : it.stageText || "准备中…");
+    });
+    if (!paused) pump();
+    renderHead();
+  });
+  function renderPause(c) {
+    if (paused && !c.active && !c.queued) paused = false;
+    pauseBtn.hidden = !c.active && !c.queued;
+    pauseBtn.textContent = paused ? "继续上传" : "全部暂停";
+  }
+
   function pump() {
+    if (paused) return;
     while (running < MAX_PARALLEL_FILES) {
       var next = null;
       for (var i = 0; i < items.length; i++) {
@@ -1281,7 +1229,7 @@
   function uploadsInFlight() {
     for (var i = 0; i < items.length; i++) {
       var s = items[i].state;
-      if (s === "prechecking" || s === "queued" || s === "hashing" || s === "uploading") return true;
+      if (s === "prechecking" || s === "queued" || s === "uploading") return true;
     }
     return false;
   }
@@ -1295,12 +1243,11 @@
   // ---------- Q3: unfinished uploads ----------
   var unf = [];          // sessions shown (live queue items excluded)
   var unfMsg = {};       // upload_id -> mismatch / error notice
-  var unfBusy = {};      // upload_id -> "核对校验值 xx%"
   var resuming = {};     // upload_id -> true once handed to the queue
   function liveUploadIds() {
     var ids = {};
     items.forEach(function (it) {
-      if (!isTerminal(it.state)) {
+      if (!isTerminal(it.state) || it.transfer) { // a failed item may still hold its session
         if (it.uploadId) ids[it.uploadId] = 1;
         if (it.resumeId) ids[it.resumeId] = 1;
       }
@@ -1311,6 +1258,11 @@
     return postJSON("/api/upload/unfinished", {}).then(function (r) {
       var live = liveUploadIds();
       unf = (r.sessions || []).filter(function (s) { return !live[s.upload_id] && !resuming[s.upload_id]; });
+      unf.forEach(function (s) {
+        // A record with a declared hash was started by the page of an
+        // earlier version; this one cannot continue it.
+        if (s.resumable && s.sha256) { s.resumable = false; s.reason = "这是升级前的页面留下的记录"; }
+      });
       renderUnfinished();
       renderPill();
       renderHead();
@@ -1360,24 +1312,22 @@
     if (!unf.length) { unfEl.hidden = true; unfEl.innerHTML = ""; return; }
     unfEl.hidden = false;
     var html = '<div class="unf-head"><b>未传完的文件 · ' + unf.length + " 个</b>" +
-      '<span class="muted t12">浏览器不能自动找回原文件：续传时请重新选择同一个文件，大小和校验值一致才会从断点继续。</span></div>';
+      '<span class="muted t12">浏览器不能自动找回原文件：续传时请重新选择同一个文件，大小和已传的内容一致才会从断点继续。</span></div>';
     unf.forEach(function (s) {
       var id = s.upload_id;
       var name = String(s.target).split("/").pop();
       var pct = s.total_chunks ? Math.round(s.received / s.total_chunks * 100) : 0;
-      var busy = unfBusy[id];
       html += '<div class="qitem unf-row" data-unf="' + esc(id) + '">' +
         '<span class="tile tile-sm" data-tone="' + (s.resumable ? "pending" : "danger") + '">' + ICON.pause + "</span>" +
         '<span class="nm"><span class="ellipsis">' + esc(name) + "</span>" +
         capHTML(s.resumable ? "pending" : "danger", s.resumable ? "未传完" : "不能续传") + "</span>" +
         '<span class="acts">' +
-        (s.resumable && !busy ? '<button type="button" class="btn btn-sm" data-unf-resume="' + esc(id) + '">' + ICON.retry + "续传</button>" : "") +
-        (!busy ? '<button type="button" class="btn btn-sm btn-ghost" data-unf-abort="' + esc(id) + '">放弃</button>' : "") +
+        (s.resumable ? '<button type="button" class="btn btn-sm" data-unf-resume="' + esc(id) + '">' + ICON.retry + "续传</button>" : "") +
+        '<button type="button" class="btn btn-sm btn-ghost" data-unf-abort="' + esc(id) + '">放弃</button>' +
         "</span>" +
-        '<span class="ds">' + esc(s.target) + " · " + C.fmtSize(s.size) + " · 已传 " + s.received + "/" + s.total_chunks + " 块（" + pct + "%）" +
+        '<span class="ds">' + esc(s.target) + " · " + C.fmtSize(s.size) + " · 已传 " + pct + "%" +
         (C.fmtTime(s.last_active) ? " · 最近活动 " + esc(C.fmtTime(s.last_active)) : "") + "</span>" +
         (!s.resumable ? '<span class="why">' + ICON.alert + "<span>" + esc(s.reason || "这个会话已不能续传") + "，只能放弃后重新上传。</span></span>" : "") +
-        (busy ? '<span class="why unf-busy"><span class="spin-dot"></span><span data-unf-busy>' + esc(busy) + "</span></span>" : "") +
         (unfMsg[id] ? '<span class="why" data-unf-msg>' + ICON.alert + "<span>" + esc(unfMsg[id]) + "</span></span>" : "") +
         "</div>";
     });
@@ -1403,13 +1353,14 @@
     input.addEventListener("change", function () {
       var f = input.files && input.files[0];
       input.remove();
-      if (f) verifyAndResume(s, f);
+      if (f) resumeWith(s, f);
     });
     input.click();
   }
-  // Contract §2.4: the picked file must match the session record
-  // on BOTH size and sha256 before any chunk is sent.
-  function verifyAndResume(s, file) {
+  // Contract §2.4: the picked file must match the session record. The
+  // size is checked here; the transfer compares the content of the
+  // parts already sent and rejects with "different_file".
+  function resumeWith(s, file) {
     var id = s.upload_id;
     delete unfMsg[id];
     if (file.size !== s.size) {
@@ -1417,37 +1368,17 @@
       renderUnfinished();
       return;
     }
-    unfBusy[id] = "核对校验值 0%";
+    resuming[id] = true;
+    unf = unf.filter(function (x) { return x.upload_id !== id; });
     renderUnfinished();
-    hashFile(file, function (frac) {
-      unfBusy[id] = "核对校验值 " + Math.round(frac * 100) + "%";
-      var el = unfEl.querySelector('[data-unf="' + id + '"] [data-unf-busy]');
-      if (el) el.textContent = unfBusy[id];
-    }).then(function (sha) {
-      delete unfBusy[id];
-      if (String(sha).toLowerCase() !== String(s.sha256 || "").toLowerCase()) {
-        unfMsg[id] = "所选文件与未完成记录不符（校验值不同），已中止本次续传。";
-        renderUnfinished();
-        return;
-      }
-      resuming[id] = true;
-      unf = unf.filter(function (x) { return x.upload_id !== id; });
-      renderUnfinished();
-      var it = newItem(file, relForHere(s.target), s.target);
-      it.sha = sha;
-      it.resumeId = id;
-      it.state = "queued";
-      it.holdStart = false;
-      items.push(it);
-      addRow(it);
-      setStage(it, "大小与校验值一致，从断点续传");
-      renderHead();
-      pump();
-    }, function () {
-      delete unfBusy[id];
-      unfMsg[id] = "读取所选文件失败，已中止本次续传。";
-      renderUnfinished();
-    });
+    var it = newItem(file, relForHere(s.target), s.target);
+    it.resumeId = id;
+    it.state = "queued";
+    items.push(it);
+    addRow(it);
+    setStage(it, "从断点续传，排队中");
+    renderHead();
+    pump();
   }
   function abandonSession(s) {
     if (!s) return;
@@ -1460,7 +1391,6 @@
     }).then(function (ok) {
       if (!ok) return;
       postJSON("/api/upload/abort", { upload_id: s.upload_id }).then(function () {
-        try { localStorage.removeItem(lsKey(s.target, s.size)); } catch (e) {}
         C.toast("已放弃「" + name + "」");
         loadUnfinished();
       }).catch(function (err) {

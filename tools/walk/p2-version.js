@@ -147,13 +147,13 @@ async function cleanupFiles(page, names) {
     return page.evaluate((s) => { const m = document.querySelector(s + ' [data-unf-msg]'); return m ? m.innerText : ''; }, sel);
   }
   const sent = [];
-  const onReq = r => { if (/\/api\/upload\/(chunk|status|init)/.test(r.url())) sent.push(r.url()); };
+  const onReq = r => { if (/\/api\/upload\/chunk/.test(r.url())) sent.push(r.url()); }; // resume may call /api/upload/status once to check; it must send no chunk
   page.on('request', onReq);
   const m1 = await pickResume(buf(1234, 0x55));
   check('Q3 resume: size mismatch → 不符，中止', m1.includes('所选文件与未完成记录不符') && m1.includes('大小不同'), m1);
   const m2 = await pickResume(buf(probeU.length, 0x66));
   check('Q3 resume: sha256 mismatch → 不符，中止', m2.includes('所选文件与未完成记录不符') && m2.includes('校验值不同'), m2);
-  check('Q3 resume: mismatches send nothing to the session', sent.length === 0, sent.join(' '));
+  check('Q3 resume: mismatches send no chunk to the session', sent.length === 0, sent.join(' '));
   page.off('request', onReq);
   await shot(page, 'p2-resume-mismatch');
   const [fcOk] = await Promise.all([page.waitForEvent('filechooser'), page.click(sel + ' [data-unf-resume]')]);

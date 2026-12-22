@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { postForm, postJSON } from "./api.ts";
+import { ApiError, getJSON, postForm, postJSON } from "./api.ts";
 
 // Review wkfecrs8 P2-2: changing the password from the top bar rotates
 // the session's CSRF token (app.js VR.setCSRF). Requests must send the
@@ -27,4 +27,16 @@ test("without app.js the page token is used", async () => {
   (globalThis as unknown as { window: unknown }).window = {};
   await postJSON("/demo/x", "DEMO-PAGE");
   assert.deepEqual(seen.sent, ["DEMO-PAGE"]);
+});
+
+test("an unreachable server is reported with code network", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+  try {
+    for (const call of [() => postJSON("/x", "t"), () => postForm("/x", "t", new FormData()), () => getJSON("/x")]) {
+      await assert.rejects(call, (e: unknown) => e instanceof ApiError && e.code === "network" && e.status === 0);
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
 });

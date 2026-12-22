@@ -1,0 +1,82 @@
+name: windows-ui
+# 界面和上传在真 Windows 上跑一遍：Linux 看不到 Windows 的字体渲染、显示缩放和文件锁。
+# 用系统自带的 Edge。现场 rc7 的同一组弹框也截一份，放进同一个产物里对比。
+on:
+  pull_request:
+    paths: ["web/**", "internal/upload/**", "quality/**", ".github/workflows/windows-ui.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PLAYWRIGHT_VERSION: "1.66.1"
+  BROWSER_CHANNEL: msedge
+  PYTHONUTF8: "1"
+  RC7: 56b03a1
+jobs:
+  windows-ui:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "22" }
+      - run: npm install --no-save "playwright@${PLAYWRIGHT_VERSION}"
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: build this version, rc7 and the JFrog stub
+        run: |
+          export CGO_ENABLED=0
+          go build -trimpath -o "$RUNNER_TEMP/new.exe" .
+          go build -o "$RUNNER_TEMP/jfrog.exe" ./internal/jfrog/testdata/jfrogstub
+          git worktree add "$RUNNER_TEMP/rc7" "$RC7"
+          (cd "$RUNNER_TEMP/rc7" && go build -trimpath -o "$RUNNER_TEMP/rc7.exe" .)
+      - name: start both servers
+        run: |
+          SMOKE_PASS="smoke-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')Aa1!"
+          echo "::add-mask::$SMOKE_PASS"
+          echo "SMOKE_PASS=$SMOKE_PASS" >> "$GITHUB_ENV"
+          echo "SMOKE_USER=smokeadmin" >> "$GITHUB_ENV"
+          T=$(cygpath -m "$RUNNER_TEMP")
+          jar() { mkdir -p "$1"; python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); [z.writestr(*a.split('=',1)) for a in sys.argv[2:]]; z.close()" "$1/demo.jar" "${@:2}"; }
+          start() { # name port
+            local d="$T/$1-srv" p="$T/$1-srv/root/DEMO-PROJ" v
+            for v in 01 02; do jar "$p/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.$v" com/demo/App.class=x; done
+            jar "$p/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43" com/demo/OldService.class=v1 "sql/init.sql=SELECT 1;"
+            jar "$p/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1Y_B44" com/demo/App.class=v2 com/demo/NewService.class=v2 "sql/init.sql=SELECT 2;"
+            jar "$p/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1O_B44" com/demo/OnlyO.class=o
+            jar "$p/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1M_B44" com/demo/OnlyM.class=m
+            for v in 01 02 03; do jar "$p/DEMO-UI/功能版本/DEMO-G-APP_V01.1Y_B45.$v" "com/demo/App.class=$v"; done
+            mkdir -p "$d/data"
+            printf 'server:\n  listen: "127.0.0.1:%s"\nstorage:\n  root: "%s/root"\n  data_dir: "%s/data"\njfrog:\n  cli_path: "%s/jfrog.exe"\n  repo_name: "example-repo"\n' "$2" "$d" "$d" "$T" > "$d/c.yaml"
+            printf '%s\n' "$SMOKE_PASS" | "$T/$1.exe" useradd -config "$d/c.yaml" --password-stdin smokeadmin
+            "$T/$1.exe" user role -config "$d/c.yaml" smokeadmin admin
+            JFROG_STUB_STATE="$d/stub.json" nohup "$T/$1.exe" serve -config "$d/c.yaml" > "$d/log.txt" 2>&1 &
+            for i in $(seq 40); do curl -sf "http://127.0.0.1:$2/api/health" && return; sleep 1; done
+            cat "$d/log.txt"; return 1
+          }
+          start new 18099
+          start rc7 18098
+      - name: dialogs, this version
+        run: SHOTS_OUT=shots/new node quality/dialog-shots.mjs
+      - name: dialogs, rc7 (for comparison)
+        if: always()
+        run: BASE_URL=http://127.0.0.1:18098 SHOTS_REPORT_ONLY=1 SHOTS_OUT=shots/rc7 node quality/dialog-shots.mjs
+      - name: browser smoke
+        if: always()
+        run: SMOKE_OUT=shots/smoke node quality/browser-smoke.mjs
+      - name: UI consistency
+        if: always()
+        run: node quality/ui-consistency.mjs
+      - name: upload resume
+        if: always()
+        run: node quality/upload-resume.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-ui-shots
+          path: shots
+          retention-days: 7

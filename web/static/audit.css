@@ -9,10 +9,10 @@
 /* ---------- header ---------- */
 .aud-head {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  padding: 14px var(--panel-x) 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
 }
 .aud-head-info { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-.aud-title { font-size: var(--fs-15); font-weight: var(--fw-semibold); color: var(--text-1); }
+.aud-title { font-size: var(--fs-22); font-weight: var(--fw-semibold); color: var(--text-1); }
 .aud-count {
   min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); display: inline-grid; place-items: center;
   font-size: var(--fs-12); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
@@ -23,7 +23,7 @@
 
 /* ---------- filter toolbar ---------- */
 .aud-toolbar {
-  padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg-card-sub);
+  padding: 12px var(--panel-x); border-bottom: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 10px;
 }
 .aud-custom-row { display: grid; grid-template-columns: repeat(2, minmax(0, 280px)); gap: 12px; }
@@ -46,8 +46,8 @@
   text-align: left; font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
   padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.aud-table th:first-child, .aud-table td:first-child { padding-left: 20px; }
-.aud-table th:last-child, .aud-table td:last-child { padding-right: 20px; }
+.aud-table th:first-child, .aud-table td:first-child { padding-left: var(--panel-x); }
+.aud-table th:last-child, .aud-table td:last-child { padding-right: var(--panel-x); }
 .aud-table td {
   padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top;
   color: var(--text-1); line-height: 1.5;
@@ -70,7 +70,7 @@
 /* ---------- pager ---------- */
 .aud-pager {
   display: flex; align-items: center; justify-content: center; gap: 12px;
-  padding: 12px 20px; border-top: 1px solid var(--line); background: var(--bg-card-sub);
+  padding: 12px var(--panel-x); border-top: 1px solid var(--line);
 }
 .aud-page-num { font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
@@ -90,7 +90,7 @@
 .aud-blank-art .i { width: 26px; height: 26px; }
 .aud-blank-acts { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 
-.aud-skeleton { padding: 18px 20px; display: grid; gap: 14px; }
+.aud-skeleton { padding: 18px var(--panel-x); display: grid; gap: 14px; }
 .aud-skeleton i { display: block; height: 20px; border-radius: 6px; background: var(--bg-card-sub); }
 .aud-skeleton i:nth-child(2) { width: 88%; }
 .aud-skeleton i:nth-child(3) { width: 76%; }
@@ -109,10 +109,10 @@
   .aud-table td[data-l]::before { content: attr(data-l) "："; color: var(--text-2); font-family: var(--font-sans); font-size: var(--fs-12); }
 }
 @media (max-width: 520px) {
-  .aud-head { padding: 12px 14px; }
+  .aud-head { padding: 12px var(--panel-x); }
   .aud-seg { width: 100%; overflow-x: auto; }
-  .aud-toolbar { padding: 12px 14px; }
+  .aud-toolbar { padding: 12px var(--panel-x); }
   .aud-custom-row, .aud-inputs { grid-template-columns: 1fr; }
   .aud-btns .btn { flex: 1; }
-  .aud-table tr { padding: 12px 14px; }
+  .aud-table tr { padding: 12px var(--panel-x); }
 }
