@@ -95,6 +95,8 @@ type Server struct {
 	users    *users.Store
 	sessions *session.Manager
 	uploads  *upload.Manager
+	// finished answers a repeated /api/upload/complete.
+	finished finishedUploads
 	// M2.5: per-file uploader metadata (§13.9 item 7).
 	filemeta *filemeta.Store
 	// M3 (§14): storage limit, usage accounting, upload

@@ -12,7 +12,8 @@
 //   - parts of a package that an earlier build on the server already
 //     contains are not sent (the server says which; every chunk is
 //     verified as a whole);
-//   - start() after any failure continues where it stopped.
+//   - start() after any failure continues where it stopped; when only
+//     the last step was missing, it does just that step.
 import { ApiError, errorCode, liveCSRF, postJSON } from "../api.ts";
 import type { ChunkData, KnownMember } from "./chunk.ts";
 import { runChunk } from "./pool.ts";
@@ -102,7 +103,11 @@ const TOUCH_MS = 60_000;
 export function createTransfer(o: TransferOptions): Transfer {
   const { file } = o;
   let spaceSession = o.spaceSession;
-  let uploadId = o.uploadId ?? "";
+  let resumeId = o.uploadId ?? "";
+  let uploadId = resumeId;
+  // Everything is on the server and complete got no clear answer: the
+  // list digest to ask again with. The file may already be in place.
+  let unanswered = "";
   let known: KnownMember[] = [];
   let running: Promise<TransferResult> | null = null;
   let cancelled = false;
@@ -120,8 +125,8 @@ export function createTransfer(o: TransferOptions): Transfer {
 
   async function open(): Promise<Meta> {
     let meta: Meta;
-    if (o.uploadId) {
-      meta = await postJSON<Meta>("/api/upload/status", o.csrf, { upload_id: o.uploadId });
+    if (resumeId) {
+      meta = await postJSON<Meta>("/api/upload/status", o.csrf, { upload_id: resumeId });
       if (!meta.parts) throw new ApiError("这个未传完的文件是旧版本页面留下的，请放弃后重新上传", 0, "old_session", meta);
       if (meta.size !== file.size) throw differentFile();
     } else {
@@ -205,6 +210,33 @@ export function createTransfer(o: TransferOptions): Transfer {
     }).finally(() => { xhr = null; });
   }
 
+  async function sleep(ms: number): Promise<void> {
+    await new Promise<void>((r) => { const t = setTimeout(r, ms); stopWait = () => { clearTimeout(t); r(); }; });
+    stopWait = null;
+  }
+
+  // The server answers a repeated request for a file it has placed like
+  // the first one, so asking again is always safe.
+  async function complete(list: string, overwrite: boolean): Promise<TransferResult> {
+    for (let attempt = 0; ; attempt++) {
+      check();
+      try {
+        const r = await postJSON<TransferResult>("/api/upload/complete", o.csrf, { upload_id: uploadId, overwrite, list_sha256: list });
+        unanswered = "";
+        return r;
+      } catch (e) {
+        if (!passing(e)) {
+          if ((e as ApiError).status !== 401) unanswered = ""; // 401: log in, then ask again
+          throw e;
+        }
+        unanswered = list;
+        const wait = RETRY_MS[attempt];
+        if (wait === undefined) throw e instanceof ApiError ? e : new ApiError("网络中断，上传失败", 0, "network");
+        await sleep(wait);
+      }
+    }
+  }
+
   async function sendChunk(i: number, start: number, end: number, first: ChunkData): Promise<void> {
     let c = first;
     const base = prog.done;
@@ -233,11 +265,9 @@ export function createTransfer(o: TransferOptions): Transfer {
           c = await prepare(start, end);
           continue;
         }
-        const passing = err.code === "network" || err.code === "chunk_mismatch" || err.status >= 500 && err.status !== 507;
         const wait = RETRY_MS[attempt];
-        if (!passing || wait === undefined) throw e;
-        await new Promise<void>((r) => { const t = setTimeout(r, wait); stopWait = () => { clearTimeout(t); r(); }; });
-        stopWait = null;
+        if (!passing(err) && err.code !== "chunk_mismatch" || wait === undefined) throw e;
+        await sleep(wait);
         // Damaged on the way, or the file changed after it was hashed.
         if (err.code === "chunk_mismatch") c = await prepare(start, end);
       }
@@ -276,7 +306,7 @@ export function createTransfer(o: TransferOptions): Transfer {
         check();
         sums[i] = c.sum;
         if (have(i) !== c.sum) {
-          if (have(i) && o.uploadId) throw differentFile();
+          if (have(i) && resumeId) throw differentFile();
           await sendChunk(i, start, end, c);
           continue;
         }
@@ -296,6 +326,21 @@ export function createTransfer(o: TransferOptions): Transfer {
       if (spaceSession) postJSON("/api/space/reserve/touch", o.csrf, { session_id: spaceSession }).catch(() => undefined);
     }, TOUCH_MS);
     try {
+      if (unanswered) {
+        prog.phase = "finishing";
+        prog.done = file.size;
+        report();
+        try {
+          return await complete(unanswered, overwrite);
+        } catch (e) {
+          const code = errorCode(e);
+          if (code === "session_not_found") resumeId = ""; // really gone: from the start
+          else if (code !== "hash_mismatch" && code !== "conflict") throw e;
+          prog.phase = "preparing";
+          prog.done = 0;
+          report();
+        }
+      }
       let meta = await open();
       check();
       await lookUp(meta);
@@ -306,9 +351,7 @@ export function createTransfer(o: TransferOptions): Transfer {
         prog.phase = "finishing";
         report();
         try {
-          return await postJSON<TransferResult>("/api/upload/complete", o.csrf, {
-            upload_id: uploadId, overwrite, list_sha256: listDigest(sums.slice(0, meta.total_chunks)),
-          });
+          return await complete(listDigest(sums.slice(0, meta.total_chunks)), overwrite);
         } catch (e) {
           // The server found chunks that are not (or no longer) right:
           // compare again and send just those.
@@ -348,9 +391,15 @@ export function createTransfer(o: TransferOptions): Transfer {
       wake = null;
       await running?.catch(() => undefined);
       if (uploadId) await postJSON("/api/upload/abort", o.csrf, { upload_id: uploadId }).catch(() => undefined);
-      uploadId = "";
+      uploadId = unanswered = "";
     },
   };
+}
+
+/** Worth asking again: no answer, or the server had a passing problem. */
+function passing(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true; // fetch without a connection
+  return e.code === "network" || e.status >= 500 && e.status !== 507;
 }
 
 function differentFile(): ApiError {

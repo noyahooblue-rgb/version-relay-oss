@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
+	"crypto/md5"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -148,6 +150,123 @@ func TestPartsRestartResendsDamagedChunkOnly(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(partsTarget))); !bytes.Equal(got, data) {
 		t.Fatal("content differs")
+	}
+}
+
+// A temp file cut short by a power loss is a set of missing chunks, not
+// a dead session.
+func TestPartsRestartShortTempFile(t *testing.T) {
+	m, st, root := partsManager(t)
+	const cs = 1000
+	data := randomBytes(4, 3500)
+	meta, err := m.InitParts("u", partsTarget, 3500, 7, cs, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(m *Manager, i int) {
+		t.Helper()
+		c := data[i*cs : min((i+1)*cs, len(data))]
+		if _, err := m.ChunkParts(meta.ID, "u", i, c, 0, hexSum(c)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 4 {
+		send(m, i)
+	}
+	m.Close()
+	if err := os.Truncate(m.partPath(meta.ID), 1500); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := New(m.tmpDir, m.trashDir, st, nil, "SHA256SUMS.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m2.Close)
+	if _, _, err := m2.CompleteParts(meta.ID, "u", listOf(data, cs), false); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("short temp file: %v", err)
+	}
+	if again, _ := m2.Status(meta.ID, "u"); again.Bitmap != "1000" {
+		t.Fatalf("bitmap = %s", again.Bitmap)
+	}
+	for i := 1; i < 4; i++ {
+		send(m2, i)
+	}
+	if _, _, err := m2.CompleteParts(meta.ID, "u", listOf(data, cs), false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(partsTarget))); !bytes.Equal(got, data) {
+		t.Fatal("content differs")
+	}
+}
+
+// All chunks came in order, Complete asked for an overwrite
+// confirmation, then a chunk changed: the digests filed for the landed
+// file must be those of the new content.
+func TestPartsChunkChangedAfterComplete(t *testing.T) {
+	m, _, root := partsManager(t)
+	var sunk Digests
+	m.SetHashSink(func(_, _ string, d Digests) { sunk = d })
+	abs := filepath.Join(root, filepath.FromSlash(partsTarget))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const cs = 1000
+	data := randomBytes(5, 2500)
+	meta, err := m.InitParts("u", partsTarget, 2500, 7, cs, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(i int) {
+		t.Helper()
+		c := bytes.Clone(data[i*cs : min((i+1)*cs, len(data))])
+		if _, err := m.ChunkParts(meta.ID, "u", i, c, 0, hexSum(c)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 {
+		send(i)
+	}
+	if _, _, err := m.CompleteParts(meta.ID, "u", listOf(data, cs), false); !errors.Is(err, ErrTargetExists) {
+		t.Fatalf("first complete: %v", err)
+	}
+	data[cs+3] ^= 1
+	send(1)
+	if _, _, err := m.CompleteParts(meta.ID, "u", listOf(data, cs), true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(abs)
+	want := Digests{SHA256: hexSum(got), SHA1: fmt.Sprintf("%x", sha1.Sum(got)), MD5: fmt.Sprintf("%x", md5.Sum(got))}
+	if !bytes.Equal(got, data) || sunk != want {
+		t.Fatalf("filed %+v, the file on disk has %+v", sunk, want)
+	}
+}
+
+// The same with a declared whole-file digest: the changed content is
+// refused and the existing file stays.
+func TestChunkChangedAfterCompleteRefused(t *testing.T) {
+	m, root, _ := newMgr(t)
+	abs := filepath.Join(root, filepath.FromSlash(partsTarget))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := uploadAll(t, m, "u", partsTarget, randomBytes(6, 2500), 1000)
+	if _, err := m.Complete(meta.ID, "u", false); !errors.Is(err, ErrTargetExists) {
+		t.Fatalf("first complete: %v", err)
+	}
+	if _, err := m.Chunk(meta.ID, "u", 1, randomBytes(7, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Complete(meta.ID, "u", true); !errors.Is(err, ErrHashMismatch) {
+		t.Fatalf("changed content: %v", err)
+	}
+	if got, _ := os.ReadFile(abs); string(got) != "earlier" {
+		t.Fatalf("existing file replaced (%d bytes)", len(got))
 	}
 }
 

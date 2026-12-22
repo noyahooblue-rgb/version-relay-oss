@@ -245,10 +245,12 @@ func (sh *streamHash) stop() {
 // add takes chunk index's data after it was written successfully. The
 // slice is not modified afterwards (each request reads a fresh one).
 func (sh *streamHash) add(index int, data []byte) {
-	if sh == nil || sh.off || sh.final {
+	if sh == nil || sh.off {
 		return
 	}
-	if index != sh.next {
+	// final: a Complete that did not land already took the result, and
+	// this chunk may hold other bytes.
+	if sh.final || index != sh.next {
 		sh.stop()
 		return
 	}

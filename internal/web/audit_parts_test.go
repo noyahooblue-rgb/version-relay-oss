@@ -11,8 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // TestAuditPartsUploadHTTP: the wire contract web/src/lib/transfer
@@ -99,5 +102,91 @@ func TestAuditPartsUploadHTTP(t *testing.T) {
 	meta = decodeJSON(t, post("/api/upload/init", other, ""))
 	if meta["reuse"] != false {
 		t.Errorf("reuse = %v although switched off", meta["reuse"])
+	}
+}
+
+// TestAuditCompleteAskedAgain: the file landed but the browser never
+// got the answer. Asking again with the same upload_id gives the first
+// answer, does the bookkeeping once, and is limited to the same user,
+// the same content and an hour.
+func TestAuditCompleteAskedAgain(t *testing.T) {
+	srv, _, _ := newM2Server(t, "")
+	cookie, csrf := loginM2(t, srv)
+	const target = "DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-1/app.bin"
+	abs := filepath.Join(srv.cfg.Storage.Root, filepath.FromSlash(target))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("new content")
+	s := sha256.Sum256(data)
+	list := sha256.Sum256(s[:])
+	hd := writeHeaders(cookie, csrf)
+	post := func(url, body, sum string) *httptest.ResponseRecorder {
+		h := writeHeaders(cookie, csrf)
+		if sum != "" {
+			h["X-Chunk-SHA256"] = sum
+		}
+		return authedReq(t, srv, url, strings.NewReader(body), cookie, h)
+	}
+	meta := decodeJSON(t, post("/api/upload/init", fmt.Sprintf(`{"target":%q,"size":%d,"parts":true,"modified":5}`, target, len(data)), ""))
+	id := meta["upload_id"].(string)
+	if rec := post("/api/upload/chunk?index=0&id="+id, string(data), hex.EncodeToString(s[:])); rec.Code != http.StatusOK {
+		t.Fatalf("chunk = %d %s", rec.Code, rec.Body)
+	}
+	complete := func(list string) string {
+		return fmt.Sprintf(`{"upload_id":%q,"overwrite":true,"list_sha256":%q}`, id, list)
+	}
+	good := complete(hex.EncodeToString(list[:]))
+
+	// Several at once: one lands it, the others wait for its answer.
+	recs := make([]*httptest.ResponseRecorder, 6)
+	var wg sync.WaitGroup
+	for i := range recs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recs[i] = authedReq(t, srv, "/api/upload/complete", strings.NewReader(good), cookie, hd)
+		}()
+	}
+	wg.Wait()
+	first := decodeJSON(t, recs[0])
+	if first["landed"] != target || first["replaced"] != true || first["trash_session"] == "" {
+		t.Fatalf("first answer: %v", first)
+	}
+	for _, rec := range append(recs, post("/api/upload/complete", good, "")) {
+		if rec.Code != http.StatusOK || !reflect.DeepEqual(decodeJSON(t, rec), first) {
+			t.Errorf("asked again: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if got, _ := os.ReadFile(abs); !bytes.Equal(got, data) {
+		t.Fatalf("landed %q", got)
+	}
+	if des, _ := os.ReadDir(srv.trashDir); len(des) != 1 {
+		t.Errorf("%d entries in the trash, want the one replaced file", len(des))
+	}
+
+	if rec := post("/api/upload/complete", complete(strings.Repeat("0", 64)), ""); decodeJSON(t, rec)["code"] != "session_not_found" {
+		t.Errorf("other content: %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range []struct {
+		user string
+		at   time.Time
+		want bool
+	}{
+		{"someone-else", time.Now(), false},
+		{m2User, time.Now(), true},
+		{m2User, time.Now().Add(2 * finishedUploadTTL), false},
+	} {
+		u, release := srv.finished.begin(c.user, id, c.at)
+		if got := u.resp != nil; got != c.want {
+			t.Errorf("%s at %v: remembered = %v", c.user, c.at, got)
+		}
+		release()
+	}
+	if n := len(srv.finished.m); n != 0 {
+		t.Errorf("%d entries left", n)
 	}
 }
