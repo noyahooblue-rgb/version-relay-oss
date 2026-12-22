@@ -109,9 +109,13 @@ await run("conflict", async () => {
   await fc.setFiles(asFile(path.join(work, "root", v, "demo-app.zip"))); await u.getByText(/将被替换|确认是否替换/).first().waitFor();
   await shot(u, "upload-conflict", { marks: [btn(u, "开始替换上传"), btn(u, /不替换，跳过/)] });
 });
+await run("one-click", async () => {
+  await u.goto(url(NEW)); await btn(u, "完成并发布").click();
+  await shot(u, "one-click", { marks: [dlg(u).getByRole("button", { name: "完成并发布" })] });
+});
 await run("seal", async () => {
-  await u.goto(url(NEW)); await shot(u, "layer-unsealed", { marks: [u.getByText("总文件").first(), sealBtn(u)] });
-  await seal(u, NEW, "seal-confirm"); await u.goto(url(NEW)); await shot(u, "layer-sealed", { wait: 1500 });
+  await u.goto(url(NEW)); await shot(u, "layer-unsealed", { full: true, marks: [u.locator("main").getByText(/个文件/).first().locator("xpath=.."), sealBtn(u)] });
+  await seal(u, NEW, "seal-confirm"); await u.goto(url(NEW)); await shot(u, "layer-sealed", { wait: 1500, full: true });
 });
 await run("seal-old", async () => { await seal(u, OLD); });
 await run("seal-formal", async () => { await seal(u, FORMAL); });
@@ -123,7 +127,7 @@ await run("jfrog", async () => {
   await dlg(u).getByRole("button", { name: /确认上传|开始上传|^上传/ }).last().click();
   await u.waitForTimeout(1500); await shot(u, "jfrog-running");
   await dlg(u).getByText(/全部已|部分完成|完成/).first().waitFor({ timeout: 40000 }).catch(() => {});
-  await u.goto(url(FORMAL)); await u.waitForTimeout(1500); await shot(u, "jfrog-done", { marks: [u.locator("main").getByText("已上传", { exact: true }).first()] });
+  await u.goto(url(FORMAL)); await u.waitForTimeout(1500); await shot(u, "jfrog-done", { full: true, marks: [u.locator("main").getByText("已上传", { exact: true }).first()] });
 });
 await run("verify", async () => {
   await u.goto(url(NEW)); await btn(u, "更多操作").click(); await shot(u, "layer-more", { marks: [btn(u, "更多操作"), item(u, "校验完整性"), item(u, "历史封版记录")] });
@@ -135,7 +139,7 @@ await run("unseal", async () => {
 
 const a = await session("demoadmin");
 await run("clean-old", async () => {
-  await a.goto(url(FUNC)); await a.waitForTimeout(1200); await btn(a, "只保留最新功能版").click(); await shot(a, "clean-old", { wait: 1200, marks: [dlg(a).getByRole("heading").first(), dlg(a).getByRole("button", { name: /^清理/ }).last()] });
+  await a.goto(url(FUNC)); await a.waitForTimeout(1200); await btn(a, /清理 \d+ 个旧版/).click(); await shot(a, "clean-old", { wait: 1200, marks: [dlg(a).getByRole("heading").first(), dlg(a).getByRole("button", { name: /^清理/ }).last()] });
 });
 await run("delete", async () => {
   await a.goto(url(FUNC)); await a.waitForTimeout(1200);
@@ -170,7 +174,7 @@ await run("token", async () => {
 await run("audit", async () => { await a.goto(base + "/admin/audit"); await shot(a, "admin-audit", { wait: 1500, marks: [a.getByRole("button", { name: "查询", exact: true }).first()] }); });
 
 const g = await session(null);
-await run("anon-home", async () => { await g.goto(base + "/browse/"); await shot(g, "anon-home", { marks: [g.getByText("最新发布").first(), g.getByText("全部项目").first()] }); });
+await run("anon-home", async () => { await g.goto(base + "/browse/"); await shot(g, "anon-home", { marks: [g.getByText("全部项目").first(), g.getByText("最新发布").first()] }); });
 await run("anon-search", async () => {
   await g.locator("header input[type=search]").first().fill("B53"); await shot(g, "anon-search", { wait: 1200, marks: [g.locator("header input[type=search]").first()] });
 });
