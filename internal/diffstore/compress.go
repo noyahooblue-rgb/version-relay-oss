@@ -107,7 +107,10 @@ func writeFileAtomic(path string, data []byte, tmpSuffix string) (int64, error) 
 		_ = os.Remove(tmp)
 		return 0, err
 	}
-	if err := atomicfile.Replace(tmp, path); err != nil {
+	// No flush: a capture writes a file per SQL text and class, and a
+	// flush each time leaves the temp file around long enough for a
+	// killed service to strand it (diff-fsck then reports it).
+	if err := atomicfile.ReplaceNoSync(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return 0, err
 	}

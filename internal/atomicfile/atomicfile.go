@@ -65,6 +65,17 @@ func ReplaceNoSync(tmp, dst string) error {
 	return retry(func() error { return renameFn(tmp, dst) })
 }
 
+// ReadFile is os.ReadFile for a file that another goroutine may be
+// replacing: at the moment of the rename Windows refuses to open it
+// (sharing violation), which says nothing about the file.
+func ReadFile(path string) (data []byte, err error) {
+	err = retry(func() (rerr error) {
+		data, rerr = os.ReadFile(path)
+		return rerr
+	})
+	return data, err
+}
+
 func retry(f func() error) error {
 	err := f()
 	for i := 0; err != nil && transientFn(err) && i < len(retryDelays); i++ {
