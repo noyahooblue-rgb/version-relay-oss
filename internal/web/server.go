@@ -272,13 +272,6 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// on it; JFrog tasks mirror their non-terminal set into it.
 	ops := oplock.New(sealStore.LayerFrozen)
 	sealStore.SetOps(ops)
-	// §3 startup reconciliation: a layer left "sealing" by a crash
-	// reverts to unsealed (the seal is void).
-	if n, err := sealStore.ReconcileStartup(); err != nil {
-		return nil, fmt.Errorf("封版启动对账失败: %w", err)
-	} else if n > 0 {
-		fmt.Fprintf(os.Stderr, "封版启动对账：%d 个类型层的封版中状态已回退为未封版\n", n)
-	}
 	hashCache, err := hashcache.Open(filepath.Join(cfg.Storage.DataDir, "hashcache.db"))
 	if err != nil {
 		return nil, err
@@ -286,6 +279,13 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// rc5 §11.2: the seal reuses digests of files unchanged since they
 	// were hashed (upload, earlier seal) and files its own.
 	sealStore.SetHashCache(hashCache)
+	// §3 startup reconciliation: a layer left "sealing" by a crash
+	// reverts to unsealed (the seal is void).
+	if n, err := sealStore.ReconcileStartup(); err != nil {
+		return nil, fmt.Errorf("封版启动对账失败: %w", err)
+	} else if n > 0 {
+		fmt.Fprintf(os.Stderr, "封版启动对账：%d 个类型层的封版中状态已回退为未封版\n", n)
+	}
 	trashDir := filepath.Join(cfg.Storage.DataDir, "trash")
 	um, err := upload.New(cfg.Storage.TmpDir, trashDir,
 		st, sealStore, cfg.Seal.ManifestFileName)
@@ -530,6 +530,7 @@ func (s *Server) Close() {
 	<-s.searchDone
 	<-s.pendingDone
 	s.bgWG.Wait()
+	s.seals.Close()
 	s.flushRejectAgg()
 	s.jfrog.Close()
 	s.sessions.Flush()

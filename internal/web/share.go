@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"version-relay/internal/atomicfile"
 	"version-relay/internal/fsopen"
 	"version-relay/internal/users"
 )
@@ -79,7 +80,11 @@ func (s *Server) setShareQuota(bytesLimit int64) error {
 	s.shareQuotaBytes = bytesLimit
 	s.shareQuotaMu.Unlock()
 	b, _ := json.MarshalIndent(shareQuotaFile{QuotaBytes: bytesLimit}, "", "  ")
-	return os.WriteFile(s.shareQuotaPath(), b, 0o600)
+	tmp := s.shareQuotaPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return atomicfile.Replace(tmp, s.shareQuotaPath())
 }
 
 // isWinReservedDeviceName reports whether seg (or its stem before the first '.')

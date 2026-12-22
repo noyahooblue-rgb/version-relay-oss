@@ -24,6 +24,7 @@ import (
 // renameFn, sleepFn and transientFn are seams for tests.
 var (
 	renameFn    = os.Rename
+	syncFn      = syncFile
 	sleepFn     = time.Sleep
 	transientFn = isTransientRenameError
 )
@@ -40,15 +41,48 @@ var retryDelays = []time.Duration{
 	100 * time.Millisecond,
 }
 
-// Replace renames tmp over dst, retrying briefly while the failure
-// looks like a transient sharing/access lock (see
-// isTransientRenameError). Non-transient errors, and a transient
-// error that outlives the schedule, are returned as-is.
+// Replace flushes tmp to the disk and renames it over dst, retrying
+// briefly while a step fails with what looks like a transient
+// sharing/access lock (see isTransientRenameError). Non-transient
+// errors, and a transient error that outlives the schedule, are
+// returned as-is; dst is then untouched.
+//
+// The flush matters (audit A1, 2026-12): without it a power cut can
+// leave the new name in place while its contents were never written, a
+// state file full of zeros.
 func Replace(tmp, dst string) error {
-	err := renameFn(tmp, dst)
+	if err := retry(func() error { return syncFn(tmp) }); err != nil {
+		return err
+	}
+	return ReplaceNoSync(tmp, dst)
+}
+
+// ReplaceNoSync is Replace without the flush, for files that are
+// rebuilt or merely restart some work when they are lost (caches,
+// upload progress), where a flush per write would cost more than it
+// protects.
+func ReplaceNoSync(tmp, dst string) error {
+	return retry(func() error { return renameFn(tmp, dst) })
+}
+
+func retry(f func() error) error {
+	err := f()
 	for i := 0; err != nil && transientFn(err) && i < len(retryDelays); i++ {
 		sleepFn(retryDelays[i])
-		err = renameFn(tmp, dst)
+		err = f()
 	}
 	return err
+}
+
+// syncFile flushes a file's contents. Windows needs a writable handle.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	serr := f.Sync()
+	if err := f.Close(); serr == nil {
+		serr = err
+	}
+	return serr
 }

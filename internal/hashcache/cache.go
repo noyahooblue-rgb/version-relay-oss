@@ -259,7 +259,7 @@ func (c *Cache) compactLocked() {
 		os.Remove(tmp)
 		return
 	}
-	if err := atomicfile.Replace(tmp, c.path); err == nil {
+	if err := atomicfile.ReplaceNoSync(tmp, c.path); err == nil {
 		c.appends = 0
 	}
 }

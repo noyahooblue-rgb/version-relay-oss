@@ -393,7 +393,7 @@ func (m *Manager) saveDiskIndex(relPath string, idx *Index) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := atomicfile.Replace(tmp, dst); err != nil {
+	if err := atomicfile.ReplaceNoSync(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
