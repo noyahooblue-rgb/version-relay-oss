@@ -10,7 +10,7 @@ if [ -e "$work" ] && [ -n "$(ls -A "$work")" ]; then echo "工作目录不是空
 mkdir -p "$work"/{root,data,local}
 work="$(cd "$work" && pwd)"
 cd "$repo"
-CGO_ENABLED=0 go build -trimpath -o "$work/version-relay" .
+CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=${VERSION:-dev}" -o "$work/version-relay" .
 CGO_ENABLED=0 go build -o "$work/jfrog" ./internal/jfrog/testdata/jfrogstub
 python3 docs/manual/tools/seed.py "$work/root" "$work/local" "$work/jfrog-state.json"
 cat > "$work/vr.yaml" <<EOF

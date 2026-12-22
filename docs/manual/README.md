@@ -3,7 +3,7 @@
 正文在《使用手册.md》，截图由脚本在本机演示服务上自动生成，全部是虚构数据。界面改了文字或布局后，按下面重跑一遍，不要手工截图。
 
 ```sh
-docs/manual/tools/start.sh /tmp/vr-manual                          # 起演示服务（只监听本机，JFrog 用测试桩）
+VERSION=0.9.0-rc8 docs/manual/tools/start.sh /tmp/vr-manual  # 起演示服务（只监听本机，JFrog 用测试桩）
 node docs/manual/tools/shots.mjs /tmp/vr-manual /tmp/vr-manual-shots # 截图；有一步失败就非 0 退出
 node docs/manual/tools/build.mjs /tmp/vr-manual-shots /tmp/vr-manual-out # 生成单文件网页和 PDF
 kill "$(cat /tmp/vr-manual/pid)"
