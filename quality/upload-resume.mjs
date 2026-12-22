@@ -8,8 +8,9 @@ import { createHash, randomBytes } from "node:crypto";
 const base = process.env.BASE_URL || "http://127.0.0.1:18099";
 const enc = (rel) => rel.split("/").map(encodeURIComponent).join("/");
 const SEALED = "DEMO-PROJ/DEMO-BATCH2/正式版本";
-const OPEN = "DEMO-PROJ/DEMO-UPLOAD"; // 自己建的批次，没有封版
-const DIR = OPEN + "/正式版本/DEMO-G-APP_V01.1Y_B99." + String(Date.now() % 1e6);
+const RUN = String(Date.now() % 1e6);
+const OPEN = "DEMO-PROJ/DEMO-UPLOAD" + RUN; // 每次自己建一个没封版的批次，最后会真的封版
+const DIR = OPEN + "/正式版本/DEMO-G-APP_V01.1Y_B99." + RUN;
 const MB = 1024 * 1024;
 let failed = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) failed++; };
@@ -179,15 +180,44 @@ for (const n of all) await tick(n, false);
 check((await page.getAttribute("#btn-oneclick-publish", "aria-disabled")) === "true", "一个没勾时不能点");
 
 // 没封版时推整层，但只推确认框里列出的那些：确认期间别人新放进来的不会被带上。
+// 空文件夹和名字不合法的不能进名单：后端碰到一个就整个拒绝，层却已经封上了。
+const LAYER = OPEN + "/正式版本";
+const good = DIR.slice(LAYER.length + 1);
+const bad = [good + ".EMPTY", good + ".BAD(1)"];
+for (const n of bad) await api("/api/mkdir", { path: LAYER + "/" + n });
+await page.goto(base + "/browse/" + enc(LAYER + "/" + bad[1]));
+await page.setInputFiles("#file-input", { name: "x.bin", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
+await until("x.bin", /已完成/);
 sent = null;
-await page.goto(base + "/browse/" + enc(OPEN + "/正式版本"));
+await page.goto(base + "/browse/" + enc(LAYER));
 await page.waitForSelector("#btn-oneclick-publish:not([aria-disabled])");
-await page.waitForSelector("#jfrog-detail .vf-card");
-const cards = await page.$$eval("#jfrog-detail .vf-card", (l) => l.map((e) => e.dataset.folder));
+await page.waitForSelector(`#jfrog-detail .vf-card[data-folder="${bad[0]}"]`);
+await page.waitForTimeout(800);
 await page.click("#btn-oneclick-publish");
+const skip = await page.locator('[role="alertdialog"]').innerText();
+check(bad.every((n) => skip.includes(n)) && skip.includes("不上传"), "没封版时，确认框写明哪些不上传");
 await page.locator('[role="alertdialog"] button', { hasText: "完成并发布" }).click();
 await page.waitForTimeout(500);
-check(sent && cards.length > 0 && JSON.stringify([...(sent.folders || [])].sort()) === JSON.stringify(cards.sort()), "没封版时也带上确认过的名单：" + JSON.stringify(sent));
+const got = (sent && sent.folders) || [];
+check(got.includes(good) && !bad.some((n) => got.includes(n)), "没封版时也带上确认过的名单，不含空的和不合法的：" + JSON.stringify(sent));
+
+// 真发一次：有空文件夹的层能封版，也不会被整个拒绝。
+await page.unroute("**/api/publish/start");
+const real = await api("/api/publish/start", sent);
+let line = null;
+for (let i = 0; i < 40 && (!line || line.state === "publishing"); i++) {
+  await page.waitForTimeout(500);
+  line = (await api("/api/publish/status", { path: LAYER })).body.pipeline;
+}
+check(real.status === 200 && line && !/拒绝发起上传|不能上传/.test(JSON.stringify(line)), "真发布时没有因为空文件夹被整个拒绝：" + JSON.stringify(line && [line.state, line.reason]));
+
+// 只有空文件夹的层不能点。
+await api("/api/mkdir", { path: OPEN + "/功能版本" });
+await api("/api/mkdir", { path: OPEN + "/功能版本/" + good });
+await page.goto(base + "/browse/" + enc(OPEN + "/功能版本"));
+await page.waitForSelector("#jfrog-detail .vf-card");
+await page.waitForTimeout(800);
+check((await page.getAttribute("#btn-oneclick-publish", "aria-disabled")) === "true", "全是空文件夹时不能点");
 
 await browser.close();
 console.log(failed ? "UPLOAD FAIL：" + failed + " 处" : "UPLOAD PASS");

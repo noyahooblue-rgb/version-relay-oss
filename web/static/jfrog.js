@@ -494,6 +494,20 @@
       return !ps.dis && isPicked(fs, ps);
     }).map(function (fs) { return fs.name; });
   }
+  // What 「完成并发布」 sends for an unsealed layer. The server refuses
+  // the whole request for one folder it cannot upload, so those stay
+  // out: empty folders never enter the seal manifest, and the name
+  // rule is jfrog.JFrogForbiddenChars plus control/format characters.
+  function unsealedNames() {
+    var out = { names: [], skipped: [] };
+    liveRows(lastLatest).forEach(function (fs) {
+      var mf = manifestFolder(fs.name);
+      if (!mf || !mf.file_count) out.skipped.push(fs.name + "（空文件夹）");
+      else if (/[;%#{}()[\] \p{Cc}\p{Cf}\u2028\u2029]/u.test(fs.name)) out.skipped.push(fs.name + "（名字含 JFrog 不允许的字符）");
+      else out.names.push(fs.name);
+    });
+    return out;
+  }
   function renderSelBar(live) {
     if (!selBar) return;
     var html;
@@ -2363,14 +2377,18 @@
     var pollTimer = null;
     var shownState = "";
 
-    // 已封版时只推勾选的版本，一个没勾就不能点；没封版时封版后推整层。
+    // 已封版时只推勾选的版本，一个没勾就不能点；没封版时封版后推本层能上传的全部。
     function whyNot() {
       if (running) return "本层有上传任务在进行，结束后可用";
       var st = layerState();
       if (st === "sealed" && !pickedNames().length) return "没有勾选要上传的版本";
       if (st === "sealing") return "正在封版，完成后可用";
       if (st === "abnormal") return "封版异常，校验通过后可用";
-      if (st === "unsealed" && lastLatest && !liveRows(lastLatest).length) return "本层还没有版本";
+      if (st === "unsealed" && lastLatest) {
+        if (!liveRows(lastLatest).length) return "本层还没有版本";
+        if (!ls || !ls.folders) return "正在读取本层状态，请稍候";
+        if (!unsealedNames().names.length) return "本层没有能上传的版本：文件夹是空的，或名字含 JFrog 不允许的字符";
+      }
       return "";
     }
     C.syncOneClick = function () {
@@ -2446,13 +2464,14 @@
       var why = whyNot();
       if (why || !lastLatest) { say(why || "正在读取本层状态，请稍候", true); return; }
       var sealed = isSealed();
-      var names = sealed ? pickedNames() : liveRows(lastLatest).map(function (fs) { return fs.name; });
+      var pick = sealed ? { names: pickedNames(), skipped: [] } : unsealedNames();
+      var names = pick.names;
       C.confirm({
         title: "完成并发布？",
         lead: sealed ? "依次预检、上传到 JFrog、核对，中途不用再点。" : "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
-        sum: { num: String(names.length), text: "个版本会上传到 JFrog", note: sealed ? "只含勾选的版本" : "本层全部，含旧版本" },
+        sum: { num: String(names.length), text: "个版本会上传到 JFrog", note: sealed ? "只含勾选的版本" : pick.skipped.length ? "本层能上传的全部，含旧版本" : "本层全部，含旧版本" },
         more: { label: "查看版本名单", items: names.map(function (n) { return [n, ""]; }) },
-        cons: (sealed ? [] : ["封版后，本层内容不能再改。"]).concat(["上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"]),
+        cons: (sealed ? [] : ["封版后，本层内容不能再改。"]).concat(pick.skipped.length ? ["不上传：" + pick.skipped.join("、") + "。"] : [], ["上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"]),
         confirmText: "完成并发布"
       }).then(function (ok) { if (ok) startPublish(names); });
     });
