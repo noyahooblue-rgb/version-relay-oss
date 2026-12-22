@@ -57,15 +57,27 @@ export function liveCSRF(pageToken: string): string {
   return typeof t === "string" && t ? t : pageToken;
 }
 
+/**
+ * fetch rejects with a bare TypeError when the server cannot be
+ * reached; callers branch on codes, so it becomes code "network" here
+ * (the same code the XHR paths use).
+ */
+async function request(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { credentials: "same-origin", ...init });
+  } catch {
+    throw new ApiError("网络中断，连不上服务器", 0, "network");
+  }
+}
+
 export async function getJSON<T>(url: string): Promise<T> {
-  const r = await fetch(url, { method: "GET", credentials: "same-origin" });
+  const r = await request(url, { method: "GET" });
   return decode<T>(r, "加载失败");
 }
 
 export async function postJSON<T>(url: string, csrf: string, body: unknown = {}): Promise<T> {
-  const r = await fetch(url, {
+  const r = await request(url, {
     method: "POST",
-    credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": liveCSRF(csrf) },
     body: JSON.stringify(body),
   });
@@ -73,9 +85,8 @@ export async function postJSON<T>(url: string, csrf: string, body: unknown = {})
 }
 
 export async function postForm<T>(url: string, csrf: string, form: FormData): Promise<T> {
-  const r = await fetch(url, {
+  const r = await request(url, {
     method: "POST",
-    credentials: "same-origin",
     headers: { "X-CSRF-Token": liveCSRF(csrf) },
     body: form,
   });

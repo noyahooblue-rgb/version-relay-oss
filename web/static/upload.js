@@ -202,7 +202,7 @@
   drawer.querySelector("#ud-close").addEventListener("click", closeDrawer);
   drawer.querySelector("#ud-clear").addEventListener("click", function () {
     items = items.filter(function (it) {
-      var fin = isTerminal(it.state);
+      var fin = isTerminal(it.state) && !it.transfer; // a failed file that can go on is not finished
       if (fin && it.row) it.row.remove();
       return !fin;
     });
@@ -506,9 +506,10 @@
   }
   function removeItem(it) {
     if (it.state === "uploading") { cancelItem(it); return; }
-    if (it.state === "queued") {
-      // A queued item holds at most a declared file in its batch
-      // reservation (no upload session yet): drop just that file.
+    if (it.state === "queued" || it.transfer) {
+      // A failed item may still hold its session: abort it. A queued
+      // item holds at most a declared file in its batch reservation
+      // (no upload session yet): drop just that file.
       // Still waiting for the reservation answer: reserveFor drops
       // it as soon as the session id arrives.
       it.removed = true;
@@ -771,7 +772,11 @@
         onSession: function (id) { it.uploadId = id; },
         onProgress: function (p) { if (it.onProgress) it.onProgress(p); }
       });
+      if (it.resumeId) it.uploadId = it.resumeId;
     }
+    // Nothing starts while the queue is paused, so a transfer that
+    // failed while paused has to be let go on here.
+    if (it.transfer.paused) it.transfer.resume();
     it.onProgress = function (p) {
       reused = p.reused;
       if (p.phase !== "preparing") setProgress(it, xferFrac(p.done, p.total));
@@ -860,7 +865,7 @@
         if (err.handled) { it.transfer = null; return; }
         if (c === "target_exists" && !it.overwrite && it.uploadId) return askReplace();
         if (c === "sealed") { block(err.message); return; } // a seal won the race (R1)
-        if (it.resumeId && (c === "different_file" || c === "old_session" || c === "session_not_found")) {
+        if (it.resumeId && (c === "different_file" || c === "old_session" || c === "file_unreadable" || c === "session_not_found")) {
           // Nothing was sent and the record is untouched: back to the
           // unfinished list with the reason.
           unfMsg[it.resumeId] = c === "session_not_found"
@@ -871,6 +876,7 @@
           if (c === "session_not_found") C.toast(unfMsg[it.resumeId], { error: true });
           delete resuming[it.resumeId];
           it.uploadId = "";
+          it.transfer = null;
           items = items.filter(function (x) { return x !== it; });
           it.row.remove();
           return loadUnfinished();
@@ -879,7 +885,7 @@
         it.row.classList.add("is-failed");
         setCap(it, "danger", "失败");
         if (keepsSession(it, err)) {
-          setStage(it, "失败：" + (c === "network" ? "网络中断" : err.message) + "。已传的部分保留着，点「重试」接着传。");
+          setStage(it, "失败：" + (c === "network" ? "网络中断" : err.message) + "。已传的部分会保留一段时间（默认 10 分钟），点「重试」接着传。");
           return;
         }
         setStage(it, "失败：" + err.message);

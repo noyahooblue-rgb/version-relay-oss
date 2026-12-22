@@ -1438,6 +1438,11 @@
       major: +m[3], minor: m[4] ? +m[4] : -1
     };
   };
+  // 大卡上的版本号：大字是最后一段，前面的「B53.」用小字，免得 B43.02 和 B44.02 看着一样。
+  VR.bigBuild = function (p) {
+    var pre = p.num ? p.build.slice(0, p.build.length - p.num.length) : "";
+    return (pre ? "<small>" + VR.esc(pre) + "</small>" : "") + VR.esc(p.num);
+  };
   VR.verGroups = function (names) {
     var order = [], by = {};
     names.forEach(function (n) {
@@ -1465,7 +1470,7 @@
     VR.verGroups(Object.keys(cards)).forEach(function (g) {
       var top = cards[g.latest.name];
       top.querySelector(".pv-label").textContent = g.label;
-      top.querySelector(".pv-num").textContent = g.latest.num;
+      top.querySelector(".pv-num").innerHTML = VR.bigBuild(g.latest);
       box.appendChild(top);
       if (!g.older.length) return;
       var h = document.createElement("h3");

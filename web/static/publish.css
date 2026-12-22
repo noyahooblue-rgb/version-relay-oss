@@ -59,6 +59,7 @@
 .vf-card.is-latest .cap, .vf-card.is-latest .vf-diff-bar { background: color-mix(in srgb, var(--bg-page) 70%, transparent); }
 .is-latest .pv-label { font-size: var(--fs-17); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .is-latest .pv-num { display: block; font-size: var(--fs-num); line-height: 1.05; font-weight: var(--fw-semibold); letter-spacing: -.04em; margin: 6px 0 8px; }
+.is-latest .pv-num small { font-size: var(--fs-28); font-weight: var(--fw-semibold); letter-spacing: -.02em; color: var(--text-2); margin-right: 2px; }
 .is-latest .pv-num:empty { display: none; }
 .is-latest .pv-num:empty + h3 { font-size: var(--fs-22); font-weight: var(--fw-semibold); }
 .is-latest h3 { font-size: var(--fs-13); color: var(--text-1); }

@@ -111,6 +111,12 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" node quality/ui-consistency.mjs
+      # 上传断网、暂停、刷新后接着传，落盘内容逐个比对；「完成并发布」只推勾选的版本
+      - name: Upload resume
+        if: always()
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" node quality/upload-resume.mjs
       - name: rc5 batch 3 (reseal without changes, dropdowns)
         env:
           SMOKE_USER: smokeadmin

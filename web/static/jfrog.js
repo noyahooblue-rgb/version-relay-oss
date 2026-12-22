@@ -486,6 +486,14 @@
       prevPickable[fs.name] = now;
     });
   }
+  // The names ticked for upload: what 「完成并发布」 sends for a
+  // sealed layer.
+  function pickedNames() {
+    return liveRows(lastLatest).filter(function (fs) {
+      var ps = pickState(fs);
+      return !ps.dis && isPicked(fs, ps);
+    }).map(function (fs) { return fs.name; });
+  }
   function renderSelBar(live) {
     if (!selBar) return;
     var html;
@@ -504,6 +512,7 @@
         '<label class="check-label">' + C.check('id="sel-all"' + (can && n === can ? " checked" : "") + (can ? "" : " disabled")) + "全选可上传的</label>";
     }
     selBar.innerHTML = html;
+    if (C.syncOneClick) C.syncOneClick();
   }
   gridEl.addEventListener("change", function (e) {
     var cb = e.target;
@@ -946,7 +955,7 @@
       C.check('class="vf-pick" value="' + esc(fs.name) + '" aria-label="选择「' + esc(fs.name) + '」上传到 JFrog"' +
         (ps.dis ? " disabled" : "") + (picked ? " checked" : "")) + "</span>" +
       '<span class="pv-label">' + esc(g.latest ? g.label : "") + "</span>" + statusCap(fs, capText) + "</header>" +
-      '<div class="pv-id"><span class="pv-num" aria-hidden="true">' + esc(g.latest ? g.p.num : g.p.build) + "</span><h3>" + esc(fs.name) + "</h3>" +
+      '<div class="pv-id"><span class="pv-num" aria-hidden="true">' + (g.latest ? C.bigBuild(g.p) : esc(g.p.build)) + "</span><h3>" + esc(fs.name) + "</h3>" +
       (meta ? '<div class="meta">' + esc(meta) + "</div>" : "") + "</div>";
     if (fs.local_missing) {
       html += '<p class="why-off">' + ICON.warn + "<span>" + esc(ps.why || "本地文件夹缺失，与封版清单不一致") + "</span></p>";
@@ -2352,6 +2361,23 @@
     var pubHead = bar.firstChild;
     var cleanupBox = document.getElementById("vr-cleanup-box");
     var pollTimer = null;
+    var shownState = "";
+
+    // 已封版时只推勾选的版本，一个没勾就不能点；没封版时封版后推整层。
+    function whyNot() {
+      if (running) return "本层有上传任务在进行，结束后可用";
+      var st = layerState();
+      if (st === "sealed" && !pickedNames().length) return "没有勾选要上传的版本";
+      if (st === "sealing") return "正在封版，完成后可用";
+      if (st === "abnormal") return "封版异常，校验通过后可用";
+      if (st === "unsealed" && lastLatest && !liveRows(lastLatest).length) return "本层还没有版本";
+      return "";
+    }
+    C.syncOneClick = function () {
+      var why = whyNot();
+      if (why) btnPub.setAttribute("aria-disabled", "true"); else btnPub.removeAttribute("aria-disabled");
+      btnPub.setAttribute("data-tip", why || "封版、预检、上传到 JFrog、核对，一次做完");
+    };
 
     var stateLabels = {
       publishing: "发布中",
@@ -2365,6 +2391,10 @@
       pubHead.hidden = false;
       pill.setAttribute("data-state", p.state || "idle");
       pill.textContent = stateLabels[p.state] || "待发布";
+      // The run ended: the strip, cards and buttons still show the
+      // state before it.
+      if (shownState === "publishing" && p.state !== "publishing") refreshLayerPage();
+      shownState = p.state || "";
       msgEl.textContent = p.reason || (p.state === "published" ? "已完成封版、预检、上传与核对" : "");
       if (p.cleanup && p.cleanup.copy_text) {
         var hint = (p.recheck && p.recheck.hint) ? p.recheck.hint : "";
@@ -2413,17 +2443,23 @@
     }
 
     btnPub.addEventListener("click", function () {
+      var why = whyNot();
+      if (why || !lastLatest) { say(why || "正在读取本层状态，请稍候", true); return; }
+      var sealed = isSealed();
+      var names = sealed ? pickedNames() : liveRows(lastLatest).map(function (fs) { return fs.name; });
       C.confirm({
         title: "完成并发布？",
-        lead: "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
-        cons: ["封版后，本层内容不能再改。", "上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"],
+        lead: sealed ? "依次预检、上传到 JFrog、核对，中途不用再点。" : "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
+        sum: { num: String(names.length), text: "个版本会上传到 JFrog", note: sealed ? "只含勾选的版本" : "本层全部，含旧版本" },
+        more: { label: "查看版本名单", items: names.map(function (n) { return [n, ""]; }) },
+        cons: (sealed ? [] : ["封版后，本层内容不能再改。"]).concat(["上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"]),
         confirmText: "完成并发布"
-      }).then(function (ok) { if (ok) startPublish(); });
+      }).then(function (ok) { if (ok) startPublish(sealed ? names : null); });
     });
 
-    function startPublish() {
+    function startPublish(folders) {
       btnPub.disabled = true;
-      C.api("/api/publish/start", { path: layer }).then(function (d) {
+      C.api("/api/publish/start", folders ? { path: layer, folders: folders } : { path: layer }).then(function (d) {
         if (d && d.pipeline) renderPipeline(d.pipeline);
       }).catch(function (err) {
         pubHead.hidden = false;
@@ -2433,6 +2469,7 @@
       });
     }
 
+    C.syncOneClick();
     refreshStatus();
   })();
 })();
