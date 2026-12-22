@@ -36,21 +36,35 @@ func readAllAuditLogs(t *testing.T, dataDir string) string {
 	return sb.String()
 }
 
-// corruptSealsDir replaces the layer record files inside <data_dir>/seals with
-// invalid JSON so seal.Store.MarkAbnormal reliably returns an error on both
-// Linux and Windows.
-func corruptSealsDir(t *testing.T, dataDir string) {
+// blockSealRecordWrites replaces every layer record file (and its .json.bak
+// backup) inside <data_dir>/seals with a same-named directory, so
+// seal.Store.MarkAbnormal can neither read nor write the record and reliably
+// returns an error on both Linux and Windows. (Writing invalid JSON no
+// longer works: PR #48 recovers a damaged record from the backup.)
+func blockSealRecordWrites(t *testing.T, dataDir string) {
 	t.Helper()
 	sealsDir := filepath.Join(dataDir, "seals")
+	var targets []string
 	_ = filepath.WalkDir(sealsDir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".json") {
-			_ = os.WriteFile(p, []byte("{corrupt-layer-record"), 0o644)
+		if strings.HasSuffix(d.Name(), ".json") || strings.HasSuffix(d.Name(), ".json.bak") {
+			targets = append(targets, p)
 		}
 		return nil
 	})
+	if len(targets) == 0 {
+		t.Fatalf("no seal record files under %s to block", sealsDir)
+	}
+	for _, p := range targets {
+		if err := os.Remove(p); err != nil {
+			t.Fatalf("remove %s: %v", p, err)
+		}
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", p, err)
+		}
+	}
 }
 
 // TestDeleteVersionMarkAbnormalErrorAudited verifies b8w7qjwc #508 B3 (seal.go:1054):
@@ -106,7 +120,7 @@ func TestDeleteVersionMarkAbnormalErrorAudited(t *testing.T) {
 
 	origMove := moveIntoTrashSession
 	moveIntoTrashSession = func(trashDir, session, srcAbs, rel string) (string, error) {
-		corruptSealsDir(t, cfg.Storage.DataDir)
+		blockSealRecordWrites(t, cfg.Storage.DataDir)
 		return "", fmt.Errorf("simulated cross-volume fail: %w", upload.ErrMoveRollbackFailed)
 	}
 	defer func() { moveIntoTrashSession = origMove }()
@@ -153,7 +167,7 @@ func TestDeleteFSItemMarkAbnormalErrorAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a seal record file and unseal so layer is writable, then corrupt record during move.
+	// Create a seal record file and unseal so layer is writable, then block record writes during move.
 	if _, _, err := srv.seals.SealLayer(layerRel, "admin"); err != nil {
 		t.Fatalf("SealLayer: %v", err)
 	}
@@ -163,7 +177,7 @@ func TestDeleteFSItemMarkAbnormalErrorAudited(t *testing.T) {
 
 	origMove := moveIntoTrashSession
 	moveIntoTrashSession = func(trashDir, session, srcAbs, rel string) (string, error) {
-		corruptSealsDir(t, cfg.Storage.DataDir)
+		blockSealRecordWrites(t, cfg.Storage.DataDir)
 		return "", fmt.Errorf("simulated cross-volume fail: %w", upload.ErrMoveRollbackFailed)
 	}
 	defer func() { moveIntoTrashSession = origMove }()
