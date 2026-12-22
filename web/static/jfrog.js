@@ -1731,6 +1731,7 @@
           return;
         }
         renderPlan(plan);
+        recordBlocked(plan);
       }).catch(function (e) {
         if (mine !== planSeq || sheetMode !== "plan") return;
         if (sessionExpired(e)) return;
@@ -1742,6 +1743,23 @@
       });
     }
     return ask();
+  }
+
+  // The plan's verdicts live only in the sheet. A folder found
+  // blocked there whose card does not say so yet is rechecked (read
+  // only on JFrog, recorded here), so that its card carries the
+  // details and the path to clean after the sheet is closed.
+  function recordBlocked(plan) {
+    var rows = {};
+    liveRows(lastLatest).forEach(function (fs) { rows[fs.name] = fs; });
+    var names = (plan.folders || []).filter(function (f) {
+      var fs = rows[f.name];
+      return f.precheck === "blocked" && fs && statusKey(fs) !== "blocked" && !fs.blocked;
+    }).map(function (f) { return f.name; });
+    if (!names.length) return;
+    names.reduce(function (chain, name) {
+      return chain.then(function () { return recheckOne(name).catch(function () {}); });
+    }, Promise.resolve()).then(function () { return loadLatest(); });
   }
 
   function planRowState(f) {
@@ -2398,7 +2416,7 @@
       C.confirm({
         title: "完成并发布？",
         lead: "依次封版、预检、上传到 JFrog、核对，中途不用再点。",
-        cons: ["封版后，本层内容不能再改。", "上传到 JFrog 的版本永久保留，本平台不能删除。"],
+        cons: ["封版后，本层内容不能再改。", "上传到 JFrog 的内容永久保留，本站不会删除 JFrog 上的文件。"],
         confirmText: "完成并发布"
       }).then(function (ok) { if (ok) startPublish(); });
     });

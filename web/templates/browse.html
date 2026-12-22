@@ -405,7 +405,7 @@
   <section class="{{if and (ge .Depth 4) (not $layerPage)}}card vf-main{{else}}section{{end}}">
     {{if and (ge .Depth 4) (not $layerPage)}}
     <header class="vf-head-bar section-head">
-      <h2 class="vf-head-title">目录内容（{{len .Entries}} 项）</h2>
+      <h2 class="vf-head-title">目录内容（<span data-count-of="#entries .frow[data-name]">{{len .Entries}}</span> 项）</h2>
       <label class="field vf-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索">
         <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
         <input type="search" id="entry-filter" class="sans" placeholder="筛选本页" aria-label="筛选本页">
@@ -414,7 +414,7 @@
     <div id="br-newdir-slot" hidden></div>
     {{else}}
     <div class="section-head">
-      <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件（<span data-count-of="#entries .frow[data-name]">0</span> 个）{{else if .Path}}文件（{{len .Entries}} 项）{{else}}全部项目{{end}}</h2>
+      <h2>{{if lt .Depth 3}}本目录文件{{else if $layerPage}}散落文件（<span data-count-of="#entries .frow[data-name]">0</span> 个）{{else if .Path}}文件（<span data-count-of="#entries .frow[data-name]">{{len .Entries}}</span> 项）{{else}}全部项目{{end}}</h2>
       {{if $layerPage}}<span class="muted">本层根目录下的散落文件会进封版清单并冻结，但不会上传到 JFrog</span>{{end}}
       {{if ge .Depth 3}}<span class="grow"></span>
       <label class="field vf-filter-field" data-tip="只筛选下面这张列表；查全部版本、文件、类名请用顶栏搜索"><svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><input type="search" id="entry-filter" class="sans" placeholder="筛选本页" aria-label="筛选本页"></label>{{end}}
@@ -494,7 +494,7 @@
 {{if .PkgBrowseEnabled}}<script>window.__VR_PKG__ = { enabled: true };</script>{{end}}
 <script src="/static/app.js"></script>
 {{if .LoggedIn}}
-<script src="/static/sha256.js"></script>
+<script src="/static/dist/transfer.js"></script>
 <script src="/static/upload.js"></script>
 <script src="/static/dist/browse.js"></script>
 {{else if lt .Depth 3}}

@@ -18,6 +18,8 @@ const pages = {
   diff: "web/src/diff/main.tsx",
   // Background thread of the upload (web/src/lib/transfer/pool.ts).
   "transfer-worker": "web/src/lib/transfer/worker.ts",
+  // The upload itself, for web/static/upload.js.
+  transfer: "web/src/lib/transfer/page.ts",
 };
 const check = process.argv.includes("--check");
 let stale = [];
