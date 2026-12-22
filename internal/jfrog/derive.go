@@ -626,6 +626,13 @@ func deriveOne(name, target, digest, layerState string, h folderHistory, rc *rec
 		}
 		return fs
 	}
+	// Row 3b: nothing was sent for this target and content yet, but the
+	// recheck found other files there: blocked, with its list.
+	if rc != nil && !rc.Passed && rc.Target == target && rc.Digest == digest {
+		fs.Status = StatusBlocked
+		fs.Blocked = blockedInfoFromRecheck(rc)
+		return fs
+	}
 	// Row 4: success at the current target under an older digest.
 	if h.successHere != nil {
 		fs.Status = StatusStale
