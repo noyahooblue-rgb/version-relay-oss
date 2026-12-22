@@ -60,6 +60,10 @@ type Config struct {
 		// it is ignored; a non-empty value only logs one notice.
 		IPWhitelist        []string `yaml:"ip_whitelist"`
 		SessionExpireHours int      `yaml:"session_expire_hours"`
+		// ReuseContent lets the browser leave out bytes that already
+		// lie in an earlier build of the same package here (default
+		// on; the result is verified either way).
+		ReuseContent *bool `yaml:"reuse_content"`
 	} `yaml:"upload"`
 	Seal struct {
 		ManifestFileName string `yaml:"manifest_file_name"`

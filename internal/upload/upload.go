@@ -120,6 +120,10 @@ type Meta struct {
 	// release its reservation and temp file, never convert into an
 	// overwrite of the winner's file.
 	ExistedAtInit bool `json:"existed_at_init,omitempty"`
+	// Parts sessions only (parts.go; SHA256 is ""): the browser's
+	// time stamp of the file and the digest of every received chunk.
+	Modified int64  `json:"modified,omitempty"`
+	Sums     string `json:"sums,omitempty"`
 }
 
 // Received counts completed chunks.
@@ -153,6 +157,7 @@ type session struct {
 	mu     sync.Mutex
 	file   *os.File
 	stream *streamHash // nil after a restart: Complete reads again
+	known  *known      // reusable content, see Known
 }
 
 // publish makes the current meta visible to snapshot. Caller holds mu
@@ -401,15 +406,19 @@ func versionKey(dirRel string) string {
 
 // Init opens (or resumes) an upload session.
 func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string, chunkSize int64, spaceID string) (*Meta, error) {
-	if size < 0 {
-		return nil, fmt.Errorf("%w: 文件大小不能为负", store.ErrInvalid)
-	}
 	sha256Hex = strings.ToLower(strings.TrimSpace(sha256Hex))
 	if len(sha256Hex) != 64 {
 		return nil, fmt.Errorf("%w: SHA256 声明值必须是 64 位十六进制", store.ErrInvalid)
 	}
 	if _, err := hex.DecodeString(sha256Hex); err != nil {
 		return nil, fmt.Errorf("%w: SHA256 声明值必须是 64 位十六进制", store.ErrInvalid)
+	}
+	return m.open(username, targetRel, size, sha256Hex, 0, chunkSize, spaceID)
+}
+
+func (m *Manager) open(username, targetRel string, size int64, sha256Hex string, modified, chunkSize int64, spaceID string) (*Meta, error) {
+	if size < 0 {
+		return nil, fmt.Errorf("%w: 文件大小不能为负", store.ErrInvalid)
 	}
 	segs, err := store.SplitRel(targetRel)
 	if err != nil {
@@ -434,7 +443,7 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 	for _, sess := range m.sessions {
 		sm := sess.snapshot()
 		if sm.Username == username && sm.TargetRel == targetRel &&
-			sm.Size == size && sm.SHA256 == sha256Hex && sm.State == "active" &&
+			sm.Size == size && sm.SHA256 == sha256Hex && sm.Modified == modified && sm.State == "active" &&
 			sm.SpaceID == spaceID {
 			cp := sm
 			m.mu.Unlock()
@@ -487,7 +496,7 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 		Size: size, SHA256: sha256Hex, ChunkSize: chunkSize,
 		TotalChunks: total, Bitmap: strings.Repeat("0", total),
 		State: "active", CreatedAt: time.Now(), LastActive: time.Now(),
-		SpaceID: spaceID, ExistedAtInit: existedAtInit,
+		SpaceID: spaceID, ExistedAtInit: existedAtInit, Modified: modified,
 	}}
 	f, err := os.OpenFile(m.partPath(id), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
@@ -520,13 +529,16 @@ func (m *Manager) Init(username, targetRel string, size int64, sha256Hex string,
 // an implicit §14.3 reservation on a session-less retry
 // instead of holding the same bytes twice (rc3).
 func (m *Manager) FindResumable(username, targetRel string, size int64, sha256Hex string) (spaceID string, ok bool) {
-	sha256Hex = strings.ToLower(strings.TrimSpace(sha256Hex))
+	return m.findResumable(username, targetRel, size, strings.ToLower(strings.TrimSpace(sha256Hex)), 0)
+}
+
+func (m *Manager) findResumable(username, targetRel string, size int64, sha256Hex string, modified int64) (spaceID string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, sess := range m.sessions {
 		sm := sess.snapshot()
 		if sm.Username == username && sm.TargetRel == targetRel &&
-			sm.Size == size && sm.SHA256 == sha256Hex && sm.State == "active" {
+			sm.Size == size && sm.SHA256 == sha256Hex && sm.Modified == modified && sm.State == "active" {
 			return sm.SpaceID, true
 		}
 	}
@@ -552,6 +564,13 @@ func (m *Manager) Chunk(id, username string, index int, data []byte) (*Meta, err
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.meta.SHA256 == "" {
+		return nil, fmt.Errorf("%w: 这个上传会话的分块必须带校验值", store.ErrInvalid)
+	}
+	return m.storeChunkLocked(sess, index, data, "")
+}
+
+func (m *Manager) storeChunkLocked(sess *session, index int, data []byte, sum string) (*Meta, error) {
 	meta := &sess.meta
 	if meta.State != "active" {
 		return nil, fmt.Errorf("%w: 会话状态为 %s，不能继续上传", ErrConflict, meta.State)
@@ -577,6 +596,9 @@ func (m *Manager) Chunk(id, username string, index int, data []byte) (*Meta, err
 	b := []byte(meta.Bitmap)
 	b[index] = '1'
 	meta.Bitmap = string(b)
+	if sum != "" {
+		meta.setSum(index, sum)
+	}
 	meta.LastActive = time.Now()
 	if err := m.saveMetaLocked(sess); err != nil {
 		return nil, err
@@ -604,7 +626,7 @@ type ReplaceInfo struct {
 
 // Complete lands a fully received session (see completeWithInfo).
 func (m *Manager) Complete(id, username string, overwrite bool) (string, error) {
-	landed, _, err := m.completeWithInfo(id, username, overwrite)
+	landed, _, err := m.completeWithInfo(id, username, "", overwrite)
 	return landed, err
 }
 
@@ -612,10 +634,16 @@ func (m *Manager) Complete(id, username string, overwrite bool) (string, error) 
 // for overwrite landings (nil *ReplaceInfo when nothing was
 // replaced).
 func (m *Manager) CompleteWithInfo(id, username string, overwrite bool) (string, *ReplaceInfo, error) {
-	return m.completeWithInfo(id, username, overwrite)
+	return m.completeWithInfo(id, username, "", overwrite)
 }
 
-func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string, *ReplaceInfo, error) {
+// CompleteParts lands a parts session; listSum is the digest of the
+// ordered chunk digests.
+func (m *Manager) CompleteParts(id, username, listSum string, overwrite bool) (string, *ReplaceInfo, error) {
+	return m.completeWithInfo(id, username, listSum, overwrite)
+}
+
+func (m *Manager) completeWithInfo(id, username, listSum string, overwrite bool) (string, *ReplaceInfo, error) {
 	var rep *ReplaceInfo
 	sess, err := m.get(id, username)
 	if err != nil {
@@ -643,15 +671,24 @@ func (m *Manager) completeWithInfo(id, username string, overwrite bool) (string,
 	// rc5 §11.1: chunks that all came in order were hashed while
 	// they were written; otherwise read the file once more.
 	dg, streamed := sess.stream.result(meta.TotalChunks)
-	if !streamed {
+	parts := meta.SHA256 == ""
+	if parts && listSum != meta.listSum() {
+		// Not the file the received chunks came from. Nothing is lost:
+		// the browser compares the chunk list and sends what differs.
+		return "", nil, ErrHashMismatch
+	}
+	if !streamed && parts {
+		if dg, err = m.verifyParts(sess); err != nil {
+			return "", nil, err
+		}
+	} else if !streamed {
 		sum, err := rereadHash(m.partPath(meta.ID))
 		if err != nil {
 			return "", nil, fmt.Errorf("计算临时文件哈希失败: %w", err)
 		}
 		dg = Digests{SHA256: sum}
 	}
-	sum := dg.SHA256
-	if sum != meta.SHA256 {
+	if !parts && dg.SHA256 != meta.SHA256 {
 		meta.State = "hash_mismatch"
 		meta.LastActive = time.Now()
 		_ = m.saveMetaLocked(sess)

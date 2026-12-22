@@ -6,6 +6,8 @@ package web
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"version-relay/internal/space"
 	"version-relay/internal/store"
 	"version-relay/internal/upload"
+	"version-relay/internal/zipseg"
 )
 
 // writeJSONError answers a JSON error in the unified envelope
@@ -51,9 +54,9 @@ func uploadErrorStatus(err error) int {
 	case errors.Is(err, upload.ErrSealed):
 		return http.StatusForbidden
 	case errors.Is(err, upload.ErrTargetExists), errors.Is(err, upload.ErrConflict),
-		errors.Is(err, upload.ErrIncomplete):
+		errors.Is(err, upload.ErrIncomplete), errors.Is(err, upload.ErrReuse):
 		return http.StatusConflict // 409
-	case errors.Is(err, upload.ErrHashMismatch):
+	case errors.Is(err, upload.ErrHashMismatch), errors.Is(err, upload.ErrChunkDigest):
 		return http.StatusUnprocessableEntity // 422
 	case errors.Is(err, store.ErrInvalid):
 		return http.StatusBadRequest
@@ -78,6 +81,10 @@ func uploadErrorCode(err error) string {
 		return "target_exists"
 	case errors.Is(err, upload.ErrHashMismatch):
 		return "hash_mismatch"
+	case errors.Is(err, upload.ErrChunkDigest):
+		return "chunk_mismatch"
+	case errors.Is(err, upload.ErrReuse):
+		return "reuse_unavailable"
 	default:
 		return codeForStatus(uploadErrorStatus(err))
 	}
@@ -107,6 +114,10 @@ type uploadInitReq struct {
 	Target string `json:"target"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Parts opens a session without a declared hash: every chunk
+	// carries its own digest instead (internal/upload/parts.go).
+	Parts    bool  `json:"parts"`
+	Modified int64 `json:"modified"`
 	// SpaceSession optionally links the upload to its §14.3
 	// storage reservation (opened via /api/space/reserve).
 	SpaceSession string `json:"space_session"`
@@ -210,6 +221,9 @@ func (s *Server) handleUploadInit(w http.ResponseWriter, r *http.Request) {
 		// was already reaped gets a fresh hold and a fresh
 		// upload session, exactly like an expired explicit one.
 		prevID, resumable := s.uploads.FindResumable(ac.User, req.Target, req.Size, req.SHA256)
+		if req.Parts {
+			prevID, resumable = s.uploads.FindResumableParts(ac.User, req.Target, req.Size, req.Modified)
+		}
 		switch {
 		case resumable && prevID != "" && s.space.IsImplicit(prevID):
 			spaceID = prevID
@@ -229,8 +243,14 @@ func (s *Server) handleUploadInit(w http.ResponseWriter, r *http.Request) {
 			spaceID, implicit = res.ID, true
 		}
 	}
-	meta, err := s.uploads.Init(ac.User, req.Target, req.Size, req.SHA256,
-		int64(s.cfg.Upload.ChunkSizeMB)<<20, spaceID)
+	chunkSize := int64(s.cfg.Upload.ChunkSizeMB) << 20
+	var meta *upload.Meta
+	var err error
+	if req.Parts {
+		meta, err = s.uploads.InitParts(ac.User, req.Target, req.Size, req.Modified, chunkSize, spaceID)
+	} else {
+		meta, err = s.uploads.Init(ac.User, req.Target, req.Size, req.SHA256, chunkSize, spaceID)
+	}
 	if err != nil {
 		// An implicit session is invisible to the client, so it
 		// can never be retried or settled by it: release the file
@@ -247,7 +267,7 @@ func (s *Server) handleUploadInit(w http.ResponseWriter, r *http.Request) {
 	// (§14.3 renewal-by-any-progress): stamp the reservation.
 	s.space.Touch(spaceID)
 	s.auditOp(ac.User, clientIP(r), "上传初始化", req.Target, "成功")
-	writeJSON(w, http.StatusOK, metaJSON(meta))
+	writeJSON(w, http.StatusOK, s.metaWithSums(meta))
 }
 
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
@@ -263,12 +283,26 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	// Read at most one chunk plus a byte: the manager rejects wrong sizes.
 	chunkSize := int64(s.cfg.Upload.ChunkSizeMB) << 20
-	data, err := io.ReadAll(io.LimitReader(r.Body, chunkSize+1))
+	sum := r.Header.Get("X-Chunk-SHA256")
+	refs := 0
+	if v := r.URL.Query().Get("refs"); v != "" {
+		refs, err = strconv.Atoi(v)
+		if err != nil || refs < 0 || int64(refs) > chunkSize/zipseg.MinSize+2 {
+			writeJSONError(w, http.StatusBadRequest, "分块引用数量不合法")
+			return
+		}
+	}
+	data, err := readChunk(r, chunkSize+int64(refs)*upload.RefSize+1)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "读取分块数据失败")
 		return
 	}
-	meta, err := s.uploads.Chunk(id, ac.User, index, data)
+	var meta *upload.Meta
+	if sum != "" {
+		meta, err = s.uploads.ChunkParts(id, ac.User, index, data, refs, sum)
+	} else {
+		meta, err = s.uploads.Chunk(id, ac.User, index, data)
+	}
 	if err != nil {
 		s.writeUploadErr(w, r, ac.User, "上传分块", err)
 		return
@@ -278,6 +312,66 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		s.space.Touch(meta.SpaceID)
 	}
 	writeJSON(w, http.StatusOK, metaJSON(meta))
+}
+
+// readChunk reads a chunk body of at most limit bytes into a buffer of
+// the announced size (io.ReadAll would grow and copy it several times).
+func readChunk(r *http.Request, limit int64) ([]byte, error) {
+	if n := r.ContentLength; n >= 0 && n < limit {
+		data := make([]byte, n)
+		_, err := io.ReadFull(r.Body, data)
+		return data, err
+	}
+	return io.ReadAll(io.LimitReader(r.Body, limit))
+}
+
+// metaWithSums is metaJSON plus what the browser needs to continue a
+// parts session: the digests of the chunks already here.
+func (s *Server) metaWithSums(m *upload.Meta) map[string]any {
+	out := metaJSON(m)
+	if m.SHA256 == "" {
+		out["parts"] = true
+		out["sums"] = m.Sums
+		out["reuse"] = s.cfg.Upload.ReuseContent == nil || *s.cfg.Upload.ReuseContent
+	}
+	return out
+}
+
+// handleUploadKnown answers which zip members of the file being
+// uploaded already lie here in earlier builds. The body is the list of
+// members, 12 bytes each: CRC-32, compressed and full size
+// (little-endian); the answer has one bit per member.
+func (s *Server) handleUploadKnown(w http.ResponseWriter, r *http.Request) {
+	ac, ok := s.guardWrite(w, r)
+	if !ok {
+		return
+	}
+	if v := s.cfg.Upload.ReuseContent; v != nil && !*v {
+		writeJSON(w, http.StatusOK, map[string]any{"have": ""})
+		return
+	}
+	body, err := readChunk(r, 12*400_000+1)
+	if err != nil || len(body)%12 != 0 {
+		writeJSONError(w, http.StatusBadRequest, "成员清单不合法")
+		return
+	}
+	keys := make([]zipseg.Key, len(body)/12)
+	for i := range keys {
+		b := body[12*i:]
+		keys[i] = zipseg.Key{CRC: binary.LittleEndian.Uint32(b), CSize: binary.LittleEndian.Uint32(b[4:]), USize: binary.LittleEndian.Uint32(b[8:])}
+	}
+	have, err := s.uploads.Known(r.URL.Query().Get("id"), ac.User, keys)
+	if err != nil {
+		s.writeUploadErr(w, r, ac.User, "上传复用查询", err)
+		return
+	}
+	bits := make([]byte, (len(have)+7)/8)
+	for i, h := range have {
+		if h {
+			bits[i/8] |= 1 << (i % 8)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"have": base64.StdEncoding.EncodeToString(bits)})
 }
 
 // registerReplaced lists an overwritten file's trash session like a
@@ -293,6 +387,9 @@ func (s *Server) registerReplaced(ac *authContext, ip, session, rel string) {
 type uploadIDReq struct {
 	UploadID  string `json:"upload_id"`
 	Overwrite bool   `json:"overwrite"`
+	// ListSHA256 completes a parts session: the SHA-256 of all chunk
+	// digests in order.
+	ListSHA256 string `json:"list_sha256"`
 }
 
 func (s *Server) decodeUploadID(w http.ResponseWriter, r *http.Request) (uploadIDReq, bool) {
@@ -318,7 +415,7 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 		s.writeUploadErr(w, r, ac.User, "上传状态查询", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, metaJSON(meta))
+	writeJSON(w, http.StatusOK, s.metaWithSums(meta))
 }
 
 func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +439,14 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	landed, repInfo, err := s.uploads.CompleteWithInfo(req.UploadID, ac.User, req.Overwrite)
+	var landed string
+	var repInfo *upload.ReplaceInfo
+	var err error
+	if req.ListSHA256 != "" {
+		landed, repInfo, err = s.uploads.CompleteParts(req.UploadID, ac.User, req.ListSHA256, req.Overwrite)
+	} else {
+		landed, repInfo, err = s.uploads.CompleteWithInfo(req.UploadID, ac.User, req.Overwrite)
+	}
 	if err != nil {
 		// Audit A2: the replacement failed and the old file could not
 		// be put back; it rests in the trash and must be listed there.

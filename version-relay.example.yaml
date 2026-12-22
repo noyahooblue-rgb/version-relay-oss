@@ -27,6 +27,7 @@ upload:
   chunk_size_mb: 8         # 分块大小（范围 1–64）
   # ip_whitelist 已废弃（账号 IP 限制已取消），旧配置里留着也会被忽略
   session_expire_hours: 24 # 上传会话无活动过期时间
+  reuse_content: true      # 新版 jar/war/zip 里和旧版相同的部分不再重传（整块仍做 SHA-256 校验）
 seal:
   manifest_file_name: "SHA256SUMS.txt"  # 封版清单文件名（Q6 定版：可配置）
   read_limit_mb_s: 0       # 封版哈希读取限速 MB/s（0.8.0 §15 干扰防护）：0 = 不限速；仅当压测判据超标时开启（建议 60）
