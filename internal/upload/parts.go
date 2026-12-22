@@ -92,11 +92,13 @@ func (m *Manager) verifyParts(sess *session) (Digests, error) {
 	bits, bad := []byte(meta.Bitmap), 0
 	for i := range meta.TotalChunks {
 		b := buf[:meta.chunkLen(i)]
-		if _, err := io.ReadFull(f, b); err != nil {
+		_, err := io.ReadFull(f, b)
+		short := err == io.EOF || err == io.ErrUnexpectedEOF // the power loss cut the file
+		if err != nil && !short {
 			return Digests{}, err
 		}
 		sum := sha256.Sum256(b)
-		if hex.EncodeToString(sum[:]) != meta.Sums[64*i:64*(i+1)] {
+		if short || hex.EncodeToString(sum[:]) != meta.Sums[64*i:64*(i+1)] {
 			bits[i] = '0'
 			bad++
 			continue

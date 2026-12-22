@@ -171,8 +171,12 @@ func (s *Store) recoverRecord(rel string) *LayerRecord {
 		return rec
 	}
 	if data != nil {
-		dst := s.recordPath(rel) + damagedSuffix + time.Now().Format("20060102-150405")
-		_ = os.WriteFile(dst, data, 0o600)
+		// Named by content: while the save below keeps failing, every
+		// read comes through here with the same bytes.
+		dst := s.recordPath(rel) + damagedSuffix + sha256Hex(string(data))[:16]
+		if _, err := os.Stat(dst); os.IsNotExist(err) {
+			_ = os.WriteFile(dst, data, 0o600)
+		}
 	}
 	if err := s.saveLayerRecord(rec); err != nil {
 		return rec // still answers "locked"; the next read tries again
@@ -408,8 +412,9 @@ func (r *LayerRecord) fill(tree *layerTree) {
 
 // reconcileRecords is the startup half: every type layer's record is
 // read once (which freezes and starts recovering a damaged one), an
-// interrupted recovery is taken up again, and records written by an
-// older version get their backup.
+// interrupted recovery is taken up again, and a backup that is missing
+// or differs from the whole record (written by an older version, or
+// power lost between the two writes) is written again.
 func (s *Store) reconcileRecords() {
 	for _, rel := range s.layersOnDisk("") {
 		rec, err := s.loadLayerRecord(rel)
@@ -420,13 +425,28 @@ func (s *Store) reconcileRecords() {
 			s.startRecovery(rel)
 			continue
 		}
-		if _, err := os.Stat(s.backupPath(rel)); os.IsNotExist(err) && rec.AbnormalReason != reasonLostRecord {
-			if data, err := encodeRecord(rec); err == nil {
-				s.mu.Lock()
-				_ = writeFlushed(s.backupPath(rel), data)
-				s.mu.Unlock()
-			}
-		}
+		s.syncBackup(rel)
+	}
+}
+
+// syncBackup makes the backup follow the record file, if that is whole.
+func (s *Store) syncBackup(rel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readRecordRetry(s.recordPath(rel))
+	if err != nil {
+		return
+	}
+	rec, err := decodeRecord(raw)
+	if err != nil || rec.Format != manifestFmtV2 || rec.Rel != rel {
+		return
+	}
+	data, err := encodeRecord(rec)
+	if err != nil {
+		return
+	}
+	if have, err := os.ReadFile(s.backupPath(rel)); err != nil || !bytes.Equal(have, data) {
+		_ = writeFlushed(s.backupPath(rel), data)
 	}
 }
 

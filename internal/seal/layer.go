@@ -428,10 +428,19 @@ func (s *Store) saveLayerRecord(rec *LayerRecord) error {
 	}
 	// Backup first: at any moment one of the two files is whole, and
 	// the backup is never the older one (recover.go).
-	if err := writeFlushed(s.backupPath(rec.Rel), data); err != nil {
+	backup := s.backupPath(rec.Rel)
+	before, beforeErr := os.ReadFile(backup)
+	if err := writeFlushed(backup, data); err != nil {
 		return fmt.Errorf("写封版状态备份失败: %w", err)
 	}
 	if err := writeFlushed(s.recordPath(rec.Rel), data); err != nil {
+		// The change did not happen, so the backup must not claim it.
+		// If this fails too, the next start corrects the backup.
+		if beforeErr == nil {
+			_ = writeFlushed(backup, before)
+		} else if os.IsNotExist(beforeErr) {
+			_ = os.Remove(backup)
+		}
 		return fmt.Errorf("写封版状态失败: %w", err)
 	}
 	return nil

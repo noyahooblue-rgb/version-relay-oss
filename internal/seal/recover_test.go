@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"version-relay/internal/users"
 )
@@ -222,6 +223,86 @@ func TestAuditA1StaleBackup(t *testing.T) {
 		}
 		assertSameSeal(t, ss, want)
 	}
+}
+
+// blockWrite makes every write of path fail (its temp name is taken by
+// a directory that is not empty) until the returned func is called.
+func blockWrite(t *testing.T, path string) func() {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(path+".tmp", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(path + ".tmp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAuditA1FailedSaveKeepsBackup: an unseal that could not be stored
+// is refused, so the backup must not say the window is open.
+func TestAuditA1FailedSaveKeepsBackup(t *testing.T) {
+	ss, _, want := sealedStore(t)
+	unblock := blockWrite(t, ss.recordPath(testLayer))
+	if err := ss.UnsealLayerMode(testLayer, sysAdmin, UnsealAppend, ""); err == nil {
+		t.Fatal("unseal reported success without a stored record")
+	}
+	unblock()
+	damage(t, ss.recordPath(testLayer), damages["zeroed"])
+	if !ss.LayerFrozen(testLayer) {
+		t.Fatal("the refused unseal opened the layer")
+	}
+	assertSameSeal(t, ss, want)
+}
+
+// TestAuditA1BackupAheadAtStart: power lost between the two writes. The
+// record is whole, so the start makes the backup follow it.
+func TestAuditA1BackupAheadAtStart(t *testing.T) {
+	ss, _, want := sealedStore(t)
+	sealed, _ := os.ReadFile(ss.recordPath(testLayer))
+	if err := ss.UnsealLayerMode(testLayer, sysAdmin, UnsealAppend, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ss.recordPath(testLayer), sealed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.ReconcileStartup(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(ss.backupPath(testLayer)); !bytes.Equal(got, sealed) {
+		t.Fatal("the backup still differs from the record")
+	}
+	// The interrupted unseal never reached the history.
+	evs, _ := os.ReadFile(ss.historyPath(testLayer))
+	lines := bytes.SplitAfter(bytes.TrimSpace(evs), []byte("\n"))
+	if err := os.WriteFile(ss.historyPath(testLayer), bytes.Join(lines[:len(lines)-1], nil), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	damage(t, ss.recordPath(testLayer), damages["zeroed"])
+	if !ss.LayerFrozen(testLayer) {
+		t.Fatal("not frozen")
+	}
+	assertSameSeal(t, ss, want)
+}
+
+// TestAuditA1OneDamagedCopy: while the repaired record cannot be stored,
+// every read tries again; the damaged text is kept once.
+func TestAuditA1OneDamagedCopy(t *testing.T) {
+	ss, _, want := sealedStore(t)
+	damage(t, ss.recordPath(testLayer), damages["zeroed"])
+	unblock := blockWrite(t, ss.recordPath(testLayer))
+	for range 3 {
+		if !ss.LayerFrozen(testLayer) {
+			t.Fatal("not frozen")
+		}
+		time.Sleep(1100 * time.Millisecond) // the copies used to be named by the second
+	}
+	kept, _ := filepath.Glob(ss.recordPath(testLayer) + damagedSuffix + "*")
+	if len(kept) != 1 {
+		t.Errorf("%d copies of the same damaged record", len(kept))
+	}
+	unblock()
+	assertSameSeal(t, ss, want)
 }
 
 // TestAuditA1NotLost: layers that are open on purpose stay open.
