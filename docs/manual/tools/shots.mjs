@@ -65,13 +65,15 @@ const dlg = p => p.locator("dialog[open], [role=dialog]:visible, [role=alertdial
 const btn = (p, name) => p.getByRole("button", { name, exact: false }).first();
 const item = (p, name) => p.getByRole("menuitem", { name }).first();
 const sealBtn = p => p.locator("main").getByRole("button", { name: "封版", exact: true }).first();
+// 有版本要先清理远端时，主按钮叫「继续上传」。
+const PUSH = /上传到 JFrog|继续上传/;
 async function seal(p, layer, name) {
   await p.goto(url(layer));
   await sealBtn(p).click();
   const ok = dlg(p).getByRole("button", { name: "封版", exact: true });
   if (name) await shot(p, name, { marks: [ok] });
   await ok.click();
-  await p.getByRole("button", { name: /上传到 JFrog/ }).first().waitFor({ timeout: 30000 });
+  await p.getByRole("button", { name: PUSH }).first().waitFor({ timeout: 30000 });
   await p.waitForLoadState("networkidle");
 }
 
@@ -123,7 +125,7 @@ await run("seal-formal", async () => { await seal(u, FORMAL); });
 await run("seal-func", async () => { await seal(u, FUNC); });
 
 await run("jfrog", async () => {
-  await u.goto(url(FORMAL)); await btn(u, /上传到 JFrog/).click();
+  await u.goto(url(FORMAL)); await btn(u, PUSH).click();
   await u.waitForTimeout(2500); await shot(u, "jfrog-pick", { marks: [dlg(u).getByRole("checkbox").first(), dlg(u).getByText("需先清理远端", { exact: true }).first(), dlg(u).getByRole("button", { name: /确认上传|开始上传|^上传/ }).last()] });
   await dlg(u).getByRole("button", { name: /确认上传|开始上传|^上传/ }).last().click();
   await u.waitForTimeout(1500); await shot(u, "jfrog-running");
