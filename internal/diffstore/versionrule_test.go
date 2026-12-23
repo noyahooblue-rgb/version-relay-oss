@@ -100,3 +100,103 @@ func TestOldRuleInConfigStillLoads(t *testing.T) {
 		t.Fatalf("config = %+v", got)
 	}
 }
+
+// The browser's regexp engine backtracks: a repeated group that can be
+// split in several ways would freeze every page on a long name.
+func TestCheckVersionRuleRefusesSlowRepeats(t *testing.T) {
+	const tail = `_V(?P<ver>[0-9.]+)_B(?P<build>[0-9]+)$`
+	for _, app := range []string{`(?:[A-Za-z0-9]+[-_]?)+`, `(?:[a-z]+)*`, `(?:[a-z]+)+`, `(?:[a-z]*)*`, `(?:[a-z]*)+`, `(?:a|[ab])+`, `(?:-a?a?)+`, `(?:-(?:a|[ab]))+`, `(?:[a-z][a-z0-9]*)+`} {
+		if CheckVersionRule(`^(?P<app>`+app+`)`+tail) == nil {
+			t.Errorf("%s accepted", app)
+		}
+	}
+	for _, app := range []string{`[a-z]+(?:-[a-z0-9]+)*`, `(?:[a-z])+`, `(?:demo-)?[a-z]+`, `[a-z]+(?:[-_][a-z]{1,8}){0,3}`} {
+		if err := CheckVersionRule(`^(?P<app>` + app + `)` + tail); err != nil {
+			t.Errorf("%s: %v", app, err)
+		}
+	}
+	for _, p := range VersionRulePresets() {
+		if err := CheckVersionRule(p.Pattern); err != nil {
+			t.Errorf("%s: %v", p.ID, err)
+		}
+	}
+}
+
+// A snapshot taken while the rule changes is filed under the new rule.
+func TestSnapshotDuringRuleChange(t *testing.T) {
+	s, err := Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/a.txt", []byte("demo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testCaptureHook = func(string) {
+		testCaptureHook = nil
+		c := s.Config()
+		c.VersionPattern = VersionRulePresets()[3].Pattern
+		if err := s.SaveConfig(c); err != nil {
+			t.Error(err)
+		}
+		s.ApplyVersionRule()
+	}
+	defer func() { testCaptureHook = nil }()
+	snap, err := s.CaptureFolder("DEMO-PROJ/DEMO-BATCH/正式版本/demo-app-2.3.18", dir, "seal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Meta.Unrecognized || snap.Meta.App != "demo-app" || snap.Meta.ChainKey == "" {
+		t.Fatalf("filed under the old rule: %+v", snap.Meta)
+	}
+}
+
+// When a new rule merges two chains, the newer snapshot's manual baseline
+// stays and the other one is reported for the audit log.
+func TestMergedChainsKeepNewerBaseline(t *testing.T) {
+	const split = `^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-(?P<sub>[a-z]*)-(?P<build>[0-9]+)$`
+	const merged = `^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-[a-z]*(?P<sub>)-(?P<build>[0-9]+)$`
+	for i := 0; i < 8; i++ { // map order is random
+		s, err := Open(t.TempDir()+"/diff", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := s.Config()
+		c.VersionPattern = split
+		if err := s.SaveConfig(c); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(dir+"/a.txt", []byte("demo"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, name := range []string{"demo-1.2-east-5", "demo-1.2-west-6"} {
+			snap, err := s.CaptureFolder("DEMO-PROJ/DEMO-BATCH/正式版本/"+name, dir, "seal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			s.state.ChainBaselines[snap.Meta.ChainKey] = snap.Meta.ID
+			s.mu.Unlock()
+			ids = append(ids, snap.Meta.ID)
+		}
+		c.VersionPattern = merged
+		if err := s.SaveConfig(c); err != nil {
+			t.Fatal(err)
+		}
+		s.ApplyVersionRule()
+		s.mu.Lock()
+		var kept []string
+		for _, id := range s.state.ChainBaselines {
+			kept = append(kept, id)
+		}
+		s.mu.Unlock()
+		dropped := s.TakeDroppedBaselines()
+		s.Close()
+		if len(kept) != 1 || kept[0] != ids[1] || len(dropped) != 1 || dropped[0].BaselineID != ids[0] {
+			t.Fatalf("kept %v, dropped %+v, snapshots %v", kept, dropped, ids)
+		}
+	}
+}

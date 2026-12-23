@@ -11,6 +11,7 @@
     { "preset": "semver", "name": "demo-app-2.3.18", "product": "demo-app", "ver": "2.3", "sub": "", "build": "18" },
     { "preset": "semver", "name": "demo-app", "unrecognized": true },
     { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-(?P<sub>[a-z]*)-(?P<build>[0-9]+)$", "name": "demo-1.2-east-5", "product": "demo", "ver": "1.2", "sub": "east", "build": "5" },
-    { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9a-z.]+)(?P<sub>)-(?P<build>[0-9]+)$", "name": "demo-1.2a-5", "product": "demo", "ver": "1.2a", "sub": "", "build": "5" }
+    { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9a-z.]+)(?P<sub>)-(?P<build>[0-9]+)$", "name": "demo-1.2a-5", "product": "demo", "ver": "1.2a", "sub": "", "build": "5" },
+    { "pattern": "^(?P<app>[A-Za-z0-9-]+)_V(?P<ver>[0-9A-Za-z.]+)_B(?P<build>[0-9A-Za-z.]+)$", "name": "DEMO-G-APP_Vnext_Bfinal", "product": "DEMO-G-APP", "ver": "next", "sub": "T", "build": "final" }
   ]
 }

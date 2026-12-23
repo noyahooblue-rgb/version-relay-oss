@@ -694,6 +694,30 @@ jobs:
             if ((Get-SvcPid "VersionRelay") -ne $pid1) { throw "upgrading the second installation restarted the first one" }
             $pid2b = Get-SvcPid "VersionRelayDemo2"
             if (-not $pid2b -or $pid2b -eq $pid2) { throw "升级.bat did not restart the second service (pid '$pid2' -> '$pid2b')" }
+            # A second installation that still names the first one's service
+            # (left out, or written in a form the scripts cannot read) must
+            # be refused without touching either service.
+            Copy-Item "scripts\回退.bat" (Join-Path $app2 "回退.bat")
+            $goodCfg2 = Get-Content -Raw -Encoding utf8 $cfg2
+            $noInstance = ($goodCfg2 -split "`r?`n" | Select-Object -Skip 3) -join "`n"
+            function Assert-Refused($What, [scriptblock]$Run) {
+              $out = (& $Run) 2>&1
+              $code = $LASTEXITCODE
+              $out | ForEach-Object { Write-Host $_ }
+              if ($code -eq 0) { throw "$What was not refused" }
+              if (($out -join "`n") -notmatch "未做任何改动") { throw "$What failed for another reason" }
+              if ((Get-SvcPid "VersionRelay") -ne $pid1) { throw "$What touched the first installation" }
+              if ((Get-SvcPid "VersionRelayDemo2") -ne $pid2b) { throw "$What touched the second service" }
+            }
+            Set-Content -Path $cfg2 -Value $noInstance -Encoding utf8
+            Assert-Refused "uninstall-service with the first one's name" { & $exe2 uninstall-service }
+            Assert-Refused "install-service with the first one's name" { $pw | & $exe2 install-service -config $cfg2 -password-stdin }
+            Assert-Refused "升级.bat with the first one's name" { cmd.exe /c call "`"$app2\升级.bat`"" }
+            Assert-Refused "回退.bat with the first one's name" { "Y`r`n`r`n" | cmd.exe /c call "`"$app2\回退.bat`"" }
+            Set-Content -Path $cfg2 -Value ("instance: {service_name: VersionRelayDemo2}`n" + $noInstance) -Encoding utf8
+            Assert-Refused "升级.bat with a config form it cannot read" { cmd.exe /c call "`"$app2\升级.bat`"" }
+            Set-Content -Path $cfg2 -Value $goodCfg2 -Encoding utf8
+            Write-Host "service smoke: wrong service name refused, both services untouched"
             & $exe2 uninstall-service
             if ($LASTEXITCODE -ne 0) { throw "second uninstall-service exited $LASTEXITCODE" }
             if (Get-Service VersionRelayDemo2 -ErrorAction SilentlyContinue) { throw "second service still registered" }

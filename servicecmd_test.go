@@ -73,3 +73,31 @@ func TestServiceToRemoveNeverGuesses(t *testing.T) {
 		t.Fatalf("config with a storage root that is gone: %q, %v", n, err)
 	}
 }
+
+// A service registered by another installation is never stopped or deleted.
+func TestUninstallGate(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	exeA, exeB := filepath.Join(a, "version-relay.exe"), filepath.Join(b, "version-relay.exe")
+	for _, p := range []string{exeA, exeB} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := filepath.Join(a, "gone", "version-relay.exe")
+	line := func(exe string) string { return `"` + exe + `" serve -config "x y.yaml"` }
+	for _, c := range []struct {
+		what, cmdline, self string
+		named, ok           bool
+	}{
+		{"own", line(exeA), exeA, false, true},
+		{"own, unquoted", exeA + " serve", exeA, false, true},
+		{"other installation", line(exeA), exeB, false, false},
+		{"other installation, named", line(exeA), exeB, true, false},
+		{"program gone", line(gone), exeB, false, false},
+		{"program gone, named", line(gone), exeB, true, true},
+	} {
+		if err := uninstallGate("DemoRelay", c.cmdline, c.self, c.named); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.what, err)
+		}
+	}
+}

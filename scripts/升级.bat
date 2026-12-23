@@ -139,6 +139,24 @@ REM 一台机器装多套时，靠它保证只停、只启动本目录这一套�
 if "!VR_SERVICE_NAME!"=="" if not "!CFG_SVC!"=="" set "SVC_NAME=!CFG_SVC!"
 call :log "[CHECK] 服务名: !SVC_NAME!"
 
+REM 停或启动之前先核对：这个服务登记的程序必须在本目录。配置漏改服务名、或写法本脚本
+REM 读不到时，上面得到的会是另一套安装的服务名，这里拦下，不动那一套。
+if /I "!RUN_MODE!"=="process" goto :svc_owner_ok
+set "SVC_OWNER="
+set "SVC_EXE="
+powershell -NoProfile -Command "$n=$env:SVC_NAME; $dq=[char]34; $owner='unknown'; $p=''; try{ $s=@(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name -ieq $n }); if($s.Count -eq 0){ $owner='none' } else { $owner='other'; $p=([string]$s[0].PathName).Trim(); if($p.StartsWith($dq)){ $p=$p.Substring(1); $i=$p.IndexOf($dq); if($i -ge 0){$p=$p.Substring(0,$i)} } elseif($p -match '^(.+?\.exe)(\s|$)'){ $p=$Matches[1] }; $fso=New-Object -ComObject Scripting.FileSystemObject; $a=$fso.GetFolder([IO.Path]::GetDirectoryName($p)).ShortPath; $b=$fso.GetFolder($env:BASE_DIR).ShortPath; if($a -ieq $b){ $owner='self' } } }catch{}; Write-Output ('SVC_OWNER='+$owner); Write-Output ('SVC_EXE='+$p)" > "%TMP_KV%"
+for /f "usebackq tokens=1,* delims==" %%A in ("%TMP_KV%") do (
+    if "%%A"=="SVC_OWNER" set "SVC_OWNER=%%B"
+    if "%%A"=="SVC_EXE" set "SVC_EXE=%%B"
+)
+del /Q "%TMP_KV%" >nul 2>&1
+if "!SVC_OWNER!"=="self" goto :svc_owner_ok
+if "!SVC_OWNER!"=="none" goto :svc_owner_ok
+call :log "[ERROR] 服务 !SVC_NAME! 不是本目录这一套（或查不到归属），已中止，未做任何改动。它登记的程序: !SVC_EXE!"
+call :log "[HINT] 请在 version-relay.yaml 里分两行写：instance: 一行，下一行缩进写 service_name: 本套的服务名。"
+goto :fail_no_rollback
+:svc_owner_ok
+
 if "!DATA_DIR!"=="" (
     call :log "[ERROR] 无法从配置文件解析 data_dir。"
     goto :fail_no_rollback

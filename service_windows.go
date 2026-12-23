@@ -35,6 +35,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/eventlog"
+	"golang.org/x/sys/windows/svc/mgr"
 
 	"version-relay/internal/config"
 )
@@ -349,7 +350,7 @@ func runInstallService(o svcOptions) int {
 
 	service := cfg.Instance.ServiceName
 	if _, _, err := scQueryState(service); err == nil {
-		return fail("服务 %s 已存在：如需重装，请先执行 uninstall-service 再重试；如要再装一套，请在新一套的配置里设 instance.service_name", service)
+		return fail("服务 %s 已存在，未做任何改动。\n  要再装一套：在这一套的配置里把 instance.service_name 改成别的名字，再重试。\n  要重装原来那一套：到它的目录先执行 uninstall-service，再重试", service)
 	}
 
 	// Account: look it up, create it when missing.
@@ -614,6 +615,25 @@ func printStartFailureHints() {
 
 // --- uninstall -------------------------------------------------------
 
+// serviceCommandLine returns the command line the service is registered with.
+func serviceCommandLine(service string) (string, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", err
+	}
+	defer m.Disconnect()
+	h, err := m.OpenService(service)
+	if err != nil {
+		return "", err
+	}
+	defer h.Close()
+	c, err := h.Config()
+	if err != nil {
+		return "", err
+	}
+	return c.BinaryPathName, nil
+}
+
 func runUninstallService(o svcOptions) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(os.Stderr, "✗ "+format+"\n", a...)
@@ -630,6 +650,17 @@ func runUninstallService(o svcOptions) int {
 		fmt.Printf("服务 %s 未安装，无需卸载。\n", service)
 		printUninstallScope()
 		return 0
+	}
+	cmdline, err := serviceCommandLine(service)
+	if err != nil {
+		return fail("查不到服务 %s 属于哪一套安装，未做任何改动: %v", service, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fail("定位可执行文件失败: %v", err)
+	}
+	if err := uninstallGate(service, cmdline, exe, o.name != ""); err != nil {
+		return fail("%v", err)
 	}
 	_, _ = runTool("sc.exe", "stop", service)
 	// 30s covers the handler's 20s StopPending WaitHint (HTTP drain

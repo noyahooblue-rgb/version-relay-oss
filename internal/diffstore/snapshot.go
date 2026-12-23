@@ -649,6 +649,11 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 	}
 
 	s.mu.Lock()
+	// The naming rule may have changed while the files were read; the
+	// re-filing it triggers only sees snapshots that are already listed.
+	if s.cfg.VersionPattern != c.cfg.VersionPattern {
+		fileUnderRule(&snap.Meta, s.cfg.VersionPattern)
+	}
 	s.supersedeLocked(snap.Meta.VersionRel, snap.Meta.ID)
 	s.state.Snapshots = append(s.state.Snapshots, snap.Meta)
 	err = s.saveStateLocked()
@@ -1084,6 +1089,26 @@ func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool
 	return s.sameNameBaselineLocked(snap)
 }
 
+// fileUnderRule sets the chain fields of m as the naming rule reads its
+// version name, and reports whether anything changed.
+func fileUnderRule(m *SnapshotMeta, pattern string) bool {
+	parsed := ParseVersionName(pattern, m.VersionName)
+	newKey := ""
+	if !parsed.Unrecognized {
+		newKey = MakeChainKey(m.Project, m.Batch, m.LayerType, parsed.Region, parsed.App, parsed.SubVersion)
+	}
+	if m.Region == parsed.Region && m.App == parsed.App && m.SubVersion == parsed.SubVersion &&
+		m.Unrecognized == parsed.Unrecognized && m.ChainKey == newKey {
+		return false
+	}
+	m.Region = parsed.Region
+	m.App = parsed.App
+	m.SubVersion = parsed.SubVersion
+	m.Unrecognized = parsed.Unrecognized
+	m.ChainKey = newKey
+	return true
+}
+
 // ReconcileLegacyChains recalculates App/SubVersion/ChainKey for existing snapshots
 // (without deleting any snapshot files), migrates legacy ChainBaselines keys (discarding
 // unmappable orphans for audit), and schedules background recomputation for any cards
@@ -1115,18 +1140,7 @@ func (s *Store) ReconcileLegacyChains() {
 		if m.VersionName == "" {
 			m.VersionName = verName
 		}
-		parsed := ParseVersionName(cfg.VersionPattern, m.VersionName)
-		newKey := ""
-		if !parsed.Unrecognized {
-			newKey = MakeChainKey(m.Project, m.Batch, m.LayerType, parsed.Region, parsed.App, parsed.SubVersion)
-		}
-		if m.Region != parsed.Region || m.App != parsed.App || m.SubVersion != parsed.SubVersion ||
-			m.Unrecognized != parsed.Unrecognized || m.ChainKey != newKey {
-			m.Region = parsed.Region
-			m.App = parsed.App
-			m.SubVersion = parsed.SubVersion
-			m.Unrecognized = parsed.Unrecognized
-			m.ChainKey = newKey
+		if fileUnderRule(m, cfg.VersionPattern) {
 			changed = true
 		}
 		snapByID[m.ID] = *m
@@ -1145,8 +1159,21 @@ func (s *Store) ReconcileLegacyChains() {
 				newBaselines[k] = baseID
 			}
 		}
-		// Pass 2: migrate legacy keys or record unmappable orphans.
-		for oldKey, baseID := range s.state.ChainBaselines {
+		// Pass 2: migrate legacy keys or record unmappable orphans. When
+		// two chains merge, the baseline of the newer snapshot stays.
+		oldKeys := make([]string, 0, len(s.state.ChainBaselines))
+		for k := range s.state.ChainBaselines {
+			oldKeys = append(oldKeys, k)
+		}
+		sort.Slice(oldKeys, func(i, j int) bool {
+			a, b := snapByID[s.state.ChainBaselines[oldKeys[i]]], snapByID[s.state.ChainBaselines[oldKeys[j]]]
+			if a.Seq != b.Seq {
+				return a.Seq > b.Seq
+			}
+			return oldKeys[i] < oldKeys[j]
+		})
+		for _, oldKey := range oldKeys {
+			baseID := s.state.ChainBaselines[oldKey]
 			if _, kept := newBaselines[oldKey]; kept {
 				continue
 			}
@@ -1168,8 +1195,14 @@ func (s *Store) ReconcileLegacyChains() {
 				})
 				continue
 			}
-			if _, exists := newBaselines[sm.ChainKey]; !exists {
+			if kept, exists := newBaselines[sm.ChainKey]; !exists {
 				newBaselines[sm.ChainKey] = baseID
+			} else if kept != baseID {
+				s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
+					OldKey:     oldKey,
+					BaselineID: baseID,
+					Reason:     "合并后的分组已有另一条手动基线 " + kept,
+				})
 			}
 		}
 		if changed {

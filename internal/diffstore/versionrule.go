@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 const maxVersionPatternLen = 500
@@ -56,7 +58,159 @@ func CheckVersionRule(pattern string) error {
 			return fmt.Errorf("版本命名规则缺少%s：要有一个名为 %s 的分组，写作 (?P<%s>…)", g.what, g.name, g.name)
 		}
 	}
-	return portableRule(pattern)
+	if err := portableRule(pattern); err != nil {
+		return err
+	}
+	plain, alt := asWritten(pattern)
+	tree, err := syntax.Parse(plain, syntax.Perl)
+	if err != nil {
+		return fmt.Errorf("版本命名规则写法有误: %v", err)
+	}
+	if alt || slowRepeat(tree) {
+		return errors.New("版本命名规则里有“重复里面再套重复”的写法，遇到长名字会让浏览器卡住；请改成每段以一个固定的分隔符开头、后面只跟一种重复，例如 (?:\\.[0-9]+)*")
+	}
+	return nil
+}
+
+// asWritten prepares a rule that passed portableRule for slowRepeat. Go's
+// parser rewrites (?:a+)+ and a|[ab] into simpler forms that the browser
+// does not get, so groups become capturing, which keeps them apart, and a
+// repeated group with alternatives is reported here.
+func asWritten(p string) (plain string, repeatedAlt bool) {
+	var b strings.Builder
+	alts := []bool{false} // per open group: does it contain a |
+	inClass := false
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		b.WriteByte(c)
+		switch {
+		case c == '\\':
+			i++
+			b.WriteByte(p[i])
+		case inClass:
+			inClass = c != ']'
+		case c == '[':
+			inClass = true
+		case c == '|':
+			alts[len(alts)-1] = true
+		case c == '(':
+			alts = append(alts, false)
+			if strings.HasPrefix(p[i+1:], "?:") {
+				i += 2
+			}
+		case c == ')':
+			has := alts[len(alts)-1]
+			alts = alts[:len(alts)-1]
+			if has {
+				alts[len(alts)-1] = true
+				if i+1 < len(p) && strings.IndexByte("*+{", p[i+1]) >= 0 {
+					repeatedAlt = true
+				}
+			}
+		}
+	}
+	return b.String(), repeatedAlt
+}
+
+// slowRepeat finds a repeated group whose repetitions can be split in more
+// than one way, such as (?:[a-z]+-?)+ . Go matches it in linear time, but
+// the browser tries every split. A group is safe when it is one character
+// wide, or starts with a separator that occurs nowhere else in it and has
+// at most one part of varying length.
+func slowRepeat(re *syntax.Regexp) bool {
+	if re.Op == syntax.OpStar || re.Op == syntax.OpPlus || re.Op == syntax.OpRepeat && (re.Max < 0 || re.Max > 1) {
+		sets := charSets(re.Sub[0], nil)
+		if !oneChar(re.Sub[0]) && len(sets) > 0 {
+			if !startsWithChar(re.Sub[0]) || choices(re.Sub[0]) > 1 {
+				return true
+			}
+			for _, set := range sets[1:] {
+				if overlap(sets[0], set) {
+					return true
+				}
+			}
+		}
+	}
+	for _, sub := range re.Sub {
+		if slowRepeat(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func oneChar(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return true
+	case syntax.OpLiteral:
+		return len(re.Rune) == 1
+	case syntax.OpCapture:
+		return oneChar(re.Sub[0])
+	}
+	return false
+}
+
+// startsWithChar reports whether every match begins with the first
+// character set that charSets lists.
+func startsWithChar(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL, syntax.OpLiteral:
+		return true
+	case syntax.OpCapture, syntax.OpConcat:
+		return startsWithChar(re.Sub[0])
+	}
+	return false
+}
+
+// choices counts the parts of varying length.
+func choices(re *syntax.Regexp) int {
+	n := 0
+	switch re.Op {
+	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+		n = 1
+	}
+	for _, sub := range re.Sub {
+		n += choices(sub)
+	}
+	return n
+}
+
+// charSets lists, in order, the characters each position can match, as
+// lo-hi rune pairs.
+func charSets(re *syntax.Regexp, out [][]rune) [][]rune {
+	switch re.Op {
+	case syntax.OpCharClass:
+		return append(out, re.Rune)
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return append(out, []rune{0, unicode.MaxRune})
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			set := []rune{r, r}
+			if re.Flags&syntax.FoldCase != 0 {
+				for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+					set = append(set, f, f)
+				}
+			}
+			out = append(out, set)
+		}
+		return out
+	}
+	for _, sub := range re.Sub {
+		out = charSets(sub, out)
+	}
+	return out
+}
+
+func overlap(a, b []rune) bool {
+	for i := 0; i+1 < len(a); i += 2 {
+		for j := 0; j+1 < len(b); j += 2 {
+			if a[i] <= b[j+1] && b[j] <= a[i+1] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // portableRule refuses syntax that Go accepts but JavaScript reads

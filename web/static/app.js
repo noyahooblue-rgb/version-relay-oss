@@ -1454,7 +1454,7 @@
         var app = (g.region ? g.region + "-" : "") + (g.app || "");
         return {
           key: app + "|" + sub, sub: sub, build: (pre ? pre[1] : "") + build, num: /[^.]*$/.exec(build)[0],
-          nums: (ver + " " + build).match(/\d+/g).map(Number), ver: ver, app: app,
+          nums: ((ver + " " + build).match(/\d+/g) || []).map(Number), ver: ver, app: app,
           full: name.slice(from, at + build.length).replace(/[-_]+/g, " ")
         };
       }
