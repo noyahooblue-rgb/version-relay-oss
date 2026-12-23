@@ -23,9 +23,9 @@ await page.fill('input[name="password"]', process.env.SMOKE_PASS || "");
 await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login")), page.click('button[type="submit"]')]);
 
 let scene = null; // { rows: [[status_key, status_text], …], task, pipeline }
-const WORDS = { uploaded: "已上传", not_uploaded: "未上传", failed_retry: "失败（可重试）", blocked: "需先清理远端", stopped: "已停止（可续传）", extra: "有清单外文件", uploaded_old: "已上传到旧路径" };
+const WORDS = { uploaded: "已上传", not_uploaded: "未上传", failed_retry: "失败（可重试）", blocked: "需先清理远端", stopped: "已停止（可续传）", extra: "有清单外文件", uploaded_old: "已上传到旧路径", stale: "待重传" };
 const task = (state, names) => ({
-  task_id: "demo-task", state, user: "demo", user_name: "演示用户", started_at: "2026-01-02T03:04:05Z", finished_at: "2026-01-02T03:14:05Z",
+  task_id: "demo-task", state, user: "demo", user_name: "演示用户", created_at: "2026-01-02T03:04:05Z", started_at: "2026-01-02T03:04:05Z", finished_at: "2026-01-02T03:14:05Z",
   total_bytes: 4096, done_bytes: state === "running" ? 1024 : 4096,
   folders: names.map((name, i) => ({ name, file_count: 1, ...(state === "running" && i ? { phase: "上传中", live_bytes: 512 } : { outcome: "uploaded" }) })),
 });
@@ -35,7 +35,7 @@ await page.route("**/api/jfrog/latest", async (r) => {
   body.self_check = { available: true };
   body.folder_status = body.folder_status.filter((f) => !f.history).map((f, i) => {
     const key = scene.rows[i % scene.rows.length];
-    return { ...f, status_key: key, status_text: WORDS[key], blocked: undefined, active_phase: "" };
+    return { ...f, status_key: key, status_text: WORDS[key], blocked: undefined, active_phase: "", local_missing: !!scene.missing };
   });
   body.task = scene.task ? task(scene.task, body.folder_status.map((f) => f.name)) : null;
   return r.fulfill({ response: res, json: body });
@@ -93,7 +93,9 @@ await stage("未封版", "DEMO-BATCH", null, { title: "还没有封版", primary
 const B = "DEMO-BATCH2";
 await stage("待上传", B, { rows: ["not_uploaded"] }, { title: "已封版，可以上传到 JFrog", primary: [UP], other: [ONE], steps: "done done todo current", now: "jfrog", pick: true, hint: false });
 await stage("传了一部分", B, { rows: ["uploaded", "not_uploaded"], task: "done" }, { title: "还有 1 个版本没有上传到 JFrog", primary: [UP], steps: "done done done current", now: "jfrog", pick: true });
-await stage("路径改过", B, { rows: ["uploaded_old"], task: "done" }, { title: "已封版，可以上传到 JFrog", primary: [UP], pick: true });
+await stage("路径改过", B, { rows: ["uploaded_old"], task: "done" }, { title: "3 个版本只传到了旧路径", text: /新路径上还没有.*旧路径上的会一直保留/, primary: [UP], pick: true });
+await stage("改过内容", B, { rows: ["uploaded", "stale", "uploaded_old"], task: "done" }, { title: "还有 2 个版本没有上传到 JFrog", text: /1 个内容改过.*1 个只传到了旧路径.*1 个已上传/, primary: [UP] });
+await stage("本地缺失", B, { rows: ["not_uploaded"], missing: true }, { title: "没有可以上传的版本", text: /3 个本地文件夹缺失/, primary: [], other: [], pick: false });
 await stage("上传中", B, { rows: ["not_uploaded"], task: "running", pipeline: { id: "demo", state: "publishing", stage: "uploading" } }, { title: "正在上传到 JFrog", text: /3 个版本，已处理完 1 个/, primary: ["查看上传进度"], other: [], steps: "done done done current", now: "jfrog", pick: false, hint: false, prog: "2.0 KB / 4.0 KB · 50%" });
 await stage("发布预检", B, { rows: ["not_uploaded"], pipeline: { id: "demo", state: "publishing", stage: "precheck" } }, { title: "正在发布", primary: [], other: [], now: "jfrog", pick: false });
 await stage("部分失败", B, { rows: ["uploaded", "failed_retry", "blocked"], task: "partial" }, { title: "2 个版本需要处理", text: /1 个没传成.*1 个要先请 JFrog 管理员清理远端.*1 个已上传/, primary: ["继续上传"], other: [REC], steps: "done done done partial", now: "jfrog", pick: true, last: true });
@@ -104,6 +106,32 @@ check(!/已发布|上传完成/.test(done.text), "全部完成 · 同一句话�
 check(done.bg.seal === done.bg.jfrog && done.bg.verify !== done.bg.seal, "全部完成 · 开发验证不画成和做完的步骤一样");
 await page.click("#btn-jfrog-record").catch(() => {});
 check(await page.locator("#jfrog-sheet.is-open").count() === 1, "全部完成 · 能再打开上传记录");
+
+// 「完成并发布」的过程：流水 2.5 秒问一次，发布条要跟着流水走，不等 20 秒一次的整页刷新。
+const pub = (state, stage, more) => ({ id: "demo", state, stage, created_at: "2026-01-02T03:04:00Z", updated_at: "2099-01-01T00:00:00Z", ...more });
+const RUN = { jfrog_task_id: "demo-task" };
+await stage("校验清单", B, { rows: ["not_uploaded"], pipeline: pub("publishing", "sealing") }, { title: "正在发布", text: /正在校验封版清单/, steps: "done done todo current", now: "jfrog" });
+await stage("自动封版后", "DEMO-BATCH", { rows: ["not_uploaded"], pipeline: pub("publishing", "uploading", RUN) }, { title: "正在上传到 JFrog", steps: "done done todo current", now: "jfrog" });
+await stage("预检转上传", B, { rows: ["not_uploaded"], pipeline: pub("publishing", "precheck") }, { title: "正在发布", prog: "" });
+scene = { rows: ["not_uploaded"], task: "running", pipeline: pub("publishing", "uploading", RUN) };
+await page.waitForTimeout(4500);
+const moved = await read();
+check(moved.title === "正在上传到 JFrog" && /50%/.test(moved.prog) && same(moved.primary, ["查看上传进度"]), "预检转上传 · 几秒内换成上传进度：" + JSON.stringify([moved.title, moved.prog, moved.primary]));
+
+// 没有做成的原因要说到下一次操作为止；之后又上传过，旧原因就不再提。
+const OFF = "已完成封版（管理员已关闭自动上传 JFrog）", OLD = "另有 1 个失败（可单独重试）";
+await stage("关了自动上传", B, { rows: ["not_uploaded"], pipeline: pub("sealed", "done", { reason: OFF }) }, { title: "已封版，可以上传到 JFrog", text: /管理员已关闭自动上传 JFrog.*要上传请点/, primary: [UP] });
+await stage("这次没做成", B, { rows: ["uploaded", "failed_retry"], task: "partial", pipeline: pub("needs_action", "done", { ...RUN, reason: OLD }) }, { text: /另有 1 个失败/ });
+await stage("后来补传过", B, { rows: ["uploaded", "blocked"], task: "done", pipeline: pub("needs_action", "done", { jfrog_task_id: "older", reason: OLD }) }, { title: "1 个版本需要处理", text: /^(?![^]*另有 1 个失败)/ });
+await page.route("**/api/publish/start", (r) => r.fulfill({ status: 409, json: { error: "DEMO 启动失败的原因" } }));
+await stage("启动失败", B, { rows: ["not_uploaded"] }, { other: [ONE] });
+await page.click("#btn-oneclick-publish");
+await page.locator(".modal button", { hasText: ONE }).click();
+await page.waitForTimeout(600);
+check(/DEMO 启动失败的原因/.test((await read()).text), "启动失败 · 写出原因");
+await page.evaluate(() => window.VRC.refreshLayerPage());
+await page.waitForTimeout(600);
+check(/DEMO 启动失败的原因/.test((await read()).text), "启动失败 · 页面自己刷新后原因还在");
 check(!errors.length, "页面没有脚本错误" + (errors.length ? "：" + errors.join("；") : ""));
 
 await browser.close();
