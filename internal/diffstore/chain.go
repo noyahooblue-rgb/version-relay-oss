@@ -79,6 +79,8 @@ type ParsedVersion struct {
 	SubVersion   string // group "sub", else the trailing letter of Ver ("Y" / "O" / "M"); "" = none
 	Build        string
 	Unrecognized bool
+
+	dotted bool // Build follows Ver after a single dot (2.3.18)
 }
 
 // extractSubVersion extracts the trailing uppercase ASCII letter from a version
@@ -104,7 +106,8 @@ func ParseVersionName(pattern, name string) ParsedVersion {
 	if re == nil {
 		return ParsedVersion{Unrecognized: true}
 	}
-	m := re.FindStringSubmatch(strings.TrimSpace(name))
+	name = strings.TrimSpace(name)
+	m := re.FindStringSubmatch(name)
 	if m == nil {
 		return ParsedVersion{Unrecognized: true}
 	}
@@ -132,6 +135,10 @@ func ParseVersionName(pattern, name string) ParsedVersion {
 	}
 	if !hasSub {
 		pv.SubVersion = extractSubVersion(pv.Ver)
+	}
+	at := re.FindStringSubmatchIndex(name)
+	if v, b := re.SubexpIndex("ver"), re.SubexpIndex("build"); v > 0 && b > 0 && at[2*v] >= 0 && at[2*b] >= 0 {
+		pv.dotted = at[2*b] == at[2*v+1]+1 && name[at[2*v+1]] == '.'
 	}
 	return pv
 }

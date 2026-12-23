@@ -237,14 +237,35 @@ func TestVersionOrderSharedWithBrowser(t *testing.T) {
 	}
 }
 
-// Nobody can tell from the name whether 2.3rc1 is before or after 2.3, so
-// neither may be offered for cleanup because of the other.
+// When the name does not say which of two versions is newer, neither may be
+// offered for cleanup because of the other.
 func TestCleanableFeaturesUnknownMarks(t *testing.T) {
-	got := CleanableFeatures(DefaultVersionPattern, []string{
-		"DEMO-O-DEMO_V2.3rc1_B10", "DEMO-O-DEMO_V2.3rc1_B12", "DEMO-O-DEMO_V2.3_B11", "DEMO-O-DEMO_V2.3rc2_B1",
-	})
-	if len(got) != 1 || got["DEMO-O-DEMO_V2.3rc1_B10"] != "DEMO-O-DEMO_V2.3rc1_B12" {
-		t.Errorf("cleanable = %v", got)
+	noSub := `^(?P<app>[a-z]+)-(?P<ver>[0-9a-z.]+)(?P<sub>)-(?P<build>[0-9a-z]+)$`
+	suffix := `^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)\.(?P<build>[0-9]+)-r[0-9]+$`
+	for _, c := range []struct {
+		pattern string
+		names   []string
+		want    map[string]string
+	}{
+		{DefaultVersionPattern, []string{"DEMO-O-DEMO_V2.3.1alpha_B10", "DEMO-O-DEMO_V2.3.1beta_B1"}, nil},
+		{DefaultVersionPattern, []string{"DEMO-O-DEMO_Vbeta2_B1", "DEMO-O-DEMO_V1.0_B5"}, nil},
+		{DefaultVersionPattern, []string{"DEMO-O-DEMO_V2.3rc1_B10", "DEMO-O-DEMO_V2.3rc1_B12", "DEMO-O-DEMO_V2.3_B11", "DEMO-O-DEMO_V2.3rc2_B1"},
+			map[string]string{"DEMO-O-DEMO_V2.3rc1_B10": "DEMO-O-DEMO_V2.3rc1_B12"}},
+		{noSub, []string{"demo-1.2a-9", "demo-1.2b-1"}, nil},
+		{noSub, []string{"demo-1.2-5", "demo-1.2-5rc1"}, nil},
+		{noSub, []string{"demo-1.2a-9", "demo-1.2a-10"}, map[string]string{"demo-1.2a-9": "demo-1.2a-10"}},
+		// The suffix repeats the build number.
+		{suffix, []string{"demo-2.3.18-r18", "demo-2.10-r1"}, map[string]string{"demo-2.3.18-r18": "demo-2.10-r1"}},
+	} {
+		got := CleanableFeatures(c.pattern, c.names)
+		if len(got) != len(c.want) {
+			t.Errorf("%v: cleanable = %v, want %v", c.names, got, c.want)
+		}
+		for n, by := range c.want {
+			if got[n] != by {
+				t.Errorf("%v: cleanable = %v, want %v", c.names, got, c.want)
+			}
+		}
 	}
 }
 

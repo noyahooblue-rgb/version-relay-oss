@@ -25,16 +25,16 @@ type VersionOrder struct {
 // VersionOrderOf reads the sort key of a name; the zero value for a name
 // the rule does not recognise.
 func VersionOrderOf(pattern, name string) VersionOrder {
-	return orderOf(ParseVersionName(pattern, name), name)
+	return orderOf(ParseVersionName(pattern, name))
 }
 
-func orderOf(p ParsedVersion, name string) VersionOrder {
+func orderOf(p ParsedVersion) VersionOrder {
 	if p.Unrecognized || p.Build == "" {
 		return VersionOrder{}
 	}
 	// demo-2.3.18: the build is the last part of the version, not a
 	// count of its own, so 2.10 is newer than 2.3.18.
-	if at := strings.LastIndex(name, p.Build); at >= 0 && strings.HasSuffix(name[:at], p.Ver+".") {
+	if p.dotted {
 		return VersionOrder{ver: versionNums(p.Ver + "." + p.Build)}
 	}
 	return VersionOrder{ver: versionNums(p.Ver), build: numsIn(p.Build)}
@@ -86,14 +86,24 @@ func CompareVersionOrder(a, b VersionOrder) int {
 	return cmpNums(a.build, b.build)
 }
 
-// markedVersion is a version with letters between its numbers (2.3rc1).
-// Whether that is older or newer than 2.3 cannot be told from the name.
-var markedVersion = regexp.MustCompile(`[0-9].*[A-Za-z].*[0-9]`)
+var plainNumber = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
+
+// plainVersion reports a version whose place among others can be told from
+// the name: numbers and dots, and at most the sub-version letter after
+// them. Whether 2.3rc1 or 2.3beta is newer than 2.3 cannot.
+func plainVersion(p ParsedVersion) bool {
+	v := p.Ver
+	if sub := extractSubVersion(v); sub != "" && strings.EqualFold(sub, p.SubVersion) {
+		v = v[:len(v)-1]
+	}
+	return plainNumber.MatchString(v)
+}
 
 // CleanableFeatures maps every cleanable folder name to the newest
 // folder of its sub-version that supersedes it. Equal builds (the
-// same number list) supersede nothing, and a marked version is only
-// compared with builds of that same version.
+// same number list) supersede nothing. A version that is not plain is
+// only compared with builds of that same version, and a build that is
+// not plain with nothing.
 func CleanableFeatures(pattern string, names []string) map[string]string {
 	type entry struct {
 		group string
@@ -103,11 +113,11 @@ func CleanableFeatures(pattern string, names []string) map[string]string {
 	newest := map[string]string{} // group -> name
 	for _, n := range names {
 		p := ParseVersionName(pattern, n)
-		if p.Unrecognized || p.Build == "" {
+		if p.Unrecognized || !plainNumber.MatchString(p.Build) {
 			continue
 		}
-		k := entry{p.Region + "|" + p.App + "|" + p.SubVersion, orderOf(p, n)}
-		if markedVersion.MatchString(p.Ver) {
+		k := entry{p.Region + "|" + p.App + "|" + p.SubVersion, orderOf(p)}
+		if !plainVersion(p) {
 			k.group += "|" + p.Ver
 		}
 		keys[n] = k
