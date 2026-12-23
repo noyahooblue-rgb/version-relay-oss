@@ -1,5 +1,8 @@
 # VersionRelay 主配置模板（plan §8.2）。复制为 version-relay.yaml 后按现场改。
 # 全部为占位示例，不含任何真实地址/凭据。
+instance:                  # 一台机器装多套（每个产品一套）时才需要填；只装一套可以整段不写
+  service_name: "VersionRelay"  # Windows 服务名，每套不同；装好服务后不要再改
+  site_name: ""            # 页面左上角、登录页和浏览器标签上的名字，最多 20 个字；空 = 版本中转站
 server:
   listen: ":8080"          # 监听地址与端口；与同机 Gitea(3000) 错开
   tls_cert_file: ""        # 与 tls_key_file 同时填写则启用原生 HTTPS；默认空 = HTTP

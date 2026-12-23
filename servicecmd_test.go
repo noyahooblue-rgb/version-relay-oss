@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,5 +51,25 @@ func TestExistingAccountGateUnverifiableWarnsAndProceeds(t *testing.T) {
 	}
 	if warning == "" || !strings.Contains(warning, "1069") {
 		t.Fatalf("unverifiable must warn and name the 1069 backstop, got %q", warning)
+	}
+}
+
+// With several installations on one machine, uninstall must not fall back
+// to the default name: that service may belong to another product.
+func TestServiceToRemoveNeverGuesses(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "none.yaml")
+	if n, err := serviceToRemove(svcOptions{cfgPath: missing}); err == nil {
+		t.Fatalf("missing config: chose %q", n)
+	}
+	if n, err := serviceToRemove(svcOptions{cfgPath: missing, name: "DemoRelay"}); err != nil || n != "DemoRelay" {
+		t.Fatalf("-name: %q, %v", n, err)
+	}
+	cfg := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(cfg, []byte("storage:\n  root: 'gone'\ninstance:\n  service_name: DemoRelay2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := serviceToRemove(svcOptions{cfgPath: cfg}); err != nil || n != "DemoRelay2" {
+		t.Fatalf("config with a storage root that is gone: %q, %v", n, err)
 	}
 }

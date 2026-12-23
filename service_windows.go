@@ -63,8 +63,8 @@ func runTool(name string, args ...string) (string, error) {
 // 4=running) and the raw sc.exe query output. The output parsing
 // lives in parseScQueryState (servicectrl.go) — see its comment for
 // the TYPE-line trap that must not be reintroduced here.
-func scQueryState() (int, string, error) {
-	out, err := runTool("sc.exe", "query", ServiceName)
+func scQueryState(service string) (int, string, error) {
+	out, err := runTool("sc.exe", "query", service)
 	if err != nil {
 		return 0, out, err
 	}
@@ -347,8 +347,9 @@ func runInstallService(o svcOptions) int {
 	}
 	fmt.Printf("✓ 配置校验通过: %s（存储根 %s，数据目录 %s）\n", o.cfgPath, cfg.Storage.Root, cfg.Storage.DataDir)
 
-	if _, _, err := scQueryState(); err == nil {
-		return fail("服务 %s 已存在：如需重装，请先执行 uninstall-service 再重试", ServiceName)
+	service := cfg.Instance.ServiceName
+	if _, _, err := scQueryState(service); err == nil {
+		return fail("服务 %s 已存在：如需重装，请先执行 uninstall-service 再重试；如要再装一套，请在新一套的配置里设 instance.service_name", service)
 	}
 
 	// Account: look it up, create it when missing.
@@ -455,16 +456,16 @@ func runInstallService(o svcOptions) int {
 		startMode = "demand"
 	}
 	binPath := fmt.Sprintf("%q serve -config %q", exeAbs, o.cfgPath)
-	out, err := runTool("sc.exe", "create", ServiceName,
+	out, err := runTool("sc.exe", "create", service,
 		"binPath=", binPath, "start=", startMode,
 		"obj=", localForm(o.account), "password=", password,
-		"DisplayName=", ServiceName)
+		"DisplayName=", service)
 	if err != nil {
 		return fail("注册服务失败: %v（%s）", err, out)
 	}
-	fmt.Printf("✓ 服务 %s 已注册（启动方式: %s，运行账户: %s）\n", ServiceName, startMode, localForm(o.account))
-	_, _ = runTool("sc.exe", "description", ServiceName, "VersionRelay 版本中转站（内网版本文件服务）")
-	out, err = runTool("sc.exe", "failure", ServiceName,
+	fmt.Printf("✓ 服务 %s 已注册（启动方式: %s，运行账户: %s）\n", service, startMode, localForm(o.account))
+	_, _ = runTool("sc.exe", "description", service, "VersionRelay "+cfg.Instance.SiteName+"（内网版本文件服务）")
+	out, err = runTool("sc.exe", "failure", service,
 		"reset=", "86400", "actions=", "restart/60000/restart/60000/restart/120000")
 	if err != nil {
 		fmt.Printf("⚠ 配置崩溃自动重启失败（服务本身已注册，可稍后手工执行 sc.exe failure）: %v（%s）\n", err, out)
@@ -476,9 +477,9 @@ func runInstallService(o svcOptions) int {
 	// failures are diagnosable in Event Viewer (the service has no
 	// console). Best effort: the data-dir service log still works
 	// without it. Skip when the source already exists (re-install).
-	if elog, err := eventlog.Open(ServiceName); err == nil {
+	if elog, err := eventlog.Open(service); err == nil {
 		elog.Close()
-	} else if err := eventlog.InstallAsEventCreate(ServiceName,
+	} else if err := eventlog.InstallAsEventCreate(service,
 		eventlog.Error|eventlog.Warning|eventlog.Info); err != nil {
 		fmt.Printf("⚠ 注册事件日志源失败（不影响服务运行）: %v\n", err)
 	} else {
@@ -486,7 +487,7 @@ func runInstallService(o svcOptions) int {
 	}
 
 	if o.noStart {
-		fmt.Println("安装完成（按 -no-start 跳过启动自检）。手工启动: sc.exe start " + ServiceName)
+		fmt.Println("安装完成（按 -no-start 跳过启动自检）。手工启动: sc.exe start " + service)
 		return 0
 	}
 	return startAndVerify(cfg)
@@ -505,7 +506,8 @@ func runInstallService(o svcOptions) int {
 //	(b) Health endpoint answers 200, polled for a further 20s after
 //	    RUNNING is confirmed (listener readiness, not a one-shot).
 func startAndVerify(cfg *config.Config) int {
-	out, err := runTool("sc.exe", "start", ServiceName)
+	service := cfg.Instance.ServiceName
+	out, err := runTool("sc.exe", "start", service)
 	if err != nil {
 		// Not fatal by itself: "already starting/running" also lands
 		// here. The state poll below is the judge.
@@ -517,7 +519,7 @@ func startAndVerify(cfg *config.Config) int {
 	lastState := -1
 	var lastQuery string
 	for {
-		state, q, qerr := scQueryState()
+		state, q, qerr := scQueryState(service)
 		lastQuery = q
 		if qerr == nil {
 			lastState = state
@@ -595,13 +597,13 @@ func startAndVerify(cfg *config.Config) int {
 	// confirm via SCM that it is STILL running before the install
 	// is declared a success.
 	time.Sleep(time.Second)
-	state, q, qerr := scQueryState()
+	state, q, qerr := scQueryState(service)
 	if qerr != nil || state != scStateRunning {
 		fmt.Fprintf(os.Stderr, "✗ 健康检查通过，但复查时服务已不在 RUNNING 状态（疑似启动后闪退）。sc query 输出:\n%s\n", q)
 		printStartFailureHints()
 		return 1
 	}
-	fmt.Printf("安装完成，服务 %s 正在运行。\n", ServiceName)
+	fmt.Printf("安装完成，服务 %s 正在运行。\n", service)
 	return 0
 }
 
@@ -620,31 +622,35 @@ func runUninstallService(o svcOptions) int {
 	if err := requireAdmin(); err != nil {
 		return fail("%v", err)
 	}
-	if _, _, err := scQueryState(); err != nil {
-		fmt.Printf("服务 %s 未安装，无需卸载。\n", ServiceName)
+	service, err := serviceToRemove(o)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if _, _, err := scQueryState(service); err != nil {
+		fmt.Printf("服务 %s 未安装，无需卸载。\n", service)
 		printUninstallScope()
 		return 0
 	}
-	_, _ = runTool("sc.exe", "stop", ServiceName)
+	_, _ = runTool("sc.exe", "stop", service)
 	// 30s covers the handler's 20s StopPending WaitHint (HTTP drain
 	// is capped at 10s) with margin, so the delete below does not
 	// race a still-draining process.
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		state, _, err := scQueryState()
+		state, _, err := scQueryState(service)
 		if err != nil || state == scStateStopped {
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	out, err := runTool("sc.exe", "delete", ServiceName)
+	out, err := runTool("sc.exe", "delete", service)
 	if err != nil {
 		return fail("删除服务注册失败: %v（%s）", err, out)
 	}
-	fmt.Printf("✓ 服务 %s 的注册已删除。\n", ServiceName)
+	fmt.Printf("✓ 服务 %s 的注册已删除。\n", service)
 	// Remove the event-log source registered at install time; the
 	// log files in the data directory are data and stay untouched.
-	_ = eventlog.Remove(ServiceName)
+	_ = eventlog.Remove(service)
 	printUninstallScope()
 	return 0
 }

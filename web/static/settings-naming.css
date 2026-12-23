@@ -1,0 +1,29 @@
+/* 版本命名规则（/settings/naming）。按 docs/design-system.md：内容直接放在页面底上，
+   用细线分块；只用 tokens.css 的变量。 */
+.nm-main { margin-top: var(--sp-6); }
+.nm-loading { padding: var(--sp-6) var(--panel-x); }
+.nm-block { padding: var(--sp-5) var(--panel-x); border: 0; border-bottom: 1px solid var(--line); margin: 0; min-width: 0; }
+.nm-block textarea, .nm-block input { font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; }
+
+.nm-rules legend { float: left; width: 100%; padding: 0 0 var(--sp-2); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.nm-rules legend + * { clear: both; }
+.nm-rule { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 0; min-height: 44px; cursor: pointer; }
+.nm-rule-txt { flex: 1 1 auto; min-width: 0; }
+.nm-rule-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-15); }
+.nm-rule-eg { display: block; margin-top: 2px; font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
+.nm-rule-n { flex: none; font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.nm-custom { margin: var(--sp-2) 0 0 32px; }
+
+.nm-scroll { overflow-x: auto; }
+.nm-table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); font-variant-numeric: tabular-nums; }
+.nm-table th { padding: 0 var(--sp-4) var(--sp-2) 0; text-align: left; white-space: nowrap; font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--text-2); }
+.nm-table td { padding: 10px var(--sp-4) 10px 0; border-top: 1px solid var(--line); white-space: nowrap; }
+.nm-hint { margin-top: var(--sp-3); font-size: var(--fs-13); color: var(--text-2); }
+
+.nm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-5) var(--panel-x); }
+.nm-lib { font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 520px) {
+  .nm-foot .btn { width: 100%; }
+  .nm-custom { margin-left: 0; }
+}

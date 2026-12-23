@@ -381,6 +381,9 @@
   </section>
   {{end}}
 
+  {{if .UnreadVersions}}
+  <p class="muted t13 section" id="vr-unread-versions">有 {{.UnreadVersions}} 个版本的名字认不出，不会出现在「最新发布」里，也不参与比对。<a href="/settings/naming">检查版本命名规则</a></p>
+  {{end}}
   {{if and (eq .Depth 0) .LatestChains}}
   <section class="card br-chains" id="vr-home-latest-chains" aria-labelledby="h-chains">
     <div class="br-chains-head">

@@ -10,10 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-)
 
-// ServiceName is the fixed Windows service name (§8.4).
-const ServiceName = "VersionRelay"
+	"version-relay/internal/config"
+)
 
 // DefaultServiceAccount is the dedicated ordinary local account the
 // service runs as (Q2 定版: never LocalSystem).
@@ -26,6 +25,21 @@ type svcOptions struct {
 	pwStdin     bool
 	noAutostart bool
 	noStart     bool
+	name        string // uninstall only: the service to remove, instead of asking the config
+}
+
+// serviceToRemove names the service uninstall-service deletes. It never
+// guesses: with several installations on one machine the default name may
+// belong to another product.
+func serviceToRemove(o svcOptions) (string, error) {
+	if o.name != "" {
+		return o.name, nil
+	}
+	in, err := config.LoadInstance(o.cfgPath)
+	if err != nil {
+		return "", fmt.Errorf("不知道要卸载哪个服务，未做任何改动: %w\n  配置文件已经不在时，请用 -name <服务名> 指定（只装过一套时是 %s）", err, config.DefaultServiceName)
+	}
+	return in.ServiceName, nil
 }
 
 func parseSvcFlags(cmd string, args []string, install bool) (svcOptions, int, bool) {
@@ -35,10 +49,15 @@ func parseSvcFlags(cmd string, args []string, install bool) (svcOptions, int, bo
 	pwStdin := fset.Bool("password-stdin", false, "从标准输入读取服务账户密码（供脚本调用）")
 	noAutostart := fset.Bool("no-autostart", false, "不设开机自启（改为手动启动）")
 	noStart := fset.Bool("no-start", false, "安装后不立即启动自检")
+	var name string
+	if !install {
+		fset.StringVar(&name, "name", "", "要卸载的服务名（默认按配置文件 instance.service_name）")
+	}
 	if err := fset.Parse(args); err != nil {
 		return svcOptions{}, 2, false
 	}
 	o := svcOptions{
+		name:        name,
 		cfgPath:     *cfgPath,
 		explicit:    *cfgPath != "",
 		account:     *account,

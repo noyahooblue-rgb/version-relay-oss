@@ -5,15 +5,70 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
 
+// Instance tells several installations on one machine apart (one per
+// product). Both keys are optional; empty = the only installation.
+type Instance struct {
+	// ServiceName is the Windows service name (default
+	// DefaultServiceName). install-service, uninstall-service and
+	// 升级.bat / 回退.bat all read it from here. It also keeps the login
+	// cookies apart: browsers share cookies between ports.
+	ServiceName string `yaml:"service_name"`
+	// SiteName is the name shown in the page header, the browser tab
+	// and on the login page.
+	SiteName string `yaml:"site_name"`
+}
+
+// normalize applies the defaults and checks both names.
+func (n *Instance) normalize() error {
+	n.ServiceName = strings.TrimSpace(n.ServiceName)
+	if n.ServiceName == "" || strings.EqualFold(n.ServiceName, DefaultServiceName) {
+		n.ServiceName = DefaultServiceName // service names ignore case
+	}
+	if !serviceNameRe.MatchString(n.ServiceName) {
+		return fmt.Errorf("instance.service_name 只能用英文字母、数字、下划线和短横线，字母开头，最多 64 个字符，当前 %q", n.ServiceName)
+	}
+	n.SiteName = strings.TrimSpace(n.SiteName)
+	if n.SiteName == "" {
+		n.SiteName = DefaultSiteName
+	}
+	if utf8.RuneCountInString(n.SiteName) > maxSiteNameLen {
+		return fmt.Errorf("instance.site_name 最多 %d 个字，当前 %q", maxSiteNameLen, n.SiteName)
+	}
+	return nil
+}
+
+// LoadInstance reads only the instance section, for callers that must
+// work when the rest of the configuration does not (uninstall, a service
+// that fails to start). A missing file is an error.
+func LoadInstance(path string) (Instance, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Instance{}, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
+	}
+	var c struct {
+		Instance Instance `yaml:"instance"`
+	}
+	if err := yaml.Unmarshal(data, &c); err != nil {
+		return Instance{}, fmt.Errorf("解析配置文件 %s 失败: %w", path, err)
+	}
+	if err := c.Instance.normalize(); err != nil {
+		return Instance{}, err
+	}
+	return c.Instance, nil
+}
+
 // Config mirrors the fields of version-relay.yaml defined in plan §8.2.
 // M1 consumed the read-path subset; M2 adds session/login/upload (§5, §4).
 type Config struct {
-	Server struct {
+	Instance Instance `yaml:"instance"`
+	Server   struct {
 		Listen      string `yaml:"listen"`
 		TLSCertFile string `yaml:"tls_cert_file"`
 		TLSKeyFile  string `yaml:"tls_key_file"`
@@ -133,6 +188,18 @@ type Config struct {
 	exeDir string
 }
 
+const (
+	// DefaultServiceName is the service name of a single installation.
+	DefaultServiceName = "VersionRelay"
+	// DefaultSiteName is the page name when site_name is not set.
+	DefaultSiteName = "版本中转站"
+
+	maxSiteNameLen = 20
+)
+
+// serviceNameRe keeps the name safe for sc.exe, batch files and cookies.
+var serviceNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+
 // Load reads the YAML file at path, applies defaults and validates.
 // A missing file is an error only when path was given explicitly.
 func Load(path string, explicit bool) (*Config, error) {
@@ -207,6 +274,9 @@ func warnDeprecatedKeys(data []byte) {
 }
 
 func (c *Config) validate() error {
+	if err := c.Instance.normalize(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.Storage.Root) == "" {
 		return fmt.Errorf("配置 storage.root 未设置：必须指定存储根目录")
 	}

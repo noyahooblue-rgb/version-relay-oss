@@ -305,9 +305,15 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		_ = hashCache.Put(abs, rel, hashcache.Hashes{SHA256: h.SHA256, SHA1: h.SHA1, MD5: h.MD5})
 	})
 	pathB := new(atomic.Bool)
+	// The rule in force; the store that knows it opens further down.
+	versionRule := func() string { return diffstore.DefaultVersionPattern }
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"experimentalTransport": pathB.Load,
-	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html")
+		"siteName":              func() string { return cfg.Instance.SiteName },
+		// app.js groups the version cards with the same rule.
+		"versionRule":        func() string { return versionRule() },
+		"versionRuleDefault": func() bool { return versionRule() == diffstore.DefaultVersionPattern },
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html", "templates/settings-naming.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}
@@ -391,6 +397,8 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		pendingKick:  make(chan struct{}, 1),
 		pendingDone:  make(chan struct{}),
 	}
+
+	versionRule = s.versionPattern
 
 	s.initShare()
 	// N9-03: remove orphan .tmp files left under data_dir by a prior crash
@@ -1034,6 +1042,7 @@ type browseData struct {
 	DiffEnabled      bool
 	DiffCompare      bool // rc6 B1: DiffEnabled and not a 功能版本 layer
 	LatestChains     []ChainLatestSummary
+	UnreadVersions   int // versions the naming rule does not recognise (sysadmin only)
 	SQLListEnabled   bool
 	// M3 seal presentation (§3.1 badge, §6): the governing version's
 	// state for this directory, plus the version-management panel
@@ -1199,6 +1208,9 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 	data.DiffCompare = data.DiffEnabled && !diffstore.IsFeatureLayerRel(data.LayerRel)
 	if data.Depth == 0 {
 		data.LatestChains = s.LatestChains()
+		if data.IsAdmin {
+			data.UnreadVersions = s.unreadVersions()
+		}
 	}
 	data.SQLListEnabled = s.canReadFeature(r, access.FeatureSQLList)
 	for i := range segs {

@@ -52,6 +52,16 @@ func cmpNums(a, b []int) int {
 	return 0
 }
 
+// VersionNumbers returns the numbers a recognised name sorts by (its
+// version, then its build); nil for any other name.
+func VersionNumbers(pattern, name string) []int {
+	k, _ := featureOrderOf(pattern, name)
+	return k.nums
+}
+
+// CompareVersionNumbers orders two VersionNumbers results: 1 when a is newer.
+func CompareVersionNumbers(a, b []int) int { return cmpNums(a, b) }
+
 // CleanableFeatures maps every cleanable folder name to the newest
 // folder of its sub-version that supersedes it. Equal builds (the
 // same number list) supersede nothing.

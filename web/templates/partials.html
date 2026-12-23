@@ -1,7 +1,9 @@
 {{define "head"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.}} — 版本中转站 VersionRelay</title>
+<title>{{.}} — {{siteName}} VersionRelay</title>
+{{/* 版本卡片按这条规则分组（app.js 的 VR.verParts），和服务端用的是同一条 */}}
+<meta name="vr-version-rule" data-default="{{if versionRuleDefault}}1{{else}}0{{end}}" content="{{versionRule}}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23007AFF'/%3E%3Cstop offset='1' stop-color='%2300C7BE'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='24' height='24' rx='6' fill='url(%23g)'/%3E%3Cpath d='M12 4.5v9m0 0L8.8 10.3M12 13.5l3.2-3.2M6.5 18.5h11' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 {{/* 0.8.3 第二批 #1：vr-js 让页面内的面包屑与筛选框在 app.js 把它们搬进顶栏之前不显示（首屏不跳动，见 app.css）。 */}}
 <script>(function(){document.documentElement.classList.add("vr-js");try{var t=localStorage.getItem("vr-theme");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}catch(e){}})();</script>
@@ -21,7 +23,7 @@
   <div class="container">
     <a class="brand" href="/browse/">
       <span class="brand-mark"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 20.5h15"/></svg></span>
-      <span class="brand-txt">版本中转站</span>
+      <span class="brand-txt">{{siteName}}</span>
     </a>
     <nav class="crumbs" id="topbar-crumbs" aria-label="当前位置"></nav>
     <div class="topbar-search" id="topbar-search" role="search">
@@ -58,6 +60,7 @@
         <a href="/settings/jfrog" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>JFrog 仓库路径</a>
         <a href="/settings/space" role="menuitem"><svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>空间管理</a>
         {{if .IsAdmin}}<a href="/settings/access" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z"/></svg>开放范围与开关</a>{{end}}
+        {{if .IsAdmin}}<a href="/settings/naming" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M4 12.5V5.5A1.5 1.5 0 0 1 5.5 4h7L20 11.5 12.5 19z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg>版本命名规则</a>{{end}}
         {{if .IsAdmin}}<a href="/admin/audit" role="menuitem"><svg class="i" viewBox="0 0 24 24"><path d="M7 3.5h8L19 7.5v13H7z"/><path d="M14.5 3.5v4.5H19M10 12.5h5.5M10 16.5h5.5"/></svg>审计日志</a>{{end}}
         <hr>
         <button type="button" id="menu-password" role="menuitem"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="M11 11.5l8-8M16 6.5l2.5 2.5M14 8.5l2 2"/></svg>修改密码</button>

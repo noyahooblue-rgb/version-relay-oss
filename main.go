@@ -110,8 +110,9 @@ func usage() {
                            修改 JFrog 目标路径模板（只改给出的项，与网页设置页共用同一设置文件与校验）
   jfrog-target clear formal|func       清除正式/功能版本覆盖模板（改回用默认）
   install-service [-config <路径>] [-account <账户>] [--password-stdin] [-no-autostart] [-no-start]
-                           注册为 Windows 服务 VersionRelay（专用普通账户运行，需管理员；仅 Windows）
-  uninstall-service        删除 Windows 服务注册（不动数据与存储根；仅 Windows）
+                           注册为 Windows 服务（服务名取配置 instance.service_name，默认 VersionRelay；专用普通账户运行，需管理员；仅 Windows）
+  uninstall-service [-config <路径>] [-name <服务名>]
+                           删除 Windows 服务注册（不动数据与存储根；仅 Windows）
   cleanup [-config <路径>] [-days N] [-keep N] [-confirm]
                            旧版本清理：默认只预演清单；-confirm 且人工确认后移入回收区（§8.6）
   export-legacy [-config <路径>]   把比对数据库 vr.db 导出为旧版 diff/state.json（回退前用，需先停服务）

@@ -572,13 +572,25 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cfg := s.diffs.Config() // fields the form does not send keep their value
+	oldRule := strings.TrimSpace(cfg.VersionPattern)
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&cfg); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
+	cfg.VersionPattern = strings.TrimSpace(cfg.VersionPattern)
+	ruleChanged := cfg.VersionPattern != oldRule
+	if ruleChanged {
+		if err := diffstore.CheckVersionRule(cfg.VersionPattern); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if err := s.diffs.SaveConfig(cfg); err != nil {
 		writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
 		return
+	}
+	if ruleChanged {
+		s.applyNewVersionRule(ac.User, clientIP(r), oldRule, cfg.VersionPattern)
 	}
 	s.diffs.RunRetention()
 	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
@@ -600,6 +612,14 @@ func (s *Server) diffPausedText() string {
 	return ""
 }
 
+// auditDroppedBaselines records manual baselines that fit no chain any more.
+func (s *Server) auditDroppedBaselines() {
+	for _, db := range s.diffs.TakeDroppedBaselines() {
+		s.auditOp("system", "-", "比对基线迁移清理", db.OldKey,
+			"丢弃孤儿手动基线 baseline="+db.BaselineID+"（"+db.Reason+"）")
+	}
+}
+
 // auditDiffMigration records the last migration attempt and, once
 // the store is writable, captures the layers sealed while paused.
 func (s *Server) auditDiffMigration() {
@@ -615,10 +635,7 @@ func (s *Server) auditDiffMigration() {
 	}
 	// Orphan chain baselines dropped by ReconcileLegacyChains, which runs
 	// at start or, after a degraded start, on a successful retry.
-	for _, db := range s.diffs.TakeDroppedBaselines() {
-		s.auditOp("system", "-", "比对基线迁移清理", db.OldKey,
-			"丢弃孤儿手动基线 baseline="+db.BaselineID+"（"+db.Reason+"）")
-	}
+	s.auditDroppedBaselines()
 	// rc6 B1: 功能版本 lost their 已上生产 marks and cards.
 	fm := s.diffs.TakeFeatureMigration()
 	for _, m := range fm.ProductionCleared {
