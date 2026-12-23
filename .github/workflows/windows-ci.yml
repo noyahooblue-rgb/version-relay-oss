@@ -65,7 +65,8 @@ jobs:
       - name: go test (full suite on real Windows)
         shell: pwsh
         run: |
-          go test -count=1 ./... 2>&1 | Tee-Object -FilePath test-windows.log
+          # internal/web alone takes 5-10 min here, too close to the default 10m limit per package.
+          go test -count=1 -timeout 20m ./... 2>&1 | Tee-Object -FilePath test-windows.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Windows-specific tests (named, verbose)
