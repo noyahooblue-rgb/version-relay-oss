@@ -406,8 +406,8 @@ func (m *Manager) runTask(id string) {
 			}
 		}
 	})
-	// Phase 3: uploads for the folders phase 2 cleared, one after
-	// another or side by side (parallel.go).
+	// Phase 3: uploads for the folders phase 2 cleared, side by side
+	// or one after another (parallel.go).
 	switch m.uploadFolders(id, abs, classes, pending) {
 	case pfShutdown:
 		return // aborted; restart marks interrupted
@@ -482,6 +482,7 @@ func (m *Manager) precheckFolder(id string, idx int, given *prefixSnapshot) (cls
 				r.Skipped = len(manifest)
 				r.DoneBytes = r.TotalBytes
 			})
+		m.mutate(id, func(t *Task) { t.DoneBytes += t.Folders[idx].TotalBytes - fr.DoneBytes })
 		m.markFiles(id, fr.Name, func(f *FileEntry) { f.State = FileSkipped })
 		return cls, true, pfDone
 	case ClassEmpty, ClassResume:
@@ -545,8 +546,9 @@ func folderManifest(t *Task, folder string) map[string]fileCheck {
 // (§5/B4). Stop requests (§6) are honored at every phase
 // boundary: the upload phase finishes the file in flight
 // first; the snapshots run under the task context, which
-// StopTask cancels.
-func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) pfResult {
+// StopTask cancels. share is the folder's access to the task's
+// connections when folders run side by side, else nil.
+func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass, share *connShare) pfResult {
 	t, _ := m.getCopy(id)
 	fr := t.Folders[idx]
 	manifest := folderManifest(t, fr.Name)
@@ -574,6 +576,9 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 			})
 		return pfDone
 	}
+	if share != nil {
+		share.remote, share.seenAt = remote, time.Now()
+	}
 	cls = classifyFolder(manifest, remote)
 	switch cls.State {
 	case ClassBlocked:
@@ -589,6 +594,7 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 				r.Skipped = len(manifest)
 				r.DoneBytes = r.TotalBytes
 			})
+		m.mutate(id, func(t *Task) { t.DoneBytes += t.Folders[idx].TotalBytes - fr.DoneBytes })
 		m.markFiles(id, fr.Name, func(f *FileEntry) { f.State = FileSkipped })
 		return pfDone
 	case ClassEmpty, ClassResume:
@@ -634,7 +640,7 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 	}
 	var settled map[string]remoteEntry
 	if m.SpecUpload || m.HTTP != nil {
-		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest)
+		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest, share)
 		if bo.final {
 			return bo.res
 		}
@@ -649,8 +655,36 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 		if m.stopRequested(id) {
 			return pfStopped
 		}
+		_, release := share.acquire(newConnCall([]string{rel}, manifest))
+		if m.aborted() || m.stopRequested(id) {
+			release(false)
+			continue // the checks above end the folder
+		}
+		send, differ, err := m.lookAgain(id, idx, fr, []string{rel}, manifest, share)
+		if len(send) == 0 {
+			release(err == nil && len(differ) == 0)
+			switch {
+			case m.aborted() || m.stopRequested(id):
+				continue
+			case err != nil:
+				m.setFolderOutcome(id, idx, OutcomeUndetermined, "无法判定（不按远端为空处理）："+err.Error(),
+					func(r *FolderResult) {
+						if tail := searchErrTail(err); tail != "" {
+							r.Detail = m.scrubDetail(tail)
+						}
+					})
+				return pfDone
+			case len(differ) > 0:
+				m.blockDifferent(id, idx, fr, differ, manifest, share.remote)
+				return pfDone
+			}
+			continue // there already
+		}
+		m.markRepeated(id, fr, send, manifest, share)
 		m.setFolderCurrentFile(id, idx, rel)
-		if !m.uploadOne(id, idx, folderAbs, fr, rel, manifest[rel]) {
+		sent := m.uploadOne(id, idx, folderAbs, fr, rel, manifest[rel])
+		release(sent)
+		if !sent {
 			if m.aborted() {
 				return pfShutdown
 			}
@@ -804,7 +838,7 @@ func (m *Manager) uploadOne(id string, idx int, folderAbs string, fr FolderResul
 	target := fr.TargetPrefix + rel
 	var upErr error
 	var out string
-	attempts := 0
+	attempts, retries := 0, 0
 	// Transfer window of the attempt that decides the file (0.8.6,
 	// items 3/4): recorded on the file row, averaged by the
 	// remaining-time estimate.
@@ -845,7 +879,13 @@ func (m *Manager) uploadOne(id string, idx int, folderAbs string, fr FolderResul
 		attemptStart = time.Now()
 		m.beginAttempt(id, idx, fullRel, attempts, attemptStart)
 		ctx, cancel := m.taskCallCtx(id, m.UploadTimeout)
-		out, upErr = m.cli.UploadWithProgressCLI(ctx, srcAbs, target, folderAbs, onProgress)
+		out, upErr = m.cli.UploadWithProgressCLI(ctx, srcAbs, target, folderAbs, onProgress, func(line string) {
+			// As in callProgress.onLine: the CLI's own retries.
+			if strings.Contains(line, retryLine) && !strings.Contains(line, lastAttempt) {
+				retries++
+				m.noteRetry(id, fullRel, retries, line)
+			}
+		})
 		cancel()
 		attemptEnd = time.Now()
 		if upErr == nil {
@@ -885,7 +925,7 @@ func (m *Manager) uploadOne(id string, idx int, folderAbs string, fr FolderResul
 					t.Files[i].State = FileUploaded
 					setTransferWindow(&t.Files[i], attemptStart, attemptEnd)
 					t.Files[i].SentBytes = sz
-					t.Files[i].Attempts = attempts
+					t.Files[i].Attempts = attempts + retries
 				}
 			}
 			r := &t.Folders[idx]

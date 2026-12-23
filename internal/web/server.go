@@ -444,6 +444,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		return nil, err
 	}
 	jm.ParallelFolders = cfg.JFrog.ParallelFolders
+	jm.Connections = cfg.JFrog.UploadConnections
 	s.jfrog = jm
 	jm.SetOps(ops)
 	jm.SetHashCache(hashCache)

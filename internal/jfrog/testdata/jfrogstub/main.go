@@ -29,6 +29,8 @@
 //	                        (default: a fixed line; the P2 scrub test puts
 //	                        credential-shaped material here)
 //	JFROG_STUB_EXTRA_FILE   full remote path: added to state on every successful upload
+//	                        into its version folder
+//	JFROG_STUB_RETRY_WARN   substring: a single upload of a matching path warns of one retry
 //	JFROG_STUB_EMPTY_SHA    substring: rt search reports an EMPTY SHA-1 for matching paths
 //	                        (0.8.1: the comparison field is SHA-1 now)
 //	JFROG_STUB_OMIT_SIZE    substring: rt search OMITS the size field for
@@ -197,22 +199,35 @@ func loadState() (*state, string) {
 func saveState(st *state, p string) {
 	data, _ := json.Marshal(st)
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err == nil {
-		_ = os.Rename(tmp, p)
+	err := os.WriteFile(tmp, data, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, p)
+		// Windows refuses to replace a file that a test is reading.
+		for i := 0; err != nil && i < 100; i++ {
+			time.Sleep(10 * time.Millisecond)
+			err = os.Rename(tmp, p)
+		}
 	}
-	if os.Getenv("JFROG_STUB_LOCK") == "1" {
-		_ = os.Remove(p + ".lock")
+	_ = os.Remove(p + ".lock")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stub: cannot save state: %v\n", err)
+		os.Exit(3)
 	}
 }
 
-// lockState (JFROG_STUB_LOCK=1) keeps two stub processes from losing
+// sameFolder: both paths lie in one version folder, <repo>/<version>/.
+// Folders go side by side, so an extra file dropped by another folder's
+// upload could arrive before its own folder's pre-check.
+func sameFolder(extra, target string) bool {
+	e, t := strings.SplitN(extra, "/", 3), strings.SplitN(target, "/", 3)
+	return len(e) == 3 && len(t) == 3 && e[0] == t[0] && e[1] == t[1]
+}
+
+// lockState keeps two stub processes from losing
 // each other's state update: held from loadState to saveState. A lock
 // older than two seconds belongs to a process that ended without
 // saving.
 func lockState(p string) {
-	if os.Getenv("JFROG_STUB_LOCK") != "1" {
-		return
-	}
 	for {
 		f, err := os.OpenFile(p+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
@@ -368,13 +383,16 @@ func main() {
 			st, sp := loadState()
 			st.Files[pos[1]] = meta
 			st.Uploads++
-			if extra := os.Getenv("JFROG_STUB_EXTRA_FILE"); extra != "" {
+			if extra := os.Getenv("JFROG_STUB_EXTRA_FILE"); sameFolder(extra, pos[1]) {
 				// Simulate a third party dropping a file into the
 				// target tree while we upload (post-upload verify
 				// must then report extras).
 				st.Files[extra] = fileMeta{SHA256: strings.Repeat("e", 64), legacy: true}
 			}
 			saveState(st, sp)
+			if r := os.Getenv("JFROG_STUB_RETRY_WARN"); r != "" && strings.Contains(pos[1], r) {
+				fmt.Fprintln(os.Stderr, "[Warn] [Thread 0] Attempt 0 - Failure occurred while uploading to http://192.0.2.10/x - EOF")
+			}
 			fmt.Printf("stub: uploaded %s -> %s\n", filepath.Base(pos[0]), pos[1])
 			return
 		case "search":
@@ -658,7 +676,7 @@ func stubSpecUpload(specPath string, args []string) int {
 		st, sp := loadState()
 		st.Files[e.Target] = meta
 		st.Uploads++
-		if extra := os.Getenv("JFROG_STUB_EXTRA_FILE"); extra != "" {
+		if extra := os.Getenv("JFROG_STUB_EXTRA_FILE"); sameFolder(extra, e.Target) {
 			st.Files[extra] = fileMeta{SHA256: strings.Repeat("e", 64), legacy: true}
 		}
 		saveState(st, sp)

@@ -44,7 +44,8 @@ jfrog:
   cli_path: ""             # jfrog.exe 绝对路径（仅 v1，目标机 1.39.7）；空 = 在 PATH 中自动探测
   repo_name: ""            # 一键上传目标仓库名（原 JFROG_REPO_NAME）；空 = 未启用一键上传
   server_id: ""            # 可选：JFrog CLI 配置中的服务器 ID；空 = 用其默认配置
-  parallel_folders: ""     # 多个版本文件夹同时推：空 = 按上次自诊断自动决定；on = 总是；off = 逐个推
+  parallel_folders: ""     # 多个版本文件夹同时推：空或 on = 同时推，大文件先传；off = 逐个推
+  upload_connections: 4    # 一个上传任务同时传几个文件，1–8；现场只验证过 4
   # 凭据不在本文件：运维一次性执行 jfrog rt config 写进 JFrog CLI 自身配置（§7.5），
   # 配置后用 `version-relay.exe jfrog-ping` 自检连通性。
 # （0.7.0 起）日志无保留天数配置：日志按天切分到 <data_dir>/logs/ 下，
