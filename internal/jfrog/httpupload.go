@@ -28,12 +28,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,7 +123,7 @@ func NewHTTPUploader(cfg HTTPServerConfig) (*HTTPUploader, error) {
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns:          16,
-		MaxIdleConnsPerHost:   SpecThreads * 2,
+		MaxIdleConnsPerHost:   MaxConnections * 2,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   30 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Minute,
@@ -321,91 +321,75 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // httpTransfer is Path B's transfer step for one folder batch: up to
-// SpecThreads workers, each file checksum-deploy first. A stop request
+// connections() workers, each file checksum-deploy first. A stop request
 // takes effect between files (the files in flight finish). Files the
 // server refused with 403 go into refused; the caller's fresh snapshot
 // decides what actually landed.
 func (m *Manager) httpTransfer(ctx context.Context, id string, idx int, folderAbs string, fr FolderResult, batch []string, manifest map[string]fileCheck, refused map[string]bool, mu *sync.Mutex) error {
-	return m.httpTransferTimed(ctx, id, idx, folderAbs, fr, batch, manifest, refused, map[string]fileWindow{}, mu)
+	prog := m.newBatchProgress(id, idx, fr.Name, batch, manifest)
+	err := m.httpTransferTimed(ctx, id, folderAbs, fr, batch, manifest, prog, map[string]fileWindow{}, nil)
+	mu.Lock()
+	defer mu.Unlock()
+	maps.Copy(refused, prog.refused)
+	return err
 }
 
 // httpTransferTimed is httpTransfer that also records each file's own
-// transfer window into windows (guarded by mu; rc6 B3).
-func (m *Manager) httpTransferTimed(ctx context.Context, id string, idx int, folderAbs string, fr FolderResult, batch []string, manifest map[string]fileCheck, refused map[string]bool, windows map[string]fileWindow, mu *sync.Mutex) error {
+// transfer window into windows (guarded by prog.mu; rc6 B3) and takes
+// its connections from share.
+func (m *Manager) httpTransferTimed(ctx context.Context, id string, folderAbs string, fr FolderResult, batch []string, manifest map[string]fileCheck, prog *batchProgress, windows map[string]fileWindow, share *connShare) error {
 	// rc6 B3: largest first, so the total is not stretched by a big
 	// file that only starts when the small ones are done (ties keep
 	// the manifest order).
-	batch = append([]string(nil), batch...)
-	sort.SliceStable(batch, func(i, j int) bool { return manifest[batch[i]].Size > manifest[batch[j]].Size })
+	batch = bySizeDesc(batch, manifest)
 	jobs := make(chan string)
 	var wg sync.WaitGroup
-	started, finished, hits := 0, 0, 0
+	finished, hits := 0, 0 // guarded by prog.mu
 	var firstErr error
-	m.mutateMemory(id, func(t *Task) {
-		r := &t.Folders[idx]
-		r.BatchTotal, r.BatchStarted, r.BatchDone = len(batch), 0, 0
-	})
-	workers := SpecThreads
-	if workers > len(batch) {
-		workers = len(batch)
-	}
-	for w := 0; w < workers; w++ {
+	for range min(m.connections(), len(batch)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for rel := range jobs {
-				mu.Lock()
-				started++
-				st, fin := started, finished
-				mu.Unlock()
-				m.mutateMemory(id, func(t *Task) {
-					r := &t.Folders[idx]
-					r.BatchStarted, r.BatchDone = st, fin
-					r.CurrentFile = rel
-					r.CurrentFileSize = fileSizeOf(t, fr.Name+"/"+rel)
-					r.CurrentFileAttempt = 1
-					r.CurrentFileStartedAt = time.Now()
-				})
+				prog.beginFile(rel)
 				fileStart := time.Now()
 				res, err := m.HTTP.PutFile(ctx, filepath.Join(folderAbs, filepath.FromSlash(rel)), fr.TargetPrefix+rel, manifest[rel])
 				fileEnd := time.Now()
-				mu.Lock()
+				share.release()
+				prog.endFile(rel, err == nil)
+				prog.mu.Lock()
+				finished++
 				if err == nil {
 					windows[rel] = fileWindow{start: fileStart, end: fileEnd, hit: res.ChecksumHit}
 				}
-				finished++
 				if res.ChecksumHit {
 					hits++
 				}
 				if errors.Is(err, ErrHTTPForbidden) {
-					refused[rel] = true
+					prog.refused[rel] = true
 				} else if err != nil && firstErr == nil {
 					firstErr = err
 				}
-				st, fin = started, finished
-				mu.Unlock()
-				m.mutateMemory(id, func(t *Task) {
-					r := &t.Folders[idx]
-					r.BatchStarted, r.BatchDone = st, fin
-				})
+				prog.mu.Unlock()
 			}
 		}()
 	}
 dispatch:
 	for _, rel := range batch {
+		share.acquire(manifest[rel].Size)
 		if m.stopRequested(id) || m.aborted() {
+			share.release()
 			break
 		}
 		select {
-		case jobs <- rel:
+		case jobs <- rel: // the worker gives the connection back
 		case <-ctx.Done():
+			share.release()
 			break dispatch
 		}
 	}
 	close(jobs)
 	wg.Wait()
-	mu.Lock()
-	defer mu.Unlock()
 	m.logTask(id, fmt.Sprintf("文件夹 %s：实验传输完成 %d/%d 个请求，其中秒传命中 %d 个", fr.Name, finished, len(batch), hits))
 	if firstErr != nil {
 		return firstErr
@@ -482,13 +466,11 @@ func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[strin
 		return nil, err
 	}
 	out := map[string]bool{}
-	for start := 0; start < len(sha1s); start += 100 {
-		end := start + 100
-		if end > len(sha1s) {
-			end = len(sha1s)
-		}
+	for todo := sha1s; len(todo) > 0; {
+		ask := todo[:min(100, len(todo))]
+		todo = todo[len(ask):]
 		var terms []string
-		for _, h := range sha1s[start:end] {
+		for _, h := range ask {
 			if !isHexSHA1(h) {
 				continue
 			}
@@ -500,7 +482,8 @@ func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[strin
 		// repo, path and name must be in the include list: Artifactory
 		// refuses an AQL query from a non-admin account (the site has
 		// Deploy/Read only) whose results lack them.
-		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("repo","path","name","actual_sha1").limit(` + fmt.Sprint(len(terms)*20) + `)`
+		limit := len(terms) * 20
+		q := `items.find({"$or":[` + strings.Join(terms, ",") + `]}).include("repo","path","name","actual_sha1").limit(` + fmt.Sprint(limit) + `)`
 		target := u.base.JoinPath(splitEscapedPath(aqlPath)...)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(q))
 		if err != nil {
@@ -531,6 +514,19 @@ func (u *HTTPUploader) knownSHA1(ctx context.Context, sha1s []string) (map[strin
 		}
 		for _, r := range doc.Results {
 			out[strings.ToLower(r.SHA1)] = true
+		}
+		// A full answer may be all copies of a few common files: ask
+		// again for the ones it did not mention.
+		if len(doc.Results) >= limit {
+			var left []string
+			for _, h := range ask {
+				if !out[strings.ToLower(h)] {
+					left = append(left, h)
+				}
+			}
+			if len(left) < len(ask) {
+				todo = append(left, todo...)
+			}
 		}
 	}
 	return out, nil

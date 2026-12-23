@@ -115,6 +115,7 @@ func TestRC5B9SpecUploadOneCallPerFolder(t *testing.T) {
 	t.Setenv("JFROG_STUB_SPEC_LOG", specLog)
 	files := b9Files()
 	fx := b9Fixture(t, files)
+	fx.mgr.ParallelFolders = ParallelOff // side by side: TestAuditParallelFolders
 	task := b9Run(t, fx, StateDone)
 
 	calls := b9SpecLog(t, specLog)

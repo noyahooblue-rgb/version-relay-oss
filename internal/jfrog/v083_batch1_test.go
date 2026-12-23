@@ -288,6 +288,8 @@ func TestV083StopDuringUploadKeepsBlockedAndReleasesLocks(t *testing.T) {
 // refused overwrite).
 func TestV083Upload403DifferentBlockedWithRefusalWording(t *testing.T) {
 	fx := newFixture(t)
+	// The window below is A's own only when A goes alone.
+	fx.mgr.ParallelFolders = ParallelOff
 	stubSeed(t, fx.stateEnv, map[string]string{})
 	t.Setenv("JFROG_STUB_UPLOAD_403", "散装.txt")
 	t.Setenv("JFROG_STUB_UPLOAD_DELAY_MS", "1200")

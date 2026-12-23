@@ -8,40 +8,8 @@ import (
 	"time"
 )
 
-func diagTask(id string, at time.Time, single, quad float64) *Task {
-	return &Task{ID: id, State: StateDone, Diag: &SpeedDiag{State: "done", FinishedAt: at, SingleMBps: single, QuadMBps: quad}}
-}
-
-// TestAuditParallelDecision: side by side only when the latest
-// self-diagnosis found more connections clearly faster, or as set.
-func TestAuditParallelDecision(t *testing.T) {
-	now := time.Now()
-	for _, c := range []struct {
-		name  string
-		set   string
-		tasks []*Task
-		want  bool
-	}{
-		{"never measured", ParallelAuto, nil, false},
-		{"no gain", ParallelAuto, []*Task{diagTask("a", now, 100, 110)}, false},
-		{"gain", ParallelAuto, []*Task{diagTask("a", now, 30, 90)}, true},
-		{"latest counts", ParallelAuto, []*Task{diagTask("a", now.Add(-time.Hour), 30, 90), diagTask("b", now, 100, 101)}, false},
-		{"off", ParallelOff, []*Task{diagTask("a", now, 30, 90)}, false},
-		{"on", ParallelOn, nil, true},
-	} {
-		m := &Manager{tasks: map[string]*Task{}, ParallelFolders: c.set}
-		for _, tk := range c.tasks {
-			m.tasks[tk.ID] = tk
-		}
-		if got, why := m.useParallelFolders(); got != c.want || got && why == "" {
-			t.Errorf("%s: %v %q", c.name, got, why)
-		}
-	}
-}
-
 func parallelFixture(t *testing.T, files map[string]string, mode string) *fixture {
 	t.Helper()
-	t.Setenv("JFROG_STUB_LOCK", "1")
 	t.Setenv("JFROG_STUB_UPLOAD_DELAY_MS", "700")
 	fx := newLayerFixtureCustom(t, files)
 	fx.mgr.ParallelFolders = mode
@@ -49,31 +17,34 @@ func parallelFixture(t *testing.T, files map[string]string, mode string) *fixtur
 }
 
 // maxOverlap is the largest number of folders in their upload phase at
-// one time, weighted by how many files each can send at once.
+// one time, and of transfers: files sent alone and CLI calls carrying
+// several (their files share one window).
 func maxOverlap(tk *Task) (folders, conns int) {
-	type span struct {
-		a, b time.Time
-		n    int
+	type span struct{ a, b time.Time }
+	most := func(spans map[span]bool) (n int) {
+		for s := range spans {
+			at := 0
+			for o := range spans {
+				if !o.a.After(s.a) && o.b.After(s.a) {
+					at++
+				}
+			}
+			n = max(n, at)
+		}
+		return n
 	}
-	var spans []span
+	phases, transfers := map[span]bool{}, map[span]bool{}
 	for _, fr := range tk.Folders {
 		for _, sp := range fr.Spans {
 			if sp.Phase == PhaseUpload {
-				spans = append(spans, span{sp.StartedAt, sp.FinishedAt, min(SpecThreads, fr.FileCount)})
+				phases[span{sp.StartedAt, sp.FinishedAt}] = true
 			}
 		}
 	}
-	for _, s := range spans {
-		f, c := 0, 0
-		for _, o := range spans {
-			if !o.a.After(s.a) && o.b.After(s.a) {
-				f++
-				c += o.n
-			}
-		}
-		folders, conns = max(folders, f), max(conns, c)
+	for _, f := range tk.Files {
+		transfers[span{f.StartedAt, f.FinishedAt}] = true
 	}
-	return
+	return most(phases), most(transfers)
 }
 
 func TestAuditParallelFolders(t *testing.T) {
@@ -81,10 +52,10 @@ func TestAuditParallelFolders(t *testing.T) {
 	for i := range 4 {
 		files[fmt.Sprintf("V1.0.%dA/app.bin", i)] = fmt.Sprintf("content %d", i)
 	}
-	for i := range 5 { // uses all four connections: runs alone
+	for i := range 5 { // more files than connections: must not keep the others waiting
 		files[fmt.Sprintf("V2.0.0A/f%d.bin", i)] = fmt.Sprintf("many %d", i)
 	}
-	for _, mode := range []string{ParallelOff, ParallelOn} {
+	for _, mode := range []string{ParallelOff, ParallelAuto, ParallelOn} {
 		t.Run(mode, func(t *testing.T) {
 			fx := parallelFixture(t, files, mode)
 			task, _, err := startLayer(t, fx.mgr, "alice", "192.0.2.1", testLayerRel, LayerStartOptions{})
@@ -99,7 +70,7 @@ func TestAuditParallelFolders(t *testing.T) {
 			if mode == ParallelOff && folders != 1 {
 				t.Errorf("%d folders at once although switched off", folders)
 			}
-			if mode == ParallelOn && (folders < 3 || conns > SpecThreads) {
+			if mode != ParallelOff && (folders < 3 || conns > DefaultConnections) {
 				t.Errorf("%d folders, %d transfers at once", folders, conns)
 			}
 		})

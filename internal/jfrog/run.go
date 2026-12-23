@@ -406,8 +406,8 @@ func (m *Manager) runTask(id string) {
 			}
 		}
 	})
-	// Phase 3: uploads for the folders phase 2 cleared, one after
-	// another or side by side (parallel.go).
+	// Phase 3: uploads for the folders phase 2 cleared, side by side
+	// or one after another (parallel.go).
 	switch m.uploadFolders(id, abs, classes, pending) {
 	case pfShutdown:
 		return // aborted; restart marks interrupted
@@ -545,8 +545,9 @@ func folderManifest(t *Task, folder string) map[string]fileCheck {
 // (§5/B4). Stop requests (§6) are honored at every phase
 // boundary: the upload phase finishes the file in flight
 // first; the snapshots run under the task context, which
-// StopTask cancels.
-func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) pfResult {
+// StopTask cancels. share is the folder's access to the task's
+// connections when folders run side by side, else nil.
+func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass, share *connShare) pfResult {
 	t, _ := m.getCopy(id)
 	fr := t.Folders[idx]
 	manifest := folderManifest(t, fr.Name)
@@ -634,7 +635,7 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 	}
 	var settled map[string]remoteEntry
 	if m.SpecUpload || m.HTTP != nil {
-		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest)
+		bo := m.uploadBatch(id, idx, folderAbs, fr, missing, manifest, share)
 		if bo.final {
 			return bo.res
 		}
@@ -649,8 +650,15 @@ func (m *Manager) processFolder(id, layerAbs string, idx int, cls remoteClass) p
 		if m.stopRequested(id) {
 			return pfStopped
 		}
+		share.acquire(manifest[rel].Size)
+		if m.aborted() || m.stopRequested(id) {
+			share.release()
+			continue // the checks above end the folder
+		}
 		m.setFolderCurrentFile(id, idx, rel)
-		if !m.uploadOne(id, idx, folderAbs, fr, rel, manifest[rel]) {
+		sent := m.uploadOne(id, idx, folderAbs, fr, rel, manifest[rel])
+		share.release()
+		if !sent {
 			if m.aborted() {
 				return pfShutdown
 			}

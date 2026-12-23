@@ -14,16 +14,19 @@ package jfrog
 // SpeedSummary comes from the per-file transfer windows the task
 // already records. SpeedDiag (after the task, in the background, off
 // with publish config self_diagnosis_off) measures:
-//   - the network: the first 256 MiB of the largest file this task
-//     sent, downloaded once over one connection and once over four
-//     (byte ranges), read and thrown away (never written to disk);
-//   - the local disk: the same 256 MiB read from the local file;
+//   - the network: the largest file this task sent, downloaded for up to
+//     diagWindow over one connection and then over four (byte ranges),
+//     read and thrown away (never written to disk). The rate comes from
+//     what arrived in that time, so a slow or cut connection still gives
+//     a number;
+//   - the local disk: up to 256 MiB read from the local file;
 //   - proxy and round trip: whether the JFrog address goes through a
 //     proxy, and the time of one HEAD.
-// Its verdict is upload rate ÷ single-connection download rate: 70 %
-// or more means the network is the limit. Every request is a GET or
-// HEAD through artifactoryDo's method/path gate: nothing is written
-// and nothing is deleted.
+//
+// Its verdict compares one connection's upload rate with one
+// connection's download rate: 70 % or more means the network is the
+// limit. Every request is a GET or HEAD through artifactoryDo's
+// method/path gate: nothing is written and nothing is deleted.
 
 import (
 	"context"
@@ -162,8 +165,13 @@ const (
 	DiagUncertain    = "uncertain" // upload faster than download: likely checksum deploys
 )
 
-// diagSample is how much of the file each measurement reads.
-var diagSample int64 = 256 * mib
+// diagSample is the most each measurement reads, diagWindow the longest
+// a download measurement runs. diagMinSample: less than this is no rate.
+var (
+	diagSample    int64 = 256 * mib
+	diagWindow          = 20 * time.Second
+	diagMinSample int64 = 256 << 10
+)
 
 // diagMinUpload: below this the upload rate is noise (connection set-up
 // dominates), so no diagnosis is run.
@@ -177,18 +185,25 @@ type SpeedDiag struct {
 	File        string    `json:"file,omitempty"` // manifest-relative name of the sample file
 	SampleBytes int64     `json:"sample_bytes,omitempty"`
 	UploadMBps  float64   `json:"upload_mb_s,omitempty"`
-	Uncertain   bool      `json:"checksum_unknown,omitempty"`
-	SingleMBps  float64   `json:"single_mb_s,omitempty"`
-	QuadMBps    float64   `json:"quad_mb_s,omitempty"`
-	DiskMBps    float64   `json:"disk_mb_s,omitempty"`
-	RTTMS       int64     `json:"rtt_ms,omitempty"`
+	// ConnMBps is the sample file's own upload rate over its one
+	// connection (0 = unknown, it shared a CLI call): with several files
+	// at once UploadMBps is the sum of the connections.
+	ConnMBps   float64 `json:"conn_mb_s,omitempty"`
+	Uncertain  bool    `json:"checksum_unknown,omitempty"`
+	SingleMBps float64 `json:"single_mb_s,omitempty"`
+	QuadMBps   float64 `json:"quad_mb_s,omitempty"`
+	DiskMBps   float64 `json:"disk_mb_s,omitempty"`
+	RTTMS      int64   `json:"rtt_ms,omitempty"`
 	// ViaProxy: the JFrog address goes through a proxy. The address
 	// itself is never kept here (task records are shown to every
 	// version admin; the address is for system admins, self_check).
-	ViaProxy   bool    `json:"via_proxy,omitempty"`
-	Ratio      float64 `json:"ratio,omitempty"` // upload ÷ single download
-	Verdict    string  `json:"verdict,omitempty"`
-	Conclusion string  `json:"conclusion"`
+	ViaProxy bool    `json:"via_proxy,omitempty"`
+	Ratio    float64 `json:"ratio,omitempty"` // one connection: upload ÷ download
+	// Cut: a download was cut off by the other side (JFrog or a device
+	// in between) before its time was up.
+	Cut        bool   `json:"cut,omitempty"`
+	Verdict    string `json:"verdict,omitempty"`
+	Conclusion string `json:"conclusion"`
 }
 
 // proxyFunc is the proxy choice the uploads use (a seam for tests:
@@ -287,11 +302,15 @@ func (m *Manager) startSpeedDiag(id string) {
 	local := layerAbs + string(os.PathSeparator) + strings.ReplaceAll(f.Rel, "/", string(os.PathSeparator))
 	repoPath := fr.TargetPrefix + strings.TrimPrefix(f.Rel, fr.Name+"/")
 	d := &SpeedDiag{State: "running", StartedAt: time.Now(), File: f.Rel, UploadMBps: t.Speed.MBps, Uncertain: t.Speed.Uncertain}
+	if !f.BatchWindow {
+		d.ConnMBps = mbps(f.Size, f.FinishedAt.Sub(f.StartedAt))
+		d.Uncertain = f.MaybeHit
+	}
 	m.setDiag(id, d)
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		ctx, cancel := context.WithTimeout(m.ctx, 15*time.Minute)
+		ctx, cancel := context.WithTimeout(m.ctx, 5*time.Minute)
 		defer cancel()
 		res := m.runSpeedDiag(ctx, *d, local, repoPath, f.Size)
 		res.FinishedAt = time.Now()
@@ -309,7 +328,7 @@ func (m *Manager) setDiag(id string, d *SpeedDiag) {
 func (m *Manager) runSpeedDiag(ctx context.Context, d SpeedDiag, local, repoPath string, size int64) SpeedDiag {
 	fail := func(msg string) SpeedDiag {
 		d.State, d.Verdict = "failed", DiagFailed
-		d.Conclusion = "自诊断未完成：" + netErrText(msg) + "（只读，不影响已完成的上传）"
+		d.Conclusion = "自诊断未完成：" + transferErrText(msg) + "（只读，不影响已完成的上传）"
 		return d
 	}
 	cfg, err := LoadHTTPServerConfig(m.cli.HomeDir, m.cli.ServerID)
@@ -326,51 +345,25 @@ func (m *Manager) runSpeedDiag(ctx context.Context, d SpeedDiag, local, repoPath
 	if size < n {
 		n = size
 	}
-	d.SampleBytes = n
 
 	if rtt, err := u.headRTT(ctx, repoPath); err == nil {
 		d.RTTMS = rtt.Milliseconds()
 	}
-	// One connection.
-	start := time.Now()
-	got, err := u.getRange(ctx, repoPath, 0, n)
+	var got int64
+	got, d.SingleMBps, d.Cut, err = u.measureDownload(ctx, repoPath, n, 1)
 	if err != nil {
 		return fail("单连接下载：" + err.Error())
 	}
-	d.SingleMBps = mbps(got, time.Since(start))
-	// Four connections, a quarter each, fresh connections so the
-	// four really run side by side.
+	d.SampleBytes = got
+	// Fresh connections so the four really run side by side.
 	u.Close()
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var quadErr error
-	var quadGot int64
-	part := n / 4
-	start = time.Now()
-	for i := int64(0); i < 4; i++ {
-		off, ln := i*part, part
-		if i == 3 {
-			ln = n - off
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			g, err := u.getRange(ctx, repoPath, off, ln)
-			mu.Lock()
-			quadGot += g
-			if err != nil && quadErr == nil {
-				quadErr = err
-			}
-			mu.Unlock()
-		}()
-	}
-	wg.Wait()
-	if quadErr == nil {
-		d.QuadMBps = mbps(quadGot, time.Since(start))
+	if _, rate, cut, err := u.measureDownload(ctx, repoPath, n, 4); err == nil {
+		d.QuadMBps = rate
+		d.Cut = d.Cut || cut
 	}
 	// Local disk: the same bytes from the local copy.
 	if fh, err := os.Open(local); err == nil {
-		start = time.Now()
+		start := time.Now()
 		rd, _ := io.Copy(io.Discard, io.LimitReader(fh, n))
 		_ = fh.Close()
 		d.DiskMBps = mbps(rd, time.Since(start))
@@ -380,6 +373,53 @@ func (m *Manager) runSpeedDiag(ctx context.Context, d SpeedDiag, local, repoPath
 	return d
 }
 
+// measureDownload reads the first n bytes of repoPath over conns
+// connections, for at most diagWindow, and returns the rate of what
+// arrived. cut: the other side ended a download early. An error means
+// too little arrived to tell a rate.
+func (u *HTTPUploader) measureDownload(ctx context.Context, repoPath string, n int64, conns int) (got int64, rate float64, cut bool, err error) {
+	wctx, cancel := context.WithTimeout(ctx, diagWindow)
+	defer cancel()
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		part = n / int64(conns)
+	)
+	start := time.Now()
+	for i := range int64(conns) {
+		off, ln := i*part, part
+		if i == int64(conns)-1 {
+			ln = n - off
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			g, e := u.getRange(wctx, repoPath, off, ln)
+			mu.Lock()
+			defer mu.Unlock()
+			got += g
+			if e != nil && wctx.Err() == nil {
+				cut = cut || g > 0
+			}
+			if e != nil && err == nil {
+				err = e
+			}
+		}()
+	}
+	wg.Wait()
+	took := time.Since(start)
+	if ctx.Err() != nil {
+		return got, 0, cut, ctx.Err()
+	}
+	if err != nil && got < min(diagMinSample, n) {
+		if wctx.Err() != nil {
+			err = fmt.Errorf("%d 秒内几乎没有收到数据", int(diagWindow.Seconds()))
+		}
+		return got, 0, cut, err
+	}
+	return got, mbps(got, took), cut, nil
+}
+
 // judgeSpeed sets Ratio, Verdict and the one-sentence conclusion.
 func judgeSpeed(d *SpeedDiag) {
 	if d.SingleMBps <= 0 {
@@ -387,8 +427,14 @@ func judgeSpeed(d *SpeedDiag) {
 		d.Conclusion = "自诊断未能测出下载速度"
 		return
 	}
-	d.Ratio = d.UploadMBps / d.SingleMBps
-	head := fmt.Sprintf("本次上传 %.1f MB/s，单连接下载 %.1f MB/s（%.0f%%）", d.UploadMBps, d.SingleMBps, d.Ratio*100)
+	up := d.UploadMBps
+	head := fmt.Sprintf("本次上传 %.1f MB/s", up)
+	if d.ConnMBps > 0 {
+		up = d.ConnMBps
+		head += fmt.Sprintf("，最大的文件单连接上传 %.1f MB/s", up)
+	}
+	d.Ratio = up / d.SingleMBps
+	head += fmt.Sprintf("，单连接下载 %.1f MB/s（%.0f%%）", d.SingleMBps, d.Ratio*100)
 	if d.QuadMBps > 0 {
 		head += fmt.Sprintf("，四连接下载 %.1f MB/s", d.QuadMBps)
 	}
@@ -398,8 +444,11 @@ func judgeSpeed(d *SpeedDiag) {
 	if d.RTTMS > 0 {
 		head += fmt.Sprintf("，往返 %d ms", d.RTTMS)
 	}
+	if d.Cut {
+		head += "，测速中途连接被对方断开过，按已收到的数据计算"
+	}
 	switch {
-	case d.Ratio > 1.05 || (d.Uncertain && d.UploadMBps > d.SingleMBps):
+	case d.Uncertain && d.Ratio > 1 || d.ConnMBps == 0 && d.Ratio > 1.05:
 		// Faster than the network can carry one connection: bytes were
 		// not all sent, i.e. checksum deploys were counted.
 		d.Verdict = DiagUncertain
@@ -408,7 +457,7 @@ func judgeSpeed(d *SpeedDiag) {
 		d.Verdict = DiagNetworkLimit
 		d.Conclusion = head + "。结论：网络本身就这么快，上传已到顶"
 		if d.QuadMBps > d.SingleMBps*1.5 {
-			d.Conclusion += "；四连接明显更快，说明单连接被限速，可请 JFrog 管理员评估分片上传（需云存储）"
+			d.Conclusion += "；四连接明显更快，说明每条连接各有上限：多个大文件同时传能缩短总时间，单个大文件不会变快"
 		}
 	case d.ViaProxy:
 		d.Verdict = DiagProxy
