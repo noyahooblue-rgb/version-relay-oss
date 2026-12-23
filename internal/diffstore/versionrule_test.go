@@ -200,3 +200,57 @@ func TestMergedChainsKeepNewerBaseline(t *testing.T) {
 		}
 	}
 }
+
+// Versions of different length in one product: the browser test reads the
+// same lists, oldest name first.
+func TestVersionOrderSharedWithBrowser(t *testing.T) {
+	raw, err := os.ReadFile("testdata/version-names.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Orders []struct {
+			Preset string
+			Names  []string
+		}
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil || len(fx.Orders) == 0 {
+		t.Fatalf("fixture: %v, %d orders", err, len(fx.Orders))
+	}
+	presets := map[string]string{}
+	for _, p := range VersionRulePresets() {
+		presets[p.ID] = p.Pattern
+	}
+	for _, o := range fx.Orders {
+		pattern := presets[o.Preset]
+		for i, older := range o.Names {
+			for _, newer := range o.Names[i+1:] {
+				got := CleanableFeatures(pattern, []string{newer, older})
+				if len(got) != 1 || got[older] != newer {
+					t.Errorf("%s: cleanable of %s and %s = %v, want only the first", o.Preset, older, newer, got)
+				}
+				if CompareVersionOrder(VersionOrderOf(pattern, newer), VersionOrderOf(pattern, older)) != 1 {
+					t.Errorf("%s: %s must sort after %s", o.Preset, newer, older)
+				}
+			}
+		}
+	}
+}
+
+// Nobody can tell from the name whether 2.3rc1 is before or after 2.3, so
+// neither may be offered for cleanup because of the other.
+func TestCleanableFeaturesUnknownMarks(t *testing.T) {
+	got := CleanableFeatures(DefaultVersionPattern, []string{
+		"DEMO-O-DEMO_V2.3rc1_B10", "DEMO-O-DEMO_V2.3rc1_B12", "DEMO-O-DEMO_V2.3_B11", "DEMO-O-DEMO_V2.3rc2_B1",
+	})
+	if len(got) != 1 || got["DEMO-O-DEMO_V2.3rc1_B10"] != "DEMO-O-DEMO_V2.3rc1_B12" {
+		t.Errorf("cleanable = %v", got)
+	}
+}
+
+// The browser cannot compile a rule that names two groups the same.
+func TestCheckVersionRuleRefusesRepeatedGroupName(t *testing.T) {
+	if err := CheckVersionRule(`^(?:(?P<app>a+)|(?P<app>b+))_V(?P<ver>[0-9.]+)_B(?P<build>[0-9]+)$`); err == nil {
+		t.Error("accepted")
+	}
+}

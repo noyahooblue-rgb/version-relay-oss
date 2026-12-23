@@ -31,7 +31,9 @@ function load(pattern: string | null): VR {
 }
 
 type Case = { preset?: string; pattern?: string; name: string; product?: string; ver?: string; sub?: string; build?: string; unrecognized?: boolean };
-const fixture = JSON.parse(readFileSync(new URL("internal/diffstore/testdata/version-names.json", root), "utf8")) as { cases: Case[] };
+const fixture = JSON.parse(readFileSync(new URL("internal/diffstore/testdata/version-names.json", root), "utf8")) as {
+  cases: Case[]; orders: { preset: string; names: string[] }[];
+};
 
 test("names read the same as on the server", () => {
   assert.ok(fixture.cases.length > 5);
@@ -70,4 +72,13 @@ test("a product without sub-versions is one group, newest version first", () => 
   assert.equal(vr.bigBuild(vr.verParts("DEMO-O-DEMO_V2.3.18_B7.10")), "<small>2.3.18 B7.</small>10");
   const semver = load(presetPattern("semver"));
   assert.equal(semver.bigBuild(semver.verParts("demo2-2.3.18")), "<small>2.3.</small>18");
+});
+
+test("versions of different length sort the same as on the server", () => {
+  assert.ok(fixture.orders.length > 3);
+  for (const o of fixture.orders) {
+    const [g, ...rest] = load(presetPattern(o.preset)).verGroups(o.names);
+    assert.equal(rest.length, 0, o.preset);
+    assert.deepEqual([g!.latest.name, ...g!.older.map((x) => x.name)], [...o.names].reverse());
+  }
 });

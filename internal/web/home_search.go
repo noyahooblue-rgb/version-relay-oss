@@ -37,7 +37,7 @@ type SearchIndexEntry struct {
 
 	// Pre-lowercased fields for <= 1s search over 10,000+ versions.
 	nameLower    string
-	order        []int // the version and build numbers of the name
+	order        diffstore.VersionOrder // the version and build numbers of the name
 	filesLower   []string
 	classesLower []string
 }
@@ -394,7 +394,7 @@ func (s *Server) versionPattern() string {
 func applyVersionRule(pattern string, e *SearchIndexEntry) {
 	parsed := diffstore.ParseVersionName(pattern, e.VersionName)
 	e.ChainKey, e.Build, e.Unrecognized = "", parsed.Build, parsed.Unrecognized
-	e.order = diffstore.VersionNumbers(pattern, e.VersionName)
+	e.order = diffstore.VersionOrderOf(pattern, e.VersionName)
 	if segs := strings.Split(e.VersionRel, "/"); !parsed.Unrecognized && len(segs) >= 3 {
 		e.ChainKey = diffstore.MakeChainKey(segs[0], segs[1], segs[2], parsed.Region, parsed.App, parsed.SubVersion)
 	}
@@ -618,7 +618,7 @@ func compareVersionOrder(a, b SearchIndexEntry) int {
 		return -1
 	}
 	// Put here together (one copy or one upload): the numbers decide.
-	if c := diffstore.CompareVersionNumbers(a.order, b.order); c != 0 {
+	if c := diffstore.CompareVersionOrder(a.order, b.order); c != 0 {
 		return c
 	}
 	if a.VersionName > b.VersionName {

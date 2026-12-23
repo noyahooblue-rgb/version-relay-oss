@@ -1427,7 +1427,7 @@
   // 版本名怎么读，由「版本命名规则」决定；规则写在页面的 vr-version-rule 里，和服务端是同一条。
   // 默认规则下，带子版本字母的名字（<前缀>_V01.1Y_B53.07）：B 之前相同的是同一个子版本，
   // B 后面的数字最大的是最新版。没有子版本的名字（V2.3.1 这样全是数字）和自定义规则：
-  // 同一产品、同一子版本为一组，按版本和构建号里的数字从左到右比大小。
+  // 同一产品、同一子版本为一组，先比版本里的数字，相同再比构建号（V2.3_B10 早于 V2.3.1_B1），和服务端 featureorder.go 一致。
   // 认不出的名字各自单独成组（不猜）。
   // VR.verGroups(names) → [{key, sub, label, latest, older: [新→旧]}]，组按首次出现排序；
   // VR.verParts(name) → {key, sub, build, num, nums, ver, app, full}。
@@ -1438,9 +1438,16 @@
     verRuleDefault = m.getAttribute("data-default") !== "0";
     try { verRule = new RegExp(m.getAttribute("content").trim().replace(/\(\?P</g, "(?<")); } catch (e) { verRule = null; }
   })();
+  function numsIn(s) { return (s.match(/\d+/g) || []).map(Number); }
+  // 2.3 和 2.3.0 是同一个版本：末尾的 0 不参与比较
+  function verNums(s) {
+    var n = numsIn(s);
+    while (n.length && !n[n.length - 1]) n.pop();
+    return n;
+  }
   VR.verParts = function (name) {
     name = String(name);
-    var alone = { key: name, sub: "", build: name, num: "", nums: [], ver: "", app: "" };
+    var alone = { key: name, sub: "", build: name, num: "", nums: [[], []], ver: "", app: "" };
     var r = verRule && verRule.exec(name.trim()), g = r && r.groups;
     if (g) {
       var ver = g.ver || "", build = g.build || "", letter = /[A-Za-z]$/.exec(ver);
@@ -1454,7 +1461,9 @@
         var app = (g.region ? g.region + "-" : "") + (g.app || "");
         return {
           key: app + "|" + sub, sub: sub, build: (pre ? pre[1] : "") + build, num: /[^.]*$/.exec(build)[0],
-          nums: ((ver + " " + build).match(/\d+/g) || []).map(Number), ver: ver, app: app,
+          // 构建号用点直接接在版本后面（2.3.18）时，它是版本的最后一段，连着比
+          nums: name.slice(0, at).endsWith(ver + ".") ? [verNums(ver + "." + build), []] : [verNums(ver), numsIn(build)],
+          ver: ver, app: app,
           full: name.slice(from, at + build.length).replace(/[-_]+/g, " ")
         };
       }
@@ -1467,15 +1476,18 @@
     return {
       key: m[1] + m[2], sub: v.length > 1 ? v[v.length - 1] : m[2],
       build: "B" + m[3] + (m[4] ? "." + m[4] : ""), num: m[4] || m[3],
-      nums: m[4] ? [+m[3], +m[4]] : [+m[3]], ver: "", app: ""
+      nums: [[], m[4] ? [+m[3], +m[4]] : [+m[3]]], ver: "", app: ""
     };
   };
   // 新的在前；一个的数字是另一个的开头时，短的更旧（B53 早于 B53.01）
-  function newerFirst(a, b) {
-    for (var i = 0; i < a.nums.length && i < b.nums.length; i++) {
-      if (a.nums[i] !== b.nums[i]) return b.nums[i] - a.nums[i];
+  function numsDesc(a, b) {
+    for (var i = 0; i < a.length && i < b.length; i++) {
+      if (a[i] !== b[i]) return b[i] - a[i];
     }
-    return b.nums.length - a.nums.length;
+    return b.length - a.length;
+  }
+  function newerFirst(a, b) {
+    return numsDesc(a.nums[0], b.nums[0]) || numsDesc(a.nums[1], b.nums[1]);
   }
   // 大卡上的版本号：大字是最后一段，前面的「B53.」用小字，免得 B43.02 和 B44.02 看着一样。
   VR.bigBuild = function (p) {

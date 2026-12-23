@@ -58,6 +58,13 @@ func CheckVersionRule(pattern string) error {
 			return fmt.Errorf("版本命名规则缺少%s：要有一个名为 %s 的分组，写作 (?P<%s>…)", g.what, g.name, g.name)
 		}
 	}
+	seen := map[string]bool{}
+	for _, g := range re.SubexpNames() {
+		if g != "" && seen[g] {
+			return fmt.Errorf("版本命名规则里有两个分组都叫 %s，浏览器读不了；每个名字只能用一次", g)
+		}
+		seen[g] = true
+	}
 	if err := portableRule(pattern); err != nil {
 		return err
 	}

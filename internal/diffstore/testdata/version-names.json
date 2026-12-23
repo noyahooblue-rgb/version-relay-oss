@@ -13,5 +13,13 @@
     { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-(?P<sub>[a-z]*)-(?P<build>[0-9]+)$", "name": "demo-1.2-east-5", "product": "demo", "ver": "1.2", "sub": "east", "build": "5" },
     { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9a-z.]+)(?P<sub>)-(?P<build>[0-9]+)$", "name": "demo-1.2a-5", "product": "demo", "ver": "1.2a", "sub": "", "build": "5" },
     { "pattern": "^(?P<app>[A-Za-z0-9-]+)_V(?P<ver>[0-9A-Za-z.]+)_B(?P<build>[0-9A-Za-z.]+)$", "name": "DEMO-G-APP_Vnext_Bfinal", "product": "DEMO-G-APP", "ver": "next", "sub": "T", "build": "final" }
+  ],
+  "orders_note": "每组从旧到新；同一产品里两段和三段的版本号会混用。",
+  "orders": [
+    { "preset": "standard", "names": ["DEMO-G-APP_V01.1Y_B9", "DEMO-G-APP_V01.1Y_B44", "DEMO-G-APP_V01.1Y_B44.09", "DEMO-G-APP_V01.1Y_B44.10"] },
+    { "preset": "standard", "names": ["DEMO-O-DEMO_V2.3_B10", "DEMO-O-DEMO_V2.3.1_B1", "DEMO-O-DEMO_V2.3.1_B2", "DEMO-O-DEMO_V2.10_B1"] },
+    { "preset": "no_region", "names": ["DEMOAPP_V2.3_B10", "DEMOAPP_V2.3.0_B11", "DEMOAPP_V2.3_B12", "DEMOAPP_V2.3.1_B1"] },
+    { "preset": "loose", "names": ["demo-app-v1.0-b20", "demo-app-v1.0.1-b2", "demo-app-1.0.1.b3"] },
+    { "preset": "semver", "names": ["demo-app-2.3", "demo-app-2.3.9", "demo-app-2.3.18", "demo-app-2.10"] }
   ]
 }
