@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -342,7 +343,11 @@ func (m *Manager) httpTransferTimed(ctx context.Context, id string, folderAbs st
 	// file that only starts when the small ones are done (ties keep
 	// the manifest order).
 	batch = bySizeDesc(batch, manifest)
-	jobs := make(chan string)
+	type job struct {
+		rel     string
+		release func(sent bool)
+	}
+	jobs := make(chan job)
 	var wg sync.WaitGroup
 	finished, hits := 0, 0 // guarded by prog.mu
 	var firstErr error
@@ -350,12 +355,13 @@ func (m *Manager) httpTransferTimed(ctx context.Context, id string, folderAbs st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for rel := range jobs {
+			for j := range jobs {
+				rel := j.rel
 				prog.beginFile(rel)
 				fileStart := time.Now()
 				res, err := m.HTTP.PutFile(ctx, filepath.Join(folderAbs, filepath.FromSlash(rel)), fr.TargetPrefix+rel, manifest[rel])
 				fileEnd := time.Now()
-				share.release()
+				j.release(err == nil)
 				prog.endFile(rel, err == nil)
 				prog.mu.Lock()
 				finished++
@@ -374,22 +380,44 @@ func (m *Manager) httpTransferTimed(ctx context.Context, id string, folderAbs st
 			}
 		}()
 	}
+	left := make([]connCall, len(batch))
+	for i, rel := range batch {
+		left[i] = newConnCall([]string{rel}, manifest)
+	}
+	todo := batch
+	var lookErr error
 dispatch:
-	for _, rel := range batch {
-		share.acquire(manifest[rel].Size)
+	for len(todo) > 0 {
+		i, release := share.acquire(left...)
+		rel := todo[i]
+		todo, left = slices.Delete(slices.Clone(todo), i, i+1), slices.Delete(slices.Clone(left), i, i+1)
 		if m.stopRequested(id) || m.aborted() {
-			share.release()
+			release(false)
 			break
 		}
+		send, differ, err := m.lookAgain(id, prog.idx, fr, []string{rel}, manifest, share)
+		if err != nil || len(differ) > 0 {
+			release(false)
+			lookErr = err // the caller's snapshot blocks a different file
+			break
+		}
+		if len(send) == 0 {
+			release(true)
+			prog.present([]string{rel}, nil)
+			continue
+		}
 		select {
-		case jobs <- rel: // the worker gives the connection back
+		case jobs <- job{rel, release}: // the worker gives the connection back
 		case <-ctx.Done():
-			share.release()
+			release(false)
 			break dispatch
 		}
 	}
 	close(jobs)
 	wg.Wait()
+	if firstErr == nil {
+		firstErr = lookErr
+	}
 	m.logTask(id, fmt.Sprintf("文件夹 %s：实验传输完成 %d/%d 个请求，其中秒传命中 %d 个", fr.Name, finished, len(batch), hits))
 	if firstErr != nil {
 		return firstErr

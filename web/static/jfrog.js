@@ -1976,13 +1976,13 @@
     return [{ rel: fr.current_file, size: fr.current_file_size, retries: Math.max((fr.current_file_attempt || 1) - 1, 0),
       clock: C.elapsedHTML(fr.current_file_started_at, fr.current_file_elapsed_ms) }];
   }
-  //   正在传 app.zip（120 MB / 258 MB）· 已用 2:05 · 断线重传 1 次
+  //   正在传 app.zip（120 MB / 258 MB）· 已用 2:05 · 重传 1 次
   // name: the version folder, given where files of several are listed.
   function flyingHTML(f, name) {
-    var size = f.size > 0 ? "（" + (f.sent >= f.size ? "已发完，等 JFrog 确认，" : f.sent > 0 ? esc(C.fmtSize(f.sent)) + " / " : "") + esc(C.fmtSize(f.size)) + "）" : "";
+    var size = f.size > 0 ? "（" + (f.sent >= f.size - 1 ? "已发完，等 JFrog 确认，" : f.sent > 0 ? esc(C.fmtSize(f.sent)) + " / " : "") + esc(C.fmtSize(f.size)) + "）" : "";
     return "正在传 " + (name ? esc(name) + " 的 " : "") + '<span class="mono">' + esc(f.rel) + "</span>" + size +
       " · 已用 " + (f.clock || C.elapsedHTML(f.started_at, f.elapsed_ms)) +
-      (f.retries > 0 ? ' · <span class="warn-t">断线重传 ' + f.retries + " 次</span>" : "");
+      (f.retries > 0 ? ' · <span class="warn-t">重传 ' + f.retries + " 次</span>" : "");
   }
   // The lines under the total bar: how many files are done, and each
   // file being sent. Remaining time / ETA is omitted by design.
@@ -2038,7 +2038,7 @@
       if (!f.checksum_hit && f.maybe_checksum_hit) rate = (rate ? rate + " · " : "") + "可能秒传";
       return "<li><span>" + esc(name) + '</span><span class="muted num">' + esc(C.fmtSize(f.size || 0)) +
         (f.batch_window ? "" : " · " + esc(C.fmtDuration(f.duration_ms))) + (rate ? " · " + esc(rate) : "") +
-        (f.retries > 0 ? ' · <span class="warn-t"' + (f.retry_cause ? ' data-tip="' + esc(f.retry_cause) + '"' : "") + ">断线重传 " + f.retries + " 次</span>" : "") + "</span></li>";
+        (f.retries > 0 ? ' · <span class="warn-t"' + (f.retry_cause ? ' data-tip="' + esc(f.retry_cause) + '"' : "") + ">重传 " + f.retries + " 次</span>" : "") + "</span></li>";
     });
     var head = "";
     if (batch) {
@@ -2068,7 +2068,7 @@
       '<span class="muted" style="margin-left:auto">' + files.length + " 个文件</span></summary>" +
       '<div class="grp"><ul>' + head + rows.join("") + (files.length > 50 ? '<li class="muted">只列最大的 50 个</li>' : "") + "</ul></div></details>";
   }
-  var DIAG_TONE = { network_limit: "sealed", proxy: "blocked", disk: "blocked", latency: "blocked", program: "blocked" };
+  var DIAG_TONE = { network_limit: "sealed", proxy: "blocked", disk: "blocked", latency: "blocked", program: "blocked", retried: "blocked" };
   // What was really sent and what JFrog already had, said apart: only
   // the first has a speed.
   function sentParts(task) {
@@ -2094,7 +2094,7 @@
     }
     var again = (task.files || []).filter(function (f) { return f.retries > 0; });
     if (again.length) {
-      h += '<p class="facts"><span class="warn-t">' + again.length + " 个文件中途断线，从头重传共 " +
+      h += '<p class="facts"><span class="warn-t">' + again.length + " 个文件传输中断，从头重传共 " +
         again.reduce(function (n, f) { return n + f.retries; }, 0) + " 次</span>，这会拖慢上传</p>";
     }
     if (dg) {

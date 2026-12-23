@@ -24,8 +24,8 @@ package jfrog
 //     proxy, and the time of one HEAD.
 //
 // Its verdict compares one connection's upload rate with one
-// connection's download rate: 70 % or more means the network is the
-// limit. Every request is a GET or HEAD through artifactoryDo's
+// connection's download rate, and all connections together with four:
+// 70 % or more of either means the network is the limit. Every request is a GET or HEAD through artifactoryDo's
 // method/path gate: nothing is written and nothing is deleted.
 
 import (
@@ -162,6 +162,7 @@ const (
 	DiagProgram      = "program"
 	DiagSkipped      = "skipped"
 	DiagFailed       = "failed"
+	DiagRetried      = "retried"
 	DiagUncertain    = "uncertain" // upload faster than download: likely checksum deploys
 )
 
@@ -188,7 +189,10 @@ type SpeedDiag struct {
 	// ConnMBps is the sample file's own upload rate over its one
 	// connection (0 = unknown, it shared a CLI call): with several files
 	// at once UploadMBps is the sum of the connections.
-	ConnMBps   float64 `json:"conn_mb_s,omitempty"`
+	ConnMBps float64 `json:"conn_mb_s,omitempty"`
+	// Retried: the sample file was sent more than once, and there was no
+	// other to take a connection's rate from.
+	Retried    bool    `json:"retried,omitempty"`
 	Uncertain  bool    `json:"checksum_unknown,omitempty"`
 	SingleMBps float64 `json:"single_mb_s,omitempty"`
 	QuadMBps   float64 `json:"quad_mb_s,omitempty"`
@@ -258,7 +262,9 @@ func (m *Manager) proxyInfo() (proxy, cmd string) {
 	return proxy, fmt.Sprintf(`setx NO_PROXY "%s" /M`, val)
 }
 
-// diagnosisTarget picks the largest file the task actually sent.
+// diagnosisTarget picks the largest file the task actually sent. One
+// with a connection of its own that was never cut goes first: only its
+// time is one connection's rate.
 func diagnosisTarget(t *Task) (FileEntry, FolderResult, bool) {
 	var best FileEntry
 	found := false
@@ -266,7 +272,7 @@ func diagnosisTarget(t *Task) (FileEntry, FolderResult, bool) {
 		if f.State != FileUploaded || f.ChecksumHit || f.DurationMS <= 0 {
 			continue
 		}
-		if !found || f.Size > best.Size {
+		if !found || cleanWindow(f) && !cleanWindow(best) || cleanWindow(f) == cleanWindow(best) && f.Size > best.Size {
 			best, found = f, true
 		}
 	}
@@ -279,6 +285,12 @@ func diagnosisTarget(t *Task) (FileEntry, FolderResult, bool) {
 		}
 	}
 	return FileEntry{}, FolderResult{}, false
+}
+
+// cleanWindow: the file's time is that of sending it once over one
+// connection, and it is big enough for a rate.
+func cleanWindow(f FileEntry) bool {
+	return !f.BatchWindow && f.Retries == 0 && f.Size >= bigFile
 }
 
 // startSpeedDiag runs the diagnosis of a finished task in the
@@ -302,7 +314,8 @@ func (m *Manager) startSpeedDiag(id string) {
 	local := layerAbs + string(os.PathSeparator) + strings.ReplaceAll(f.Rel, "/", string(os.PathSeparator))
 	repoPath := fr.TargetPrefix + strings.TrimPrefix(f.Rel, fr.Name+"/")
 	d := &SpeedDiag{State: "running", StartedAt: time.Now(), File: f.Rel, UploadMBps: t.Speed.MBps, Uncertain: t.Speed.Uncertain}
-	if !f.BatchWindow {
+	d.Retried = f.Retries > 0
+	if !f.BatchWindow && !d.Retried {
 		d.ConnMBps = mbps(f.Size, f.FinishedAt.Sub(f.StartedAt))
 		d.Uncertain = f.MaybeHit
 	}
@@ -447,18 +460,25 @@ func judgeSpeed(d *SpeedDiag) {
 	if d.Cut {
 		head += "，测速中途连接被对方断开过，按已收到的数据计算"
 	}
+	// full: all connections together carried what the network can.
+	full := d.QuadMBps > 0 && d.UploadMBps >= 0.7*d.QuadMBps && d.UploadMBps <= 1.05*d.QuadMBps
 	switch {
-	case d.Uncertain && d.Ratio > 1 || d.ConnMBps == 0 && d.Ratio > 1.05:
+	case d.Uncertain && d.Ratio > 1 && !full || d.ConnMBps == 0 && d.UploadMBps > 1.05*max(d.SingleMBps, d.QuadMBps):
 		// Faster than the network can carry one connection: bytes were
 		// not all sent, i.e. checksum deploys were counted.
 		d.Verdict = DiagUncertain
 		d.Conclusion = head + "。结论：上传比下载还快，说明有文件是秒传（没有实际传输），这次的速度不能用来判断瓶颈；换一次全新内容的发版再看"
-	case d.Ratio >= 0.7:
+	case d.Ratio >= 0.7 && !d.Retried || full:
 		d.Verdict = DiagNetworkLimit
 		d.Conclusion = head + "。结论：网络本身就这么快，上传已到顶"
-		if d.QuadMBps > d.SingleMBps*1.5 {
+		if full && d.Ratio < 0.7 {
+			d.Conclusion += "（几个文件同时传，合计已接近四连接下载）"
+		} else if !full && d.QuadMBps > d.SingleMBps*1.5 {
 			d.Conclusion += "；四连接明显更快，说明每条连接各有上限：多个大文件同时传能缩短总时间，单个大文件不会变快"
 		}
+	case d.Retried:
+		d.Verdict = DiagRetried
+		d.Conclusion = head + "。结论：最大的文件中途断过、从头重传，拖慢了上传，这次的速度不能用来判断瓶颈"
 	case d.ViaProxy:
 		d.Verdict = DiagProxy
 		d.Conclusion = head + "。结论：JFrog 地址走了代理，建议加入 NO_PROXY（系统管理员可在 JFrog 设置页查看命令）"
@@ -474,6 +494,10 @@ func judgeSpeed(d *SpeedDiag) {
 	}
 }
 
+// cliMinChecksumDeploy: the CLI does not ask JFrog for the content of
+// smaller files, it sends them.
+const cliMinChecksumDeploy = 10 << 10
+
 // markKnownContent (Path A, before the transfer) marks the missing
 // files JFrog already holds by content as checksum hits, so their time
 // never counts as a transfer rate. If the lookup cannot run, every file
@@ -481,7 +505,6 @@ func judgeSpeed(d *SpeedDiag) {
 // threshold) is marked MaybeHit instead. Read-only: one AQL search per
 // 100 files.
 func (m *Manager) markKnownContent(id string, idx int, fr FolderResult, missing []string, manifest map[string]fileCheck) {
-	const cliMinChecksumDeploy = 10 << 10
 	var want []string
 	seen := map[string]bool{}
 	for _, rel := range missing {

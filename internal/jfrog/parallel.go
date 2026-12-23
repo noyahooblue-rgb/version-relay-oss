@@ -1,9 +1,13 @@
 package jfrog
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 )
 
 // Version folders pushed side by side (plan D1).
@@ -18,9 +22,9 @@ import (
 // task as a whole never has more than connections() transfers running.
 // Where the network as a whole is the limit, this is not slower.
 //
-// Everything that decides about a folder — the fresh look at the
-// remote right before the transfer, the refusal to overwrite, the
-// check afterwards — is per folder already and does not change.
+// The refusal to overwrite and the check afterwards are per folder and
+// do not change. A file may wait minutes for its connection, so the
+// remote is looked at again when it gets one (lookAgain).
 
 // ParallelFolders values (config jfrog.parallel_folders).
 const (
@@ -39,10 +43,10 @@ func (m *Manager) uploadFolders(id, layerAbs string, classes []remoteClass, pend
 		}
 	}
 	var pool *connPool
+	biggest := map[int]int64{}
 	if len(todo) > 1 && m.ParallelFolders != ParallelOff {
 		pool = newConnPool(m.connections())
 		// The folder with the biggest file first: it takes longest.
-		biggest := map[int]int64{}
 		for _, idx := range todo {
 			for _, rel := range classes[idx].Missing {
 				biggest[idx] = max(biggest[idx], classes[idx].local[rel].Size)
@@ -68,7 +72,7 @@ func (m *Manager) uploadFolders(id, layerAbs string, classes []remoteClass, pend
 	for _, idx := range todo {
 		var share *connShare
 		if pool != nil {
-			share = pool.admit()
+			share = pool.admit(biggest[idx])
 		}
 		mu.Lock()
 		if res == pfDone {
@@ -101,8 +105,9 @@ func (m *Manager) uploadFolders(id, layerAbs string, classes []remoteClass, pend
 // A file of at least bigFile gets a CLI call of its own when folders
 // run side by side; the smaller ones share calls of about smallGroup
 // bytes and at most smallGroupFiles files.
+var bigFile int64 = 8 * mib
+
 const (
-	bigFile         = 8 * mib
 	smallGroup      = 32 * mib
 	smallGroupFiles = 50
 )
@@ -144,4 +149,123 @@ func bySizeDesc(rels []string, manifest map[string]fileCheck) []string {
 	out := append([]string(nil), rels...)
 	sort.SliceStable(out, func(i, j int) bool { return manifest[out[i]].Size > manifest[out[j]].Size })
 	return out
+}
+
+// lookMaxAge: a look at the remote younger than this still holds when a
+// transfer starts.
+var lookMaxAge = 2 * time.Second
+
+// lookAgain looks at the remote of a folder that has just got a
+// connection for rels, unless it did so a moment ago: while they waited
+// somebody else may have put files there. It returns the ones to send
+// and marks the ones that are there with our content as skipped. A
+// different file under one of the names is returned in differ, with the
+// remote it was seen in: nothing may be sent over it. A failed look
+// sends nothing either. Folders one after another do not wait and need
+// no second look.
+func (m *Manager) lookAgain(id string, idx int, fr FolderResult, rels []string, manifest map[string]fileCheck, share *connShare) (send, differ []string, err error) {
+	if share == nil {
+		return rels, nil, nil
+	}
+	if time.Since(share.seenAt) > lookMaxAge {
+		ctx, cancel := m.taskCallCtx(id, m.SearchTimeout)
+		remote, err := m.snapshotFolder(ctx, fr.TargetPrefix)
+		// The folder's own files in flight arrive at any time.
+		for i := 0; i < 5 && errors.Is(err, errRemoteChanged); i++ {
+			remote, err = m.snapshotFolder(ctx, fr.TargetPrefix)
+		}
+		cancel()
+		if err != nil {
+			return nil, nil, fmt.Errorf("传前再次查询远端失败，没有上传: %w", err)
+		}
+		share.remote, share.seenAt = remote, time.Now()
+	}
+	var there []string
+	for _, rel := range rels {
+		re, ok := share.remote[rel]
+		switch {
+		case !ok:
+			send = append(send, rel)
+		case tripleEqual(manifest[rel], re):
+			there = append(there, rel)
+		default:
+			differ = append(differ, rel)
+		}
+	}
+	if len(there) > 0 {
+		m.markPresent(id, idx, fr, there)
+	}
+	return send, differ, nil
+}
+
+// markPresent books files that JFrog turned out to hold already.
+func (m *Manager) markPresent(id string, idx int, fr FolderResult, rels []string) {
+	m.mutate(id, func(t *Task) {
+		r := &t.Folders[idx]
+		for i := range t.Files {
+			f := &t.Files[i]
+			if f.Sub != fr.Name || f.State != FilePending || !slices.Contains(rels, strings.TrimPrefix(f.Rel, fr.Name+"/")) {
+				continue
+			}
+			f.State = FileSkipped
+			r.Skipped++
+			r.DoneBytes += f.Size
+			t.DoneBytes += f.Size
+			m.logLocked(t, "文件 "+f.Rel+" 传前再查时远端已有相同内容，按已存在计")
+		}
+	})
+}
+
+// blockDifferent ends a folder because the remote holds different files
+// under the names rels.
+func (m *Manager) blockDifferent(id string, idx int, fr FolderResult, rels []string, manifest map[string]fileCheck, remote map[string]remoteEntry) {
+	local, rem := map[string]fileCheck{}, map[string]remoteEntry{}
+	names := make([]string, 0, len(rels))
+	for i, rel := range rels {
+		local[rel], rem[rel] = manifest[rel], remote[rel]
+		if i < 5 {
+			names = append(names, fr.Name+"/"+rel)
+		} else if i == 5 {
+			names = append(names, fmt.Sprintf("等 %d 个", len(rels)))
+		}
+	}
+	m.setBlockedReason(id, idx, remoteClass{State: ClassBlocked, Different: rels, local: local, remote: rem},
+		fmt.Sprintf("远端已存在同名文件，已拒绝覆盖：%s 的远端内容与本地不一致，已拦截不上传；%s",
+			strings.Join(names, "、"), blockedNote))
+}
+
+// markRepeated marks files of a call that is about to start whose
+// content this task has sent before: JFrog takes them by checksum, so
+// their time is no transfer rate. It returns them.
+func (m *Manager) markRepeated(id string, fr FolderResult, rels []string, manifest map[string]fileCheck, share *connShare) (hits []string) {
+	if share == nil {
+		return nil
+	}
+	hit, maybe, seen := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, rel := range rels {
+		c := newConnCall([]string{rel}, manifest)
+		if len(c.sha1) == 0 {
+			continue
+		}
+		h := c.sha1[0]
+		hit[rel], maybe[rel] = share.already(h)
+		// Twice in this call: the second one goes by checksum, too.
+		if seen[h] {
+			maybe[rel] = !hit[rel]
+		}
+		seen[h] = true
+		if hit[rel] {
+			hits = append(hits, rel)
+		}
+	}
+	m.mutateMemory(id, func(t *Task) {
+		for i := range t.Files {
+			f := &t.Files[i]
+			if rel := strings.TrimPrefix(f.Rel, fr.Name+"/"); f.Sub == fr.Name {
+				f.ChecksumHit = f.ChecksumHit || hit[rel]
+				f.MaybeHit = f.MaybeHit || maybe[rel]
+			}
+		}
+	})
+	return hits
 }

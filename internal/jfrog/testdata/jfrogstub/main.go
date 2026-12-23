@@ -30,6 +30,7 @@
 //	                        credential-shaped material here)
 //	JFROG_STUB_EXTRA_FILE   full remote path: added to state on every successful upload
 //	                        into its version folder
+//	JFROG_STUB_RETRY_WARN   substring: a single upload of a matching path warns of one retry
 //	JFROG_STUB_EMPTY_SHA    substring: rt search reports an EMPTY SHA-1 for matching paths
 //	                        (0.8.1: the comparison field is SHA-1 now)
 //	JFROG_STUB_OMIT_SIZE    substring: rt search OMITS the size field for
@@ -389,6 +390,9 @@ func main() {
 				st.Files[extra] = fileMeta{SHA256: strings.Repeat("e", 64), legacy: true}
 			}
 			saveState(st, sp)
+			if r := os.Getenv("JFROG_STUB_RETRY_WARN"); r != "" && strings.Contains(pos[1], r) {
+				fmt.Fprintln(os.Stderr, "[Warn] [Thread 0] Attempt 0 - Failure occurred while uploading to http://192.0.2.10/x - EOF")
+			}
 			fmt.Printf("stub: uploaded %s -> %s\n", filepath.Base(pos[0]), pos[1])
 			return
 		case "search":

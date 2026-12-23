@@ -21,11 +21,13 @@ import (
 // any folder gets a second one; then the biggest waiting file goes next.
 func TestConnPoolOrder(t *testing.T) {
 	p := newConnPool(3)
-	a, b := p.admit(), p.admit()
-	a.acquire(10) // promised
+	a, b := p.admit(0), p.admit(0)
+	free := make(chan func(bool), 9)
+	_, d := a.acquire(connCall{size: 10}) // promised
+	free <- d
 	got := make(chan string, 4)
 	take := func(s *connShare, size int64, name string) {
-		go func() { s.acquire(size); got <- name }()
+		go func() { _, d := s.acquire(connCall{size: size}); free <- d; got <- name }()
 	}
 	next := func() string {
 		t.Helper()
@@ -64,18 +66,18 @@ func TestConnPoolOrder(t *testing.T) {
 	}
 	take(b, 5000, "b2")
 	waiting(2)
-	a.release()
+	(<-free)(true)
 	if n := next(); n != "b2" {
 		t.Fatalf("%s went before the bigger file", n)
 	}
-	a.release()
+	(<-free)(true)
 	if n := next(); n != "a3" {
 		t.Fatal(n)
 	}
 	for range 3 {
-		b.release()
+		(<-free)(true)
 	}
-	c := p.admit()
+	c := p.admit(0)
 	c.close()
 	if p.inUse != 0 || p.reserved != 0 {
 		t.Fatalf("inUse %d reserved %d after everything ended", p.inUse, p.reserved)

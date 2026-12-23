@@ -2,6 +2,7 @@ package jfrog
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type batchProgress struct {
 	flight  map[string]*InFlightFile
 	sizes   map[string]int64
 	hits    map[string]bool // content JFrog already holds: read once, not sent
+	there   int64           // bytes of files that need not be sent
 	calls   []*callProgress
 	refused map[string]bool // rel answered "403 Forbidden"
 }
@@ -93,10 +95,33 @@ func (p *batchProgress) endFile(rel string, ok bool) {
 	p.publish("")
 }
 
+// present books the files of a call that are there already and need not
+// be sent.
+func (p *batchProgress) present(rels, send []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, rel := range rels {
+		if !slices.Contains(send, rel) {
+			p.done[rel] = true
+			p.there += p.sizes[rel]
+		}
+	}
+	p.publish("")
+}
+
+// hit notes files that JFrog will take by checksum.
+func (p *batchProgress) hit(rels []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, rel := range rels {
+		p.hits[rel] = true
+	}
+}
+
 // publish copies the state to the task (memory only). current, if set,
 // is the file that began just now. Callers hold p.mu.
 func (p *batchProgress) publish(current string) {
-	var live int64
+	live := -p.there // booked in DoneBytes already
 	for rel := range p.done {
 		live += p.sizes[rel]
 	}
@@ -156,6 +181,9 @@ func (p *batchProgress) newCall(byLocal map[string]string) *callProgress {
 // <error>"). It then sends the file again from its first byte.
 const retryLine = "Failure occurred while uploading to"
 
+// lastAttempt marks the warning after which the CLI gives up.
+var lastAttempt = fmt.Sprintf("Attempt %d ", SpecRetries)
+
 func (c *callProgress) onLine(line string) {
 	p := c.p
 	tag := threadTag(line)
@@ -192,7 +220,7 @@ func (c *callProgress) onLine(line string) {
 		c.settled += lost
 		c.sending -= lost
 		f.Sent = 0
-		if strings.Contains(line, fmt.Sprintf("Attempt %d ", SpecRetries)) {
+		if strings.Contains(line, lastAttempt) {
 			p.publish("") // that was the last attempt
 			return
 		}

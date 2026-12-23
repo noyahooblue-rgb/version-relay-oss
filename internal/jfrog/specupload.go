@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -277,34 +278,63 @@ func (m *Manager) uploadBatch(id string, idx int, folderAbs string, fr FolderRes
 	windows := map[string]fileWindow{}
 	return m.settleBatch(id, idx, fr, missing, manifest, batch, prog, windows, func(ctx context.Context) error {
 		var wg sync.WaitGroup
-		errs := make([]error, len(specs))
+		var errs, failed []error // failed is guarded by prog.mu
+		left := make([]connCall, len(specs))
 		for i, s := range specs {
+			left[i] = newConnCall(s.rels, manifest)
+		}
+		todo := slices.Clone(specs)
+		for len(todo) > 0 {
 			// One after another, biggest first: the folder asks for its
 			// next connection only when this call has one.
-			share.acquire(callBytes(s.rels, manifest))
+			i, release := share.acquire(left...)
+			s := todo[i]
+			todo, left = slices.Delete(todo, i, i+1), slices.Delete(slices.Clone(left), i, i+1)
 			if ctx.Err() != nil || m.stopRequested(id) || m.aborted() {
-				share.release()
+				release(false)
 				break
 			}
+			send, differ, err := m.lookAgain(id, idx, fr, s.rels, manifest, share)
+			if err == nil && len(differ) == 0 && len(send) < len(s.rels) {
+				prog.present(s.rels, send)
+				if len(send) > 0 {
+					if s, err = m.writeCallSpec(id, folderAbs, fr.TargetPrefix, send); err == nil {
+						defer os.Remove(s.path)
+					}
+				}
+			}
+			if err != nil || len(differ) > 0 {
+				// The snapshot after the calls in flight decides: it
+				// blocks the folder for a different file; what a
+				// failed look left is looked at again one by one.
+				release(false)
+				errs = append(errs, err)
+				break
+			}
+			if len(send) == 0 {
+				release(true)
+				continue
+			}
+			prog.hit(m.markRepeated(id, fr, s.rels, manifest, share))
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer share.release()
 				follow := prog.newCall(s.byLocal)
 				start := time.Now()
 				_, err := m.cli.UploadSpec(ctx, specCall{specPath: s.path, dir: folderAbs, threads: threads, onLine: follow.onLine, onRead: follow.onRead})
 				end := time.Now()
 				follow.end(err == nil)
-				errs[i] = err
+				release(err == nil)
 				prog.mu.Lock()
 				defer prog.mu.Unlock()
+				failed = append(failed, err)
 				for _, rel := range s.rels {
 					windows[rel] = fileWindow{start: start, end: end, shared: len(s.rels) > 1}
 				}
 			}()
 		}
 		wg.Wait()
-		return errors.Join(errs...)
+		return errors.Join(append(errs, failed...)...)
 	})
 }
 
@@ -447,22 +477,7 @@ func (m *Manager) settleBatch(id string, idx int, fr FolderResult, missing []str
 		return batchOutcome{res: pfDone, final: true}
 	}
 	if diff := markLanded(remote); len(diff) > 0 {
-		local := map[string]fileCheck{}
-		rem := map[string]remoteEntry{}
-		names := make([]string, 0, len(diff))
-		for i, rel := range diff {
-			local[rel] = manifest[rel]
-			rem[rel] = remote[rel]
-			if i < 5 {
-				names = append(names, fr.Name+"/"+rel)
-			} else if i == 5 {
-				names = append(names, fmt.Sprintf("等 %d 个", len(diff)))
-			}
-		}
-		cls := remoteClass{State: ClassBlocked, Different: diff, local: local, remote: rem}
-		m.setBlockedReason(id, idx, cls,
-			fmt.Sprintf("远端已存在同名文件，已拒绝覆盖：%s 的远端内容与本地不一致，已拦截不上传；%s",
-				strings.Join(names, "、"), blockedNote))
+		m.blockDifferent(id, idx, fr, diff, manifest, remote)
 		return batchOutcome{res: pfDone, final: true}
 	}
 	var rest []string
