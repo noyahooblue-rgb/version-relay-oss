@@ -884,6 +884,20 @@
           : ["已封版，可以上传到 JFrog", "共 " + c.total + " 个版本。点「上传到 JFrog」先看明细再确认。"];
     }
   }
+  // 上传中的总进度，和上传面板用同一个算法（liveProgress）。
+  function renderStripProgress() {
+    var box = document.getElementById("strip-prog");
+    if (!box) return;
+    box.hidden = !running || !lastTask;
+    if (box.hidden) return;
+    var lp = liveProgress(lastTask), bar = box.querySelector(".prog"), pct = Math.floor((lp.frac || 0) * 100);
+    var idle = lp.frac === null || lastTask.phase === "preparing";
+    bar.classList.toggle("is-indeterminate", idle);
+    bar.style.setProperty("--v", (lp.frac || 0).toFixed(4));
+    if (idle) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", String(pct));
+    box.querySelector(".num").textContent = idle ? "准备中…"
+      : (lp.total ? C.fmtSize(lp.bytes) + " / " + C.fmtSize(lp.total) + " · " : "") + pct + "%";
+  }
   function show(id, on) {
     var el = document.getElementById(id);
     if (el) el.hidden = !on;
@@ -903,6 +917,7 @@
     }
     if (t.textContent !== words[0]) t.textContent = words[0];
     if (p.textContent !== words[1]) p.textContent = words[1];
+    renderStripProgress();
     show("btn-seal", c.phase === "unsealed");
     show("btn-oneclick-publish", c.phase === "unsealed" || (c.phase === "ready" && c.can > 0));
     show("btn-jfrog", running || c.phase === "attention" || c.phase === "done" || (c.phase === "ready" && c.total > 0));
@@ -2399,6 +2414,7 @@
         lastTask = task;
         if (sheetMode === "task") renderTask(task);
         updateRunBlocks();
+        if (lastLatest) renderStrip(lastLatest);
         if (TERMINAL[task.state]) {
           delete polling[id];
           stopping = false;

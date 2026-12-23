@@ -236,6 +236,8 @@
       </div>
       <span class="muted num" id="seal-progress-num"></span>
     </div>
+    {{/* 上传中的总进度；数字放在这里，不放进会被播报的说明文字 */}}
+    <div class="strip-prog" id="strip-prog" hidden><div class="prog" role="progressbar" aria-label="上传到 JFrog 的进度" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="num"></span></div>
     <ol class="steps" id="layer-steps" aria-label="发布进度">
       <li class="step" data-step="upload" data-state="todo" tabindex="0"><span class="n">1</span><span class="txt"><span class="lbl">上传</span><br><span class="hint">把版本文件夹放进本层</span></span><span class="line"></span></li>
       <li class="step" data-step="seal" data-state="todo" tabindex="0"><span class="n">2</span><span class="txt"><span class="lbl">封版</span><br><span class="hint">整层一份清单</span></span><span class="line"></span></li>

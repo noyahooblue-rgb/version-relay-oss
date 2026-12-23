@@ -59,6 +59,9 @@
 .pub-strip .hint-line { padding-left: 16px; border-radius: 14px; }
 .sealbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; font-size: var(--fs-13); }
 .sealbar .prog { margin-top: 8px; }
+.strip-prog { display: flex; align-items: center; gap: 14px; font-size: var(--fs-13); color: var(--text-2); }
+.strip-prog .prog { flex: 1; }
+.strip-prog .num { flex: none; }
 
 /* ---------- 版本：同一份结构，两种样子 ----------
    is-latest：每个子版本的最新版，一张大卡，大号数字和下载按钮；

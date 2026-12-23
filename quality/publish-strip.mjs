@@ -26,7 +26,8 @@ let scene = null; // { rows: [[status_key, status_text], …], task, pipeline }
 const WORDS = { uploaded: "已上传", not_uploaded: "未上传", failed_retry: "失败（可重试）", blocked: "需先清理远端", stopped: "已停止（可续传）", extra: "有清单外文件", uploaded_old: "已上传到旧路径" };
 const task = (state, names) => ({
   task_id: "demo-task", state, user: "demo", user_name: "演示用户", started_at: "2026-01-02T03:04:05Z", finished_at: "2026-01-02T03:14:05Z",
-  folders: names.map((name, i) => ({ name, file_count: 1, outcome: state === "running" && i ? "" : "uploaded" })),
+  total_bytes: 4096, done_bytes: state === "running" ? 1024 : 4096,
+  folders: names.map((name, i) => ({ name, file_count: 1, ...(state === "running" && i ? { phase: "上传中", live_bytes: 512 } : { outcome: "uploaded" }) })),
 });
 await page.route("**/api/jfrog/latest", async (r) => {
   if (!scene) return r.continue();
@@ -52,6 +53,7 @@ const read = () => page.evaluate(() => {
     other: [...s.querySelectorAll(".strip-main .btn:not(.btn-primary)")].filter(seen).map((b) => b.innerText.trim()),
     steps: [...s.querySelectorAll(".step")].map((x) => x.dataset.state).join(" "),
     now: [...s.querySelectorAll('[aria-current="step"]')].map((x) => x.dataset.step).join(" "),
+    prog: seen(document.getElementById("strip-prog")) ? document.getElementById("strip-prog").innerText : "",
     pick: seen(document.getElementById("sel-all")),
     hint: seen(document.getElementById("first-hint")),
     last: seen(document.getElementById("jfrog-lasttask")),
@@ -92,12 +94,12 @@ const B = "DEMO-BATCH2";
 await stage("待上传", B, { rows: ["not_uploaded"] }, { title: "已封版，可以上传到 JFrog", primary: [UP], other: [ONE], steps: "done done todo current", now: "jfrog", pick: true, hint: false });
 await stage("传了一部分", B, { rows: ["uploaded", "not_uploaded"], task: "done" }, { title: "还有 1 个版本没有上传到 JFrog", primary: [UP], steps: "done done done current", now: "jfrog", pick: true });
 await stage("路径改过", B, { rows: ["uploaded_old"], task: "done" }, { title: "已封版，可以上传到 JFrog", primary: [UP], pick: true });
-await stage("上传中", B, { rows: ["not_uploaded"], task: "running", pipeline: { id: "demo", state: "publishing", stage: "uploading" } }, { title: "正在上传到 JFrog", text: /3 个版本，已处理完 1 个/, primary: ["查看上传进度"], other: [], steps: "done done done current", now: "jfrog", pick: false, hint: false });
+await stage("上传中", B, { rows: ["not_uploaded"], task: "running", pipeline: { id: "demo", state: "publishing", stage: "uploading" } }, { title: "正在上传到 JFrog", text: /3 个版本，已处理完 1 个/, primary: ["查看上传进度"], other: [], steps: "done done done current", now: "jfrog", pick: false, hint: false, prog: "2.0 KB / 4.0 KB · 50%" });
 await stage("发布预检", B, { rows: ["not_uploaded"], pipeline: { id: "demo", state: "publishing", stage: "precheck" } }, { title: "正在发布", primary: [], other: [], now: "jfrog", pick: false });
 await stage("部分失败", B, { rows: ["uploaded", "failed_retry", "blocked"], task: "partial" }, { title: "2 个版本需要处理", text: /1 个没传成.*1 个要先请 JFrog 管理员清理远端.*1 个已上传/, primary: ["继续上传"], other: [REC], steps: "done done done partial", now: "jfrog", pick: true, last: true });
 await stage("只剩要清理的", B, { rows: ["uploaded", "blocked"], task: "partial" }, { title: "1 个版本需要处理", primary: ["查看并重新检查"], other: [REC], steps: "done done done partial", pick: false });
 await stage("有多余文件", B, { rows: ["uploaded", "extra"], task: "done_with_extras" }, { title: "1 个版本需要处理", text: /清单外的文件/, pick: false });
-const done = await stage("全部完成", B, { rows: ["uploaded"], task: "done", pipeline: { id: "demo", state: "published" } }, { title: "全部版本都已上传到 JFrog", text: /由 演示用户 发起/, primary: [], other: [REC, "重新核对"], steps: "done done done done", now: "", pick: false, hint: false, last: false, boxes: 0 });
+const done = await stage("全部完成", B, { rows: ["uploaded"], task: "done", pipeline: { id: "demo", state: "published" } }, { title: "全部版本都已上传到 JFrog", text: /由 演示用户 发起/, primary: [], other: [REC, "重新核对"], steps: "done done done done", now: "", pick: false, hint: false, last: false, prog: "", boxes: 0 });
 check(!/已发布|上传完成/.test(done.text), "全部完成 · 同一句话不说两遍");
 check(done.bg.seal === done.bg.jfrog && done.bg.verify !== done.bg.seal, "全部完成 · 开发验证不画成和做完的步骤一样");
 await page.click("#btn-jfrog-record").catch(() => {});
