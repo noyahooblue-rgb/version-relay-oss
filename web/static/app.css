@@ -732,7 +732,7 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; po
   .sheet, .sheet.is-open { transform: none; opacity: 0; transition: opacity var(--dur-l-out) var(--ease-exit), visibility 0s var(--dur-l-out); }
   .sheet.is-open { opacity: 1; transition: opacity var(--dur-l) var(--ease-enter), visibility 0s; }
   .prog.is-indeterminate > i { animation: none; transform: scaleX(1); opacity: .5; }
-  .spin-dot, .cap .spin-dot, .btn .busy-ring { animation: pulse 1.6s ease-in-out infinite; }
+  .spin-dot, .cap .spin-dot, .btn .busy-ring, .strip-mark .busy-ring { animation: pulse 1.6s ease-in-out infinite; }
 /* M5 post-review C3: the loading spinner's rotate is a
      transform keyframe animation { animation: pulse 1.6s ease-in-out infinite; }
   /* Same for the copy-done check pop (scale keyframes). */
