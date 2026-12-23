@@ -118,7 +118,6 @@ export type DiffCompareResp = {
 };
 
 export type DiffConfig = {
-  version_pattern?: string;
   own_jar_prefixes?: string[];
   max_space_bytes?: number;
   grace_days?: number;

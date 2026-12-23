@@ -510,22 +510,15 @@
   }
   function renderSelBar(live) {
     if (!selBar) return;
-    var html;
-    if (!isSealed()) {
-      html = "<span>封版后才能选择要上传的版本文件夹</span>";
-    } else if (running) {
-      html = '<span class="lock-note">' + ICON.lockXs + "上传进行中，完成后可重新选择</span>" +
-        '<label class="check-label">' + C.check('id="sel-all" disabled aria-label="全选（上传进行中不可用）"') + "全选</label>";
-    } else {
-      var can = 0, n = 0;
-      live.forEach(function (fs) {
-        var ps = pickState(fs);
-        if (!ps.dis) { can++; if (isPicked(fs, ps)) n++; }
-      });
-      html = '<span class="num">已选 ' + n + " / 可选 " + can + "</span>" +
-        '<label class="check-label">' + C.check('id="sel-all"' + (can && n === can ? " checked" : "") + (can ? "" : " disabled")) + "全选可上传的</label>";
-    }
-    selBar.innerHTML = html;
+    var can = 0, n = 0;
+    live.forEach(function (fs) {
+      var ps = pickState(fs);
+      if (!ps.dis) { can++; if (isPicked(fs, ps)) n++; }
+    });
+    selBar.innerHTML = can
+      ? '<span class="num">已选 ' + n + " / 可选 " + can + "</span>" +
+        '<label class="check-label">' + C.check('id="sel-all"' + (n === can ? " checked" : "")) + "全选可上传的</label>"
+      : "";
     if (C.syncOneClick) C.syncOneClick();
   }
   gridEl.addEventListener("change", function (e) {
@@ -730,8 +723,8 @@
     var steps = document.getElementById("layer-steps");
     if (!steps) return;
     var st = layerState();
-    var sealed = st === "sealed";
-    var key = latest.layer_summary_key || "";
+    // 「完成并发布」已经走过封版：不等下一次读取本层状态，第 2 步就算做完。
+    var sealed = st === "sealed" || (publishing() && pipe.stage !== "sealing");
     var live = liveRows(latest);
     var n = ls && ls.folders ? ls.folders.length : live.length;
     var task = latest.task || null;
@@ -754,18 +747,19 @@
     setStep(li.seal, sealState,
       sealed ? (J.sealedAt || "已封版") : st === "sealing" ? "封版中" : st === "abnormal" ? "封版异常" : "整层一份清单",
       sealTip2);
-    var verifyState = sealed && task ? "done" : sealed ? "current" : "todo";
-    setStep(li.verify, verifyState,
-      "仅提示，不强制",
-      verifyState === "todo" ? "尚未完成：封版后通知开发验证（仅提示，不强制）"
-        : "封版后通知开发验证；点「上传到 JFrog」即视为已过这一步");
+    // 开发验证是线下的事，本站不知道结果：它不拦上传，也从不当作「当前这一步」，
+    // 传完后只画空心勾（data-optional），不和真正做完的步骤混在一起。
+    var ph = stripInfo(latest);
+    setStep(li.verify, ph.phase === "done" || (sealed && task) ? "done" : "todo",
+      sealed ? "可选，本站不记录" : "可选，不影响上传",
+      sealed ? "可以通知开发来验证。本站不记录验证结果，也不会因此拦住上传"
+        : "尚未完成：封版后通知开发验证（仅提示，不强制）");
+    li.verify.setAttribute("data-optional", "");
     var s4, h4;
-    if (key === "all_uploaded") { s4 = "done"; h4 = latest.layer_summary || "全部已上传"; }
-    else if (running) { s4 = "current"; h4 = "进行中"; }
-    else if (sealed && task && TERMINAL[task.state] && (key === "partial" || key === "needs_work")) {
-      s4 = "partial"; h4 = latest.layer_summary || TASK_TEXT[task.state] || "";
-    } else if (sealed && task) { s4 = "current"; h4 = latest.layer_summary || "可以开始"; }
-    else if (sealed) { s4 = "todo"; h4 = "可以开始"; }
+    if (ph.phase === "done") { s4 = "done"; h4 = "全部已上传"; }
+    else if (ph.phase === "running") { s4 = "current"; h4 = "进行中"; }
+    else if (ph.phase === "attention") { s4 = "partial"; h4 = "已上传 " + ph.ok + " / " + ph.total; }
+    else if (ph.phase === "ready") { s4 = "current"; h4 = ph.ok ? "已上传 " + ph.ok + " / " + ph.total : ph.can ? "可以开始" : "没有能上传的"; }
     else { s4 = "todo"; h4 = "封版后可用"; }
     // N-03(b): once the layer is 全部已上传，
     // the step's hover names the completer — the initiator of
@@ -777,14 +771,14 @@
     // N-03(a): 「尚未完成」 + the next action.
     var who4;
     var comp = latest.upload_completion || null;
-    if (key === "all_uploaded" && comp && comp.completer_name) {
+    if (s4 === "done" && comp && comp.completer_name) {
       who4 = comp.initiator_count > 1
         ? "完成人 " + comp.completer_name + " 等 " + comp.initiator_count + " 人（全部发起人：" + (comp.initiator_names || []).join("、") + "）"
         : "完成人 " + [comp.completer_name, comp.completer_login].filter(Boolean).join(" · ");
-    } else if (s4 === "todo") {
+    } else if (s4 === "todo" || !task) {
       who4 = sealed ? "尚未完成：点「上传到 JFrog」把全部版本文件夹传上去" : "尚未完成：封版后可上传到 JFrog";
     } else {
-      who4 = task ? "发起人 " + [task.user_name, task.user].filter(Boolean).join(" · ") : "还没有发起";
+      who4 = "发起人 " + [task.user_name, task.user].filter(Boolean).join(" · ");
     }
     setStep(li.jfrog, s4, h4, who4);
     var cur = steps.querySelector('.step[data-state="current"], .step[data-state="partial"]');
@@ -824,41 +818,189 @@
     sumCap.hidden = false;
   }
 
-  // 发布条：一句话说清现在到哪一步、还差什么。
-  function renderStrip(latest) {
-    var t = document.getElementById("strip-title"), p = document.getElementById("strip-sub");
-    if (!t || !p) return;
-    var live = liveRows(latest), st = layerState(), title, sub;
-    var blocked = live.filter(function (fs) { return statusKey(fs) === "blocked" || !!fs.blocked; }).length;
-    var left = live.filter(function (fs) { return !/^uploaded/.test(statusKey(fs)); }).length;
-    if (st === "sealing") { title = "正在封版"; sub = "封版期间不能修改，页面可以照常浏览。"; }
-    else if (st === "abnormal") { title = "封版异常"; sub = "文件和封版清单对不上，先在「更多操作」里校验完整性。"; }
-    else if (st !== "sealed") {
-      title = live.length || (ls && ls.folders && ls.folders.length) ? "还没有封版" : "还没有版本";
-      sub = title === "还没有版本" ? "点上方「上传」，把版本文件夹放进来。" : "内容还可以修改。改完封版，才能上传到 JFrog。";
-    } else if (running) { title = "正在上传到 JFrog"; sub = "可以离开本页，任务在后台继续。"; }
-    else if (!live.length) { title = "已封版"; sub = "没有可以上传的版本。"; }
-    else if (!left) { title = "全部版本都已上传到 JFrog"; sub = "这一批不需要再做什么。"; }
-    else {
-      title = "还有 " + left + " 个版本没有上传到 JFrog";
-      sub = blocked ? "其中 " + blocked + " 个要先请 JFrog 管理员清理远端。" : "已封版，随时可以上传。";
+  // ---------- 发布条 ----------
+  // 整条发布条只由一个阶段决定：标题、图标、按钮、四步、勾选条都从 stripInfo 来，
+  // 不各自判断，避免互相矛盾（docs/design-system.md §4 发布条）。
+  //   empty 没有版本 · unsealed 未封版 · sealing 封版中 · abnormal 封版异常 ·
+  //   ready 可以上传 · running 上传中 · attention 有没传成的 · done 全部已上传
+  var pipe = null; // 最近一次「完成并发布」，initOneClickPublish 写入
+  function publishing() { return !!pipe && pipe.state === "publishing"; }
+  function stripInfo(latest) {
+    var live = liveRows(latest), st = layerState();
+    var c = { phase: "", total: live.length, ok: 0, failed: 0, stopped: 0, unknown: 0, blocked: 0, extra: 0, missing: 0, stale: 0, old: 0, todo: 0, can: 0 };
+    live.forEach(function (fs) {
+      var k = statusKey(fs), t = statusText(fs);
+      if (!pickState(fs).dis) c.can++;
+      if (k === "blocked" || fs.blocked) c.blocked++;
+      else if (k === "uploaded") c.ok++;
+      else if (k === "extra") c.extra++;
+      else if (fs.local_missing) c.missing++;
+      else if (k === "failed_retry") c.failed++;
+      else if (k === "stopped" || t === "已中断") c.stopped++;
+      else if (t === "失败（无法判定）") c.unknown++;
+      else if (k === "stale") c.stale++;
+      else if (k === "uploaded_old") c.old++;
+      else c.todo++;
+    });
+    if (st === "abnormal") c.phase = "abnormal";
+    else if (st === "sealing" || (publishing() && pipe.stage === "sealing" && st !== "sealed")) c.phase = "sealing";
+    else if (running || publishing()) c.phase = "running";
+    else if (st !== "sealed") c.phase = c.total || (ls && ls.folders && ls.folders.length) ? "unsealed" : "empty";
+    else if (c.failed + c.stopped + c.unknown + c.blocked + c.extra) c.phase = "attention";
+    else if (c.total && c.ok === c.total) c.phase = "done";
+    else c.phase = "ready";
+    return c;
+  }
+  var STRIP_MARK = {
+    empty: ICON.folder, unsealed: C.icon("unlock"), sealing: '<span class="busy-ring"></span>', abnormal: ICON.alert,
+    ready: ICON.up, running: '<span class="busy-ring"></span>', attention: ICON.alert, done: ICON.check
+  };
+  // 还没到新路径上的版本，按原因分开说：传上去的内容永久保留，点之前要看得出为什么传。
+  function pendingWords(c) {
+    var w = [];
+    if (c.todo) w.push(c.todo + " 个还没有上传");
+    if (c.stale) w.push(c.stale + " 个内容改过，JFrog 上还是旧的，要重新上传");
+    if (c.old) w.push(c.old + " 个只传到了旧路径，需要放到新路径时再上传");
+    if (c.missing) w.push(c.missing + " 个本地文件夹缺失，不能上传");
+    if (c.ok) w.push(c.ok + " 个已上传");
+    return w;
+  }
+  // 「完成并发布」在跑、但还没读到上传任务时说什么：以流水自己的阶段为准。
+  function publishingWords() {
+    if (lastTask && lastTask.task_id === pipe.jfrog_task_id && TERMINAL[lastTask.state]) return ["正在发布", "上传已经结束，正在更新结果。"];
+    switch (pipe.stage) {
+      case "sealing": return ["正在发布", "正在校验封版清单，内容没有变才会上传。"];
+      case "uploading": return ["正在上传到 JFrog", "正在读取进度。可以离开本页，任务在后台继续。"];
+      case "reconciling": return ["正在发布", "正在核对上传结果。"];
+      default: return ["正在发布", "正在检查 JFrog 上的现状，通常几秒钟。"];
     }
-    if (t.textContent !== title) t.textContent = title;
-    if (p.textContent !== sub) p.textContent = sub;
+  }
+  function stripWords(c, latest) {
+    var task = latest.task || null;
+    switch (c.phase) {
+      case "empty": return ["还没有版本", "点上方「上传」，把版本文件夹放进来。"];
+      case "unsealed": return ["还没有封版", "内容还可以修改。改完点「封版」；想一次做完封版和上传，点「完成并发布」。"];
+      case "sealing": return ["正在封版", "封版期间不能修改，页面可以照常浏览。"];
+      case "abnormal": return ["封版异常", "文件和封版清单对不上，先在「更多操作」里校验完整性。"];
+      case "running": {
+        if (!running) return publishingWords();
+        var fr = (lastTask && lastTask.folders) || [];
+        var over = fr.filter(function (f) { return !!f.outcome; }).length;
+        return ["正在上传到 JFrog", (fr.length ? fr.length + " 个版本，已处理完 " + over + " 个。" : "") + "可以离开本页，任务在后台继续。"];
+      }
+      case "attention": {
+        var parts = [];
+        if (c.failed) parts.push(c.failed + " 个没传成，可以继续上传");
+        if (c.stopped) parts.push(c.stopped + " 个没传完，继续上传只补缺的文件");
+        if (c.unknown) parts.push(c.unknown + " 个查不到 JFrog 现状，要重新检查");
+        if (c.blocked) parts.push(c.blocked + " 个要先请 JFrog 管理员清理远端，清理后会自动重新检查");
+        if (c.extra) parts.push(c.extra + " 个已上传，但 JFrog 上有清单外的文件，要请管理员清理");
+        parts = parts.concat(pendingWords(c));
+        return [c.failed + c.stopped + c.unknown + c.blocked + c.extra + " 个版本需要处理", parts.join("；") + "。"];
+      }
+      case "done":
+        return ["全部版本都已上传到 JFrog", c.total + " 个版本都和封版清单核对一致，不用再做什么。" +
+          (task && TERMINAL[task.state] ? "最近一次上传：" + fmtTimeCard(task.finished_at) + (task.user_name ? "，由 " + task.user_name + " 发起。" : "。") : "")];
+      default:
+        if (!c.total) return ["已封版", "没有可以上传的版本。"];
+        var left = c.todo + c.stale + c.old, why = pendingWords(c).join("；") + "。";
+        if (!left) return ["没有可以上传的版本", why + "先在「更多操作」里校验完整性。"];
+        if (c.old === left) return [c.old + " 个版本只传到了旧路径", "JFrog 仓库路径后来改过，新路径上还没有。需要放到新路径时再上传，旧路径上的会一直保留。" +
+          (c.ok || c.missing ? "另有 " + pendingWords(Object.assign({}, c, { old: 0 })).join("；") + "。" : "")];
+        if (c.stale === left) return [c.stale + " 个版本改过内容，要重新上传", why];
+        return c.todo === c.total ? ["已封版，可以上传到 JFrog", "共 " + c.total + " 个版本。点「上传到 JFrog」先看明细再确认。"]
+          : ["还有 " + left + " 个版本没有上传到 JFrog", why];
+    }
+  }
+  // 上传中的总进度，和上传面板用同一个算法（liveProgress）。
+  function renderStripProgress(phase) {
+    var box = document.getElementById("strip-prog");
+    if (!box) return;
+    box.hidden = phase !== "running" || !running || !lastTask;
+    if (box.hidden) return;
+    var lp = liveProgress(lastTask), bar = box.querySelector(".prog"), pct = Math.floor((lp.frac || 0) * 100);
+    var idle = lp.frac === null || lastTask.phase === "preparing";
+    bar.classList.toggle("is-indeterminate", idle);
+    bar.style.setProperty("--v", (lp.frac || 0).toFixed(4));
+    if (idle) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", String(pct));
+    box.querySelector(".num").textContent = idle ? "准备中…"
+      : (lp.total ? C.fmtSize(lp.bytes) + " / " + C.fmtSize(lp.total) + " · " : "") + pct + "%";
+  }
+  function show(id, on) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = !on;
+  }
+  function renderStrip(latest) {
+    var strip = document.getElementById("pub-strip");
+    var t = document.getElementById("strip-title"), p = document.getElementById("strip-sub"), m = document.getElementById("strip-mark");
+    if (!strip || !t || !p || !m) return;
+    var c = stripInfo(latest), words = stripWords(c, latest);
+    if (m.getAttribute("data-for") !== c.phase) {
+      // 收起的按钮若正拿着键盘焦点，焦点移到标题，不掉回页面顶部。
+      var held = strip.contains(document.activeElement) ? document.activeElement : null;
+      strip.setAttribute("data-phase", c.phase);
+      m.setAttribute("data-for", c.phase);
+      m.innerHTML = STRIP_MARK[c.phase];
+      setTimeout(function () { if (held && !held.getClientRects().length) t.focus(); }, 0);
+    }
+    if (t.textContent !== words[0]) t.textContent = words[0];
+    if (p.textContent !== words[1]) p.textContent = words[1];
+    renderStripProgress(c.phase);
+    show("btn-seal", c.phase === "unsealed");
+    show("btn-oneclick-publish", c.phase === "unsealed" || (c.phase === "ready" && c.can > 0));
+    show("btn-jfrog", running || c.phase === "attention" || c.phase === "done" || (c.phase === "ready" && c.can > 0));
+    show("btn-jfrog-record", !!(lastTask && TERMINAL[lastTask.state]) && (c.phase === "attention" || c.phase === "done"));
+    show("strip-foot", c.can > 0 && (c.phase === "ready" || c.phase === "attention"));
+    if (hintEl && c.phase !== "unsealed" && c.phase !== "empty") hintEl.hidden = true;
+    show("vr-oneclick-bar", c.phase !== "done");
+    renderPubHead(latest, c.phase);
+  }
+  // 上一次「完成并发布」为什么没有做成。说到下一次操作为止：
+  // 之后又上传过、重新封过版或解了封，那句话就过时了，不再显示。
+  var startErr = "";
+  function pipeOutdated(latest) {
+    var task = latest.task || null;
+    if (layerState() !== "sealed") return !!pipe.jfrog_task_id || pipe.state === "sealed";
+    if (task && task.task_id !== pipe.jfrog_task_id && C.timeMs(task.created_at) > C.timeMs(pipe.created_at)) return true;
+    return !!(ls && ls.sealed_at) && C.timeMs(ls.sealed_at) > C.timeMs(pipe.updated_at);
+  }
+  function renderPubHead(latest, phase) {
+    var pill = document.getElementById("vr-pub-pill"), msg = document.getElementById("vr-pub-msg");
+    if (!pill || !msg) return;
+    if (running) startErr = "";
+    var held = !!pipe && pipe.state === "sealed";
+    var why = startErr || (pipe && (held || pipe.state === "needs_action") && !pipeOutdated(latest) ? pipe.reason || "" : "");
+    if (why && !startErr && held) why += "。要上传请点「上传到 JFrog」。";
+    pill.setAttribute("data-state", startErr || !held ? "needs_action" : "sealed");
+    pill.textContent = startErr ? "没有启动" : held ? "没有上传" : "需要你处理";
+    if (msg.textContent !== why) msg.textContent = why;
+    show("vr-pub-head", !!why && phase !== "done" && phase !== "running" && phase !== "sealing");
   }
 
   function renderPrimary(latest) {
     if (!startBtn) return;
-    var chk = latest.self_check || {};
-    if (startText) startText.textContent = running ? "查看上传进度" : "上传到 JFrog";
+    var chk = latest.self_check || {}, c = stripInfo(latest);
+    if (startText) {
+      startText.textContent = running ? "查看上传进度" : c.phase === "done" ? "重新核对"
+        : c.phase === "attention" ? (c.can ? "继续上传" : "查看并重新检查") : "上传到 JFrog";
+    }
+    startBtn.classList.toggle("btn-primary", c.phase !== "done");
     if (!running && chk.available === false) {
       startBtn.setAttribute("aria-disabled", "true");
       startBtn.setAttribute("data-tip", "JFrog 一键上传未就绪：" + (chk.message || chk.reason || "自检未通过"));
     } else {
       startBtn.removeAttribute("aria-disabled");
-      startBtn.removeAttribute("data-tip");
+      if (c.phase === "done") startBtn.setAttribute("data-tip", "只读检查一次 JFrog 上的内容是否还和封版清单一致");
+      else startBtn.removeAttribute("data-tip");
     }
   }
+  // 传完后还能再打开上传面板，看耗时、速度和每个版本的结果。
+  var recordBtn = document.getElementById("btn-jfrog-record");
+  if (recordBtn) recordBtn.addEventListener("click", function () {
+    if (!lastTask) return;
+    openSheet("task");
+    renderTask(lastTask);
+  });
 
   // ---------- cards ----------
   function factsOf(fs) {
@@ -1244,7 +1386,7 @@
 
     // last-task line (terminal tasks only)
     if (lastTaskEl) {
-      if (task && TERMINAL[task.state]) {
+      if (task && TERMINAL[task.state] && stripInfo(latest).phase !== "done") {
         var failText = (task.folders || []).filter(function (fr) {
           return fr.outcome === "failed" || fr.outcome === "undetermined" || fr.outcome === "interrupted";
         }).map(function (fr) { return fr.name + "：" + (fr.reason || fr.message || ""); }).join("；");
@@ -1565,7 +1707,13 @@
     }).catch(function (e) {
       if (sessionExpired(e)) return;
       say(e.message, true);
+      if (!lastLatest) stripUnread();
     });
+  }
+  function stripUnread() {
+    var strip = document.getElementById("pub-strip"), p = document.getElementById("strip-sub");
+    if (strip) strip.setAttribute("data-phase", "unread");
+    if (p) p.textContent = "没读到上传状态，请刷新页面重试。";
   }
   // 0.8.6 B5: re-read everything the page shows from the server —
   // the layer state and hero numbers, then the cards, capsules and
@@ -2314,11 +2462,12 @@
         lastTask = task;
         if (sheetMode === "task") renderTask(task);
         updateRunBlocks();
+        if (lastLatest) renderStrip(lastLatest);
         if (TERMINAL[task.state]) {
           delete polling[id];
           stopping = false;
           running = false;
-          say(task.state === "done" ? "上传完成" : (task.message || "任务结束：" + (TASK_TEXT[task.state] || task.state)),
+          say(task.state === "done" ? "" : (task.message || "任务结束：" + (TASK_TEXT[task.state] || task.state)),
             task.state === "failed");
           // 0.8.6 B5: the task is over — re-read the layer state and
           // the cards, so the page shows the result by itself. If
@@ -2356,6 +2505,8 @@
         say(startBtn.getAttribute("data-tip") || "JFrog 一键上传未就绪", true);
         return;
       }
+      startErr = "";
+      if (lastLatest) renderStrip(lastLatest);
       fetchPlan();
     });
   }
@@ -2387,28 +2538,26 @@
     bar.className = "vr-oneclick-bar";
     bar.setAttribute("aria-live", "polite");
     bar.innerHTML =
-      '<div class="vr-oneclick-head" hidden>' +
+      '<div class="vr-oneclick-head" id="vr-pub-head" hidden>' +
         '<span class="vr-pub-pill" id="vr-pub-pill" data-state="idle">待发布</span>' +
         '<span id="vr-pub-msg"></span>' +
       '</div>' +
       '<div id="vr-cleanup-box" class="vr-cleanup-box" hidden></div>';
-    var stripMain = host.querySelector(".strip-main");
+    var stripMain = host.querySelector(".strip-main"), acts = host.querySelector(".strip-acts");
     var oneBtn = document.createElement("button");
     oneBtn.type = "button";
     oneBtn.className = "btn";
+    oneBtn.hidden = true; // 由 renderStrip 按阶段显示
     oneBtn.id = "btn-oneclick-publish";
     oneBtn.textContent = "完成并发布";
     oneBtn.setAttribute("data-tip", "封版、预检、上传到 JFrog、核对，一次做完");
-    stripMain.insertBefore(oneBtn, stripMain.children[1] || null);
+    acts.insertBefore(oneBtn, acts.firstChild);
     stripMain.parentNode.insertBefore(bar, stripMain.nextSibling);
 
     var btnPub = document.getElementById("btn-oneclick-publish");
-    var pill = document.getElementById("vr-pub-pill");
-    var msgEl = document.getElementById("vr-pub-msg");
-    var pubHead = bar.firstChild;
     var cleanupBox = document.getElementById("vr-cleanup-box");
     var pollTimer = null;
-    var shownState = "";
+    var shownSig = "";
 
     // 已封版时只推勾选的版本，一个没勾就不能点；没封版时封版后推本层能上传的全部。
     function whyNot() {
@@ -2430,23 +2579,15 @@
       btnPub.setAttribute("data-tip", why || "封版、预检、上传到 JFrog、核对，一次做完");
     };
 
-    var stateLabels = {
-      publishing: "发布中",
-      published: "已发布",
-      needs_action: "需要你处理",
-      sealed: "已封版"
-    };
-
     function renderPipeline(p) {
       if (!p) return;
-      pubHead.hidden = false;
-      pill.setAttribute("data-state", p.state || "idle");
-      pill.textContent = stateLabels[p.state] || "待发布";
-      // The run ended: the strip, cards and buttons still show the
-      // state before it.
-      if (shownState === "publishing" && p.state !== "publishing") refreshLayerPage();
-      shownState = p.state || "";
-      msgEl.textContent = p.reason || (p.state === "published" ? "已完成封版、预检、上传与核对" : "");
+      pipe = p;
+      // The run moved on (sealed, upload started, over): the strip,
+      // cards and buttons still show the state before it.
+      var sig = [p.id, p.state, p.stage, p.jfrog_task_id].join("|");
+      if (sig !== shownSig && (shownSig || p.state === "publishing")) refreshLayerPage();
+      shownSig = sig;
+      if (lastLatest) { renderPrimary(lastLatest); renderStrip(lastLatest); updateSteps(lastLatest); }
       if (p.cleanup && p.cleanup.copy_text) {
         var hint = (p.recheck && p.recheck.hint) ? p.recheck.hint : "";
         cleanupBox.hidden = false;
@@ -2511,11 +2652,12 @@
 
     function startPublish(folders) {
       btnPub.disabled = true;
+      startErr = "";
       C.api("/api/publish/start", { path: layer, folders: folders }).then(function (d) {
         if (d && d.pipeline) renderPipeline(d.pipeline);
       }).catch(function (err) {
-        pubHead.hidden = false;
-        msgEl.textContent = err && err.message ? err.message : "启动发布失败";
+        startErr = err && err.message ? err.message : "启动发布失败";
+        if (lastLatest) renderStrip(lastLatest);
       }).finally(function () {
         btnPub.disabled = false;
       });

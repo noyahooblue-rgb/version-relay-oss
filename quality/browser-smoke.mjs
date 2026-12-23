@@ -54,7 +54,7 @@ page.on("requestfailed", r => {
 // version page, access settings, diff, package browse entry.
 const verRel = "DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.02";
 const paths = ["/", "/browse/", "/browse/" + verRel.split("/").map(encodeURIComponent).join("/") + "/",
-  "/settings/access", "/diff", "/admin/users", "/admin/audit", "/settings/jfrog", "/settings/space"];
+  "/settings/access", "/settings/naming", "/diff", "/admin/users", "/admin/audit", "/settings/jfrog", "/settings/space"];
 // login first so authenticated pages (jfrog.js etc.) are exercised
 await page.goto(base + "/login", { waitUntil: "domcontentloaded" }).catch(() => {});
 if (process.env.SMOKE_USER) {

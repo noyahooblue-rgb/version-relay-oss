@@ -96,13 +96,37 @@ if "!BAK_EXE!"=="" (
 REM 从 version-relay.yaml 解析真实 data_dir 与健康检查地址
 set "DATA_DIR="
 set "HEALTH_URL="
-powershell -NoProfile -Command "$cfgPath=$env:CFG_FILE; $base=$env:BASE_DIR; $sec=''; $dataDir=''; $listen=':8080'; $tls=''; $dq=[char]34; $sq=[char]39; $bs=[char]92; foreach($line in Get-Content -LiteralPath $cfgPath -Encoding UTF8){ $t=$line.Trim(); if($t -eq '' -or $t.StartsWith('#')){continue}; if($line -match '^([a-zA-Z0-9_]+)\s*:'){ $sec=$Matches[1]; continue }; if($line -match '^\s+([a-zA-Z0-9_]+)\s*:\s*(.*)$'){ $k=$Matches[1]; $v=$Matches[2].Trim(); if($v.StartsWith($dq)){ $i=$v.IndexOf($dq,1); if($i -gt 0){$v=$v.Substring(1,$i-1)}; $v=$v.Replace($bs+$bs,$bs) } elseif($v.StartsWith($sq)){ $i=$v.IndexOf($sq,1); if($i -gt 0){$v=$v.Substring(1,$i-1)} } else { $v=($v -split '\s+#',2)[0].Trim() }; if($sec -eq 'storage' -and $k -eq 'data_dir'){$dataDir=$v}; if($sec -eq 'server' -and $k -eq 'listen' -and $v -ne ''){$listen=$v}; if($sec -eq 'server' -and $k -eq 'tls_cert_file'){$tls=$v} } }; if([string]::IsNullOrWhiteSpace($dataDir)){ $dataDir=Join-Path $base 'data' } elseif(-not [System.IO.Path]::IsPathRooted($dataDir)){ $dataDir=[System.IO.Path]::GetFullPath((Join-Path $base $dataDir)) }; $scheme=if($tls -ne ''){'https'}else{'http'}; $addr=$listen; if($addr.StartsWith(':')){$addr='127.0.0.1'+$addr} elseif($addr.StartsWith('0.0.0.0:')){$addr='127.0.0.1:'+$addr.Substring(8)}; Write-Output ('DATA_DIR='+$dataDir); Write-Output ('HEALTH_URL='+$scheme+'://'+$addr+'/api/health')" > "%TMP_KV%"
+set "CFG_SVC="
+powershell -NoProfile -Command "$cfgPath=$env:CFG_FILE; $base=$env:BASE_DIR; $sec=''; $dataDir=''; $listen=':8080'; $tls=''; $svcName=''; $dq=[char]34; $sq=[char]39; $bs=[char]92; foreach($line in Get-Content -LiteralPath $cfgPath -Encoding UTF8){ $t=$line.Trim(); if($t -eq '' -or $t.StartsWith('#')){continue}; if($line -match '^([a-zA-Z0-9_]+)\s*:'){ $sec=$Matches[1]; continue }; if($line -match '^\s+([a-zA-Z0-9_]+)\s*:\s*(.*)$'){ $k=$Matches[1]; $v=$Matches[2].Trim(); if($v.StartsWith($dq)){ $i=$v.IndexOf($dq,1); if($i -gt 0){$v=$v.Substring(1,$i-1)}; $v=$v.Replace($bs+$bs,$bs) } elseif($v.StartsWith($sq)){ $i=$v.IndexOf($sq,1); if($i -gt 0){$v=$v.Substring(1,$i-1)} } else { $v=($v -split '\s+#',2)[0].Trim() }; if($sec -eq 'storage' -and $k -eq 'data_dir'){$dataDir=$v}; if($sec -eq 'server' -and $k -eq 'listen' -and $v -ne ''){$listen=$v}; if($sec -eq 'server' -and $k -eq 'tls_cert_file'){$tls=$v}; if($sec -eq 'instance' -and $k -eq 'service_name'){$svcName=$v} } }; if([string]::IsNullOrWhiteSpace($dataDir)){ $dataDir=Join-Path $base 'data' } elseif(-not [System.IO.Path]::IsPathRooted($dataDir)){ $dataDir=[System.IO.Path]::GetFullPath((Join-Path $base $dataDir)) }; $scheme=if($tls -ne ''){'https'}else{'http'}; $addr=$listen; if($addr.StartsWith(':')){$addr='127.0.0.1'+$addr} elseif($addr.StartsWith('0.0.0.0:')){$addr='127.0.0.1:'+$addr.Substring(8)}; Write-Output ('DATA_DIR='+$dataDir); Write-Output ('HEALTH_URL='+$scheme+'://'+$addr+'/api/health'); Write-Output ('CFG_SVC='+$svcName)" > "%TMP_KV%"
 for /f "usebackq tokens=1,* delims==" %%A in ("%TMP_KV%") do (
     if "%%A"=="DATA_DIR" set "DATA_DIR=%%B"
     if "%%A"=="HEALTH_URL" set "HEALTH_URL=%%B"
+    if "%%A"=="CFG_SVC" set "CFG_SVC=%%B"
 )
 del /Q "%TMP_KV%" >nul 2>&1
 if not "%VR_HEALTH_URL%"=="" set "HEALTH_URL=%VR_HEALTH_URL%"
+REM 服务名：环境变量 VR_SERVICE_NAME 优先，其次配置 instance.service_name，都没有用 VersionRelay。
+REM 一台机器装多套时，靠它保证只停、只启动本目录这一套的服务。
+if "!VR_SERVICE_NAME!"=="" if not "!CFG_SVC!"=="" set "SVC_NAME=!CFG_SVC!"
+call :log "[CHECK] 服务名: !SVC_NAME!"
+
+REM 停或启动之前先核对：这个服务登记的程序必须在本目录。配置漏改服务名、或写法本脚本
+REM 读不到时，上面得到的会是另一套安装的服务名，这里拦下，不动那一套。
+if /I "!RUN_MODE!"=="process" goto :svc_owner_ok
+set "SVC_OWNER="
+set "SVC_EXE="
+powershell -NoProfile -Command "$n=$env:SVC_NAME; $dq=[char]34; $owner='unknown'; $p=''; try{ $s=@(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name -ieq $n }); if($s.Count -eq 0){ $owner='none' } else { $owner='other'; $p=([string]$s[0].PathName).Trim(); if($p.StartsWith($dq)){ $p=$p.Substring(1); $i=$p.IndexOf($dq); if($i -ge 0){$p=$p.Substring(0,$i)} } elseif($p -match '^(.+?\.exe)(\s|$)'){ $p=$Matches[1] }; $fso=New-Object -ComObject Scripting.FileSystemObject; $a=$fso.GetFolder([IO.Path]::GetDirectoryName($p)).ShortPath; $b=$fso.GetFolder($env:BASE_DIR).ShortPath; if($a -ieq $b){ $owner='self' } } }catch{}; Write-Output ('SVC_OWNER='+$owner); Write-Output ('SVC_EXE='+$p)" > "%TMP_KV%"
+for /f "usebackq tokens=1,* delims==" %%A in ("%TMP_KV%") do (
+    if "%%A"=="SVC_OWNER" set "SVC_OWNER=%%B"
+    if "%%A"=="SVC_EXE" set "SVC_EXE=%%B"
+)
+del /Q "%TMP_KV%" >nul 2>&1
+if "!SVC_OWNER!"=="self" goto :svc_owner_ok
+if "!SVC_OWNER!"=="none" goto :svc_owner_ok
+call :log "[ERROR] 服务 !SVC_NAME! 不是本目录这一套（或查不到归属），已中止，未做任何改动。它登记的程序: !SVC_EXE!"
+call :log "[HINT] 请在 version-relay.yaml 里分两行写：instance: 一行，下一行缩进写 service_name: 本套的服务名。"
+exit /b 1
+:svc_owner_ok
 
 set "CUR_VER=unknown"
 if exist "!EXE_CUR!" (

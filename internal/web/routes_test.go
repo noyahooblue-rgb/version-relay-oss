@@ -205,7 +205,8 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 	// account), not silently shrink if the table is edited badly.
 	// nSessionGET is pinned exactly: it was 1 (the JFrog settings
 	// page) until M5 added the 版本管理员 and 空间管理 page shells;
-	// 0.8.2 F5 added the 审计日志 page shell (4). Any change to
+	// 0.8.2 F5 added the 审计日志 page shell (4); 0.9.0 added the
+	// 版本命名规则 page shell (6). Any change to
 	// the count must be a deliberate page addition or removal,
 	// never a silent registry edit.
 	// N9-13 ③: assert /api/v1/* has ZERO DELETE method and ZERO delete/unseal/overwrite routes.
@@ -226,7 +227,7 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 		}
 	}
 	// nAPIToken: 6 open-API routes + GET /api/v1/status + POST .../claim (phase 1).
-	if nUser < 20 || nAdmin < 9 || nSessionGET != 5 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
+	if nUser < 20 || nAdmin < 9 || nSessionGET != 6 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
 		t.Fatalf("guard coverage shrank: user=%d admin=%d sessionGET=%d selfGuarded=%d publicGET=%d",
 			nUser, nAdmin, nSessionGET, nSelfGuarded, nPublic)
 	}

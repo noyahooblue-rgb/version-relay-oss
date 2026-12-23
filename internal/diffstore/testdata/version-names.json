@@ -1,0 +1,25 @@
+{
+  "note": "同一批名字，Go（versionrule_test.go）和浏览器（web/src/lib/version-rule.test.ts）读出来必须一样。全部是虚构名。",
+  "cases": [
+    { "preset": "standard", "name": "DEMO-G-APP_V01.1Y_B44.10", "product": "DEMO-G-APP", "ver": "01.1Y", "sub": "Y", "build": "44.10" },
+    { "preset": "standard", "name": "DEMO-G-APP_V01.1o_B44", "product": "DEMO-G-APP", "ver": "01.1o", "sub": "O", "build": "44" },
+    { "preset": "standard", "name": "DEMO-O-DEMO_V2.3.18_B7.1", "product": "DEMO-O-DEMO", "ver": "2.3.18", "sub": "", "build": "7.1" },
+    { "preset": "standard", "name": "V1.0.0-demo", "unrecognized": true },
+    { "preset": "no_region", "name": "DEMOAPP_V2.3.1_B8", "product": "DEMOAPP", "ver": "2.3.1", "sub": "", "build": "8" },
+    { "preset": "loose", "name": "demo-app-v2.3.1-b8", "product": "demo-app", "ver": "2.3.1", "sub": "", "build": "8" },
+    { "preset": "loose", "name": "demo_app_2.3_build.12", "product": "demo_app", "ver": "2.3", "sub": "", "build": "12" },
+    { "preset": "semver", "name": "demo-app-2.3.18", "product": "demo-app", "ver": "2.3", "sub": "", "build": "18" },
+    { "preset": "semver", "name": "demo-app", "unrecognized": true },
+    { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-(?P<sub>[a-z]*)-(?P<build>[0-9]+)$", "name": "demo-1.2-east-5", "product": "demo", "ver": "1.2", "sub": "east", "build": "5" },
+    { "pattern": "^(?P<app>[a-z]+)-(?P<ver>[0-9a-z.]+)(?P<sub>)-(?P<build>[0-9]+)$", "name": "demo-1.2a-5", "product": "demo", "ver": "1.2a", "sub": "", "build": "5" },
+    { "pattern": "^(?P<app>[A-Za-z0-9-]+)_V(?P<ver>[0-9A-Za-z.]+)_B(?P<build>[0-9A-Za-z.]+)$", "name": "DEMO-G-APP_Vnext_Bfinal", "product": "DEMO-G-APP", "ver": "next", "sub": "T", "build": "final" }
+  ],
+  "orders_note": "每组从旧到新；同一产品里两段和三段的版本号会混用。",
+  "orders": [
+    { "preset": "standard", "names": ["DEMO-G-APP_V01.1Y_B9", "DEMO-G-APP_V01.1Y_B44", "DEMO-G-APP_V01.1Y_B44.09", "DEMO-G-APP_V01.1Y_B44.10"] },
+    { "preset": "standard", "names": ["DEMO-O-DEMO_V2.3_B10", "DEMO-O-DEMO_V2.3.1_B1", "DEMO-O-DEMO_V2.3.1_B2", "DEMO-O-DEMO_V2.10_B1"] },
+    { "preset": "no_region", "names": ["DEMOAPP_V2.3_B10", "DEMOAPP_V2.3.0_B11", "DEMOAPP_V2.3_B12", "DEMOAPP_V2.3.1_B1"] },
+    { "preset": "loose", "names": ["demo-app-v1.0-b20", "demo-app-v1.0.1-b2", "demo-app-1.0.1.b3"] },
+    { "preset": "semver", "names": ["demo-app-2.3", "demo-app-2.3.9", "demo-app-2.3.18", "demo-app-2.10"] }
+  ]
+}

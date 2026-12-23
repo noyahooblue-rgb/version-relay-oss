@@ -10,6 +10,7 @@ import { dirname } from "node:path";
 const pages = {
   share: "web/src/share/main.tsx",
   "settings-access": "web/src/settings-access/main.tsx",
+  "settings-naming": "web/src/settings-naming/main.tsx",
   browse: "web/src/browse/main.tsx",
   space: "web/src/space/main.tsx",
   audit: "web/src/audit/main.tsx",

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "版本命名规则"}}
+<link rel="stylesheet" href="/static/settings-naming.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="container">
+  <nav class="crumbs" aria-label="路径">
+    <a href="/browse/">版本库</a><span class="sep"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5l7 6.5-7 6.5"/></svg></span><span aria-current="page">版本命名规则</span>
+  </nav>
+
+  <div class="page-head section">
+    <div class="tile tile-lg tile-solid" data-tone="primary" aria-hidden="true">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 12.5V5.5A1.5 1.5 0 0 1 5.5 4h7L20 11.5 12.5 19z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg>
+    </div>
+    <div class="grow">
+      <h1>版本命名规则</h1>
+      <p class="meta">首页最新版、版本分组、找上一版和清理旧版，都按这条规则读版本号</p>
+    </div>
+  </div>
+
+  {{if .IsAdmin}}
+  <div id="naming-app" data-csrf="{{.CSRFToken}}">
+    <noscript><p class="msg err">本页需要启用 JavaScript。</p></noscript>
+  </div>
+  {{else}}
+  <section class="card">
+    <div class="empty">
+      <h3>仅系统管理员可管理</h3>
+      <p>当前账号为版本管理员，不能查看或修改命名规则。</p>
+      <a class="btn btn-sm" href="/browse/">返回版本库</a>
+    </div>
+  </section>
+  {{end}}
+</main>
+<script>window.__VR_ACCESS__ = { csrf: "{{.CSRFToken}}", isAdmin: {{if .IsAdmin}}true{{else}}false{{end}} };</script>
+<script src="/static/app.js"></script>
+{{if .IsAdmin}}<script src="/static/dist/settings-naming.js"></script>{{end}}
+</body>
+</html>

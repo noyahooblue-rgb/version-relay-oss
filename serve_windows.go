@@ -33,9 +33,15 @@ func runAsServiceIfNeeded(cfgPath string, explicit bool) (handled bool, code int
 	if err != nil || !isSvc {
 		return false, 0
 	}
-	h := &vrServiceHandler{cfgPath: cfgPath, explicit: explicit}
-	if err := svc.Run(ServiceName, h); err != nil {
-		logEventError(fmt.Sprintf("VersionRelay 服务运行失败: %v", err))
+	// The name only labels event-log lines: the SCM ignores it for a
+	// service that has its own process.
+	service := config.DefaultServiceName
+	if in, err := config.LoadInstance(cfgPath); err == nil {
+		service = in.ServiceName
+	}
+	h := &vrServiceHandler{cfgPath: cfgPath, explicit: explicit, service: service}
+	if err := svc.Run(service, h); err != nil {
+		logEventError(service, fmt.Sprintf("VersionRelay 服务运行失败: %v", err))
 		return true, 1
 	}
 	return true, h.exitCode
@@ -45,8 +51,8 @@ func runAsServiceIfNeeded(cfgPath string, explicit bool) (handled bool, code int
 // registered by install-service). Best effort by design: diagnostics
 // must never take the service down, and the data-dir service log
 // remains the primary record once the config is loaded.
-func logEventError(msg string) {
-	elog, err := eventlog.Open(ServiceName)
+func logEventError(service, msg string) {
+	elog, err := eventlog.Open(service)
 	if err != nil {
 		return
 	}
@@ -57,6 +63,7 @@ func logEventError(msg string) {
 type vrServiceHandler struct {
 	cfgPath  string
 	explicit bool
+	service  string
 	exitCode int
 }
 
@@ -74,7 +81,7 @@ func (h *vrServiceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, chang
 		if fileLog != nil {
 			fileLog.WriteLine(msg)
 		}
-		logEventError("VersionRelay: " + msg)
+		logEventError(h.service, "VersionRelay: "+msg)
 	}
 	report := func(st svcState) {
 		var status svc.Status

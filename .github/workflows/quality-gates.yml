@@ -111,6 +111,12 @@ jobs:
         env:
           SMOKE_USER: smokeadmin
         run: BASE_URL="$BASE" node quality/ui-consistency.mjs
+      # 发布条每个阶段的标题、按钮、四步要说同一件事（docs/design-system.md §4）
+      - name: Publish strip
+        if: always()
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" node quality/publish-strip.mjs
       # 上传断网、暂停、刷新后接着传，落盘内容逐个比对；「完成并发布」只推勾选的版本
       - name: Upload resume
         if: always()

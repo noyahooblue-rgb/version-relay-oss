@@ -1424,23 +1424,74 @@
   });
 
   // ---------- 版本分组：每个子版本的最新版和旧版 ----------
-  // 版本名形如 <前缀>_V01.1Y_B53.07：B 之前相同的是同一个子版本，
-  // B 后面的数字最大的是最新版。认不出的名字各自单独成组（不猜）。
-  // VR.verGroups(names) → [{key, sub, latest, older: [新→旧]}]，组按首次出现排序；
-  // VR.verParts(name) → {key, sub, build, num, major, minor}。
+  // 版本名怎么读，由「版本命名规则」决定；规则写在页面的 vr-version-rule 里，和服务端是同一条。
+  // 默认规则下，带子版本字母的名字（<前缀>_V01.1Y_B53.07）：B 之前相同的是同一个子版本，
+  // B 后面的数字最大的是最新版。没有子版本的名字（V2.3.1 这样全是数字）和自定义规则：
+  // 同一产品、同一子版本为一组，先比版本里的数字，相同再比构建号（V2.3_B10 早于 V2.3.1_B1），和服务端 featureorder.go 一致。
+  // 认不出的名字各自单独成组（不猜）。
+  // VR.verGroups(names) → [{key, sub, label, latest, older: [新→旧]}]，组按首次出现排序；
+  // VR.verParts(name) → {key, sub, build, num, nums, ver, app, full}。
+  var verRule = null, verRuleDefault = true;
+  (function () {
+    var m = document.querySelector('meta[name="vr-version-rule"]');
+    if (!m) return;
+    verRuleDefault = m.getAttribute("data-default") !== "0";
+    try { verRule = new RegExp(m.getAttribute("content").trim().replace(/\(\?P</g, "(?<")); } catch (e) { verRule = null; }
+  })();
+  function numsIn(s) { return (s.match(/\d+/g) || []).map(Number); }
+  // 2.3 和 2.3.0 是同一个版本：末尾的 0 不参与比较
+  function verNums(s) {
+    var n = numsIn(s);
+    while (n.length && !n[n.length - 1]) n.pop();
+    return n;
+  }
   VR.verParts = function (name) {
-    var m = /^(.*?)([^_]*)_B(\d+)(?:\.(\d+))?$/.exec(String(name));
-    if (!m) return { key: String(name), sub: "", build: String(name), num: "", major: 0, minor: 0 };
+    name = String(name);
+    var alone = { key: name, sub: "", build: name, num: "", nums: [[], []], ver: "", app: "" };
+    var r = verRule && verRule.exec(name.trim()), g = r && r.groups;
+    if (g) {
+      var ver = g.ver || "", build = g.build || "", letter = /[A-Za-z]$/.exec(ver);
+      var sub = "sub" in g ? g.sub || "" : letter ? letter[0].toUpperCase() : "";
+      if (!verRuleDefault || !sub) {
+        if (!build) return alone;
+        // 构建号前紧挨着的单个字母一起显示（_B43.1 显示 B43.1）
+        var at = name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
+        // 大卡上连版本一起写（2.3.18 B7.10）：没有子版本标签，只写构建号看不出是哪一版
+        var from = ver ? name.lastIndexOf(ver, at - ver.length) : at;
+        var app = (g.region ? g.region + "-" : "") + (g.app || "");
+        return {
+          key: app + "|" + sub, sub: sub, build: (pre ? pre[1] : "") + build, num: /[^.]*$/.exec(build)[0],
+          // 构建号用点直接接在版本后面（2.3.18）时，它是版本的最后一段，连着比
+          nums: name.slice(0, at).endsWith(ver + ".") ? [verNums(ver + "." + build), []] : [verNums(ver), numsIn(build)],
+          ver: ver, app: app,
+          full: name.slice(from, at + build.length).replace(/[-_]+/g, " ")
+        };
+      }
+    } else if (!verRuleDefault) {
+      return alone;
+    }
+    var m = /^(.*?)([^_]*)_B(\d+)(?:\.(\d+))?$/.exec(name);
+    if (!m) return alone;
     var v = m[2].split(".");
     return {
       key: m[1] + m[2], sub: v.length > 1 ? v[v.length - 1] : m[2],
       build: "B" + m[3] + (m[4] ? "." + m[4] : ""), num: m[4] || m[3],
-      major: +m[3], minor: m[4] ? +m[4] : -1
+      nums: [[], m[4] ? [+m[3], +m[4]] : [+m[3]]], ver: "", app: ""
     };
   };
+  // 新的在前；一个的数字是另一个的开头时，短的更旧（B53 早于 B53.01）
+  function numsDesc(a, b) {
+    for (var i = 0; i < a.length && i < b.length; i++) {
+      if (a[i] !== b[i]) return b[i] - a[i];
+    }
+    return b.length - a.length;
+  }
+  function newerFirst(a, b) {
+    return numsDesc(a.nums[0], b.nums[0]) || numsDesc(a.nums[1], b.nums[1]);
+  }
   // 大卡上的版本号：大字是最后一段，前面的「B53.」用小字，免得 B43.02 和 B44.02 看着一样。
   VR.bigBuild = function (p) {
-    var pre = p.num ? p.build.slice(0, p.build.length - p.num.length) : "";
+    var text = p.full || p.build, pre = p.num ? text.slice(0, text.length - p.num.length) : "";
     return (pre ? "<small>" + VR.esc(pre) + "</small>" : "") + VR.esc(p.num);
   };
   VR.verGroups = function (names) {
@@ -1454,9 +1505,11 @@
     var subs = {};
     order.forEach(function (k) { var s = by[k][0].sub; subs[s] = (subs[s] || 0) + 1; });
     return order.map(function (k) {
-      var l = by[k].sort(function (a, b) { return b.major - a.major || b.minor - a.minor; });
+      var l = by[k].sort(newerFirst), p = l[0], label = "";
       // 同一层有两个应用用了同一个子版本号时，标签带上完整前缀以免混淆
-      return { key: k, sub: l[0].sub, label: !l[0].sub ? "" : subs[l[0].sub] > 1 ? k : "子版本 " + l[0].sub, latest: l[0], older: l.slice(1) };
+      if (p.sub) label = subs[p.sub] < 2 ? "子版本 " + p.sub : p.app ? p.app + " 子版本 " + p.sub : k;
+      else label = p.app;
+      return { key: k, sub: p.sub, label: label, latest: p, older: l.slice(1) };
     });
   };
   VR.groupAnonCards = function () {

@@ -136,11 +136,7 @@ func (s *Server) cleanableIn(layer string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	pattern := diffstore.DefaultVersionPattern
-	if s.diffs != nil {
-		pattern = s.diffs.Config().VersionPattern
-	}
-	return diffstore.CleanableFeatures(pattern, names), nil
+	return diffstore.CleanableFeatures(s.versionPattern(), names), nil
 }
 
 // handleFeatureCleanupPreview serves POST /api/feature-cleanup/preview

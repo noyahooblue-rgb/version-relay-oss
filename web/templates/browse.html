@@ -210,19 +210,23 @@
       <div class="pv-latest" id="pv-latest">
         <article class="vf-card is-latest vf-skel"><div class="skel late" style="width:45%"></div><div class="skel late" style="width:80%"></div></article>
       </div>
-      <section class="pub-strip" id="pub-strip" aria-labelledby="strip-title">
+      <section class="pub-strip" id="pub-strip" aria-labelledby="strip-title" data-phase="{{if .Sealed}}loading{{else}}{{.LayerState}}{{end}}">
         <div class="strip-main">
-          <div class="grow">
-            <h2 id="strip-title">{{if .Sealed}}已封版{{else if eq .LayerState "sealing"}}正在封版{{else if eq .LayerState "abnormal"}}封版异常{{else}}还没有封版{{end}}</h2>
+          <span class="strip-mark" id="strip-mark" aria-hidden="true"></span>
+          <div class="grow" aria-live="polite">
+            <h2 id="strip-title" tabindex="-1">{{if .Sealed}}已封版{{else if eq .LayerState "sealing"}}正在封版{{else if eq .LayerState "abnormal"}}封版异常{{else}}还没有封版{{end}}</h2>
             <p id="strip-sub">{{if .Sealed}}正在读取 JFrog 状态…{{else if eq .LayerState "sealing"}}封版期间不能修改，页面可以照常浏览。{{else if eq .LayerState "abnormal"}}文件和封版清单对不上，先校验完整性。{{else}}内容还可以修改。改完封版，才能上传到 JFrog。{{end}}</p>
           </div>
+          <div class="strip-acts">
         {{if eq .LayerState "unsealed"}}
         <button type="button" class="btn btn-primary" id="btn-seal"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>封版</button>
         {{else if eq .LayerState "sealing"}}
         <button type="button" class="btn btn-primary" id="btn-sealing" disabled aria-busy="true"><span class="busy-ring" aria-hidden="true"></span>封版中…</button>
         {{else if .Sealed}}
+        <button type="button" class="btn" id="btn-jfrog-record" hidden>查看上传记录</button>
         <button type="button" class="btn btn-primary" id="btn-jfrog"><svg class="i" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5zM12 15.5v-6m0 0l-2.5 2.5M12 9.5l2.5 2.5"/></svg><span id="btn-jfrog-text">上传到 JFrog</span></button>
         {{end}}
+          </div>
         </div>
     <div class="sealbar" id="seal-progress"{{if ne .LayerState "sealing"}} hidden{{end}}>
       <span class="spin-dot" aria-hidden="true"></span>
@@ -232,15 +236,19 @@
       </div>
       <span class="muted num" id="seal-progress-num"></span>
     </div>
+    {{/* 上传中的总进度；数字放在这里，不放进会被播报的说明文字 */}}
+    <div class="strip-prog" id="strip-prog" hidden><div class="prog" role="progressbar" aria-label="上传到 JFrog 的进度" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="num"></span></div>
     <ol class="steps" id="layer-steps" aria-label="发布进度">
       <li class="step" data-step="upload" data-state="todo" tabindex="0"><span class="n">1</span><span class="txt"><span class="lbl">上传</span><br><span class="hint">把版本文件夹放进本层</span></span><span class="line"></span></li>
       <li class="step" data-step="seal" data-state="todo" tabindex="0"><span class="n">2</span><span class="txt"><span class="lbl">封版</span><br><span class="hint">整层一份清单</span></span><span class="line"></span></li>
-      <li class="step" data-step="verify" data-state="todo" tabindex="0"><span class="n">3</span><span class="txt"><span class="lbl">开发验证</span><br><span class="hint">仅提示，不强制</span></span><span class="line"></span></li>
+      <li class="step" data-step="verify" data-state="todo" data-optional tabindex="0"><span class="n">3</span><span class="txt"><span class="lbl">开发验证</span><br><span class="hint">可选，不影响上传</span></span><span class="line"></span></li>
       <li class="step" data-step="jfrog" data-state="todo" tabindex="0"><span class="n">4</span><span class="txt"><span class="lbl">上传 JFrog</span><br><span class="hint">封版后可用</span></span></li>
     </ol>
-    <div class="hint-line" id="first-hint" hidden><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span class="grow">第一次来？按上传、封版、通知开发验证、上传 JFrog 的顺序走，当前该做的那一步会点亮。</span><button type="button" class="btn btn-sm btn-ghost btn-icon" id="hint-x" aria-label="关闭提示" data-tip="不再显示"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    {{if eq .LayerState "unsealed"}}
+    <div class="hint-line" id="first-hint" hidden><svg class="i i-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.01"/></svg><span class="grow">第一次来？按上传、封版、上传 JFrog 的顺序走，当前该做的那一步会点亮；开发验证可选。</span><button type="button" class="btn btn-sm btn-ghost btn-icon" id="hint-x" aria-label="关闭提示" data-tip="不再显示"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <script>(function(){try{if(!localStorage.getItem("vr-hint-publish-first")){document.getElementById("first-hint").hidden=false;}}catch(e){}})();</script>
-        <div class="strip-foot"><div class="sel-bar" id="sel-bar"></div><a class="t13" href="/settings/jfrog">JFrog 仓库路径设置</a></div>
+    {{end}}
+        <div class="strip-foot" id="strip-foot" hidden><div class="sel-bar" id="sel-bar"></div><a class="t13" href="/settings/jfrog">JFrog 仓库路径设置</a></div>
         <p id="seal-result" class="msg info" aria-live="polite"></p>
         <p id="jfrog-result" class="msg info" aria-live="polite"></p>
       </section>
@@ -381,6 +389,9 @@
   </section>
   {{end}}
 
+  {{if .UnreadVersions}}
+  <p class="muted t13 section" id="vr-unread-versions">有 {{.UnreadVersions}} 个版本的名字认不出，不会出现在「最新发布」里，也不参与比对。<a href="/settings/naming">检查版本命名规则</a></p>
+  {{end}}
   {{if and (eq .Depth 0) .LatestChains}}
   <section class="card br-chains" id="vr-home-latest-chains" aria-labelledby="h-chains">
     <div class="br-chains-head">

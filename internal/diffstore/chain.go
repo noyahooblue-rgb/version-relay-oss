@@ -10,7 +10,12 @@ import (
 const (
 	// DefaultVersionPattern parses fictional/standard names like DEMO-G-APP_V01.1Y_B44.10
 	// into named groups: region, app, ver, build. Version names are parsed only, never rejected.
+	// A product with other names sets its own rule (versionrule.go); region is
+	// optional there, and an optional group "sub" names the sub-version.
 	DefaultVersionPattern = `^(?P<region>[A-Za-z0-9]+)-(?P<app>[A-Za-z0-9_-]+)_V(?P<ver>[0-9A-Za-z.]+)_B(?P<build>[0-9]+(?:\.[0-9]+)?)$`
+
+	// NoRegion stands in for the region of a name that has none.
+	NoRegion = "DEFAULT"
 
 	// DefaultMaxSpaceBytes is the 5 GiB snapshot retention cap (N9-05).
 	DefaultMaxSpaceBytes int64 = 5 << 30
@@ -71,9 +76,11 @@ type ParsedVersion struct {
 	Region       string
 	App          string
 	Ver          string
-	SubVersion   string // trailing subversion letter from Ver, e.g. "Y" / "O" / "M"
+	SubVersion   string // group "sub", else the trailing letter of Ver ("Y" / "O" / "M"); "" = none
 	Build        string
 	Unrecognized bool
+
+	dotted bool // Build follows Ver after a single dot (2.3.18)
 }
 
 // extractSubVersion extracts the trailing uppercase ASCII letter from a version
@@ -95,15 +102,17 @@ func extractSubVersion(ver string) string {
 
 // ParseVersionName applies pattern to a version folder name.
 func ParseVersionName(pattern, name string) ParsedVersion {
-	re, err := regexp.Compile(strings.TrimSpace(pattern))
-	if err != nil {
+	re := compileRule(pattern)
+	if re == nil {
 		return ParsedVersion{Unrecognized: true}
 	}
-	m := re.FindStringSubmatch(strings.TrimSpace(name))
+	name = strings.TrimSpace(name)
+	m := re.FindStringSubmatch(name)
 	if m == nil {
 		return ParsedVersion{Unrecognized: true}
 	}
 	pv := ParsedVersion{}
+	hasSub := false
 	for i, gn := range re.SubexpNames() {
 		if i == 0 || gn == "" || i >= len(m) {
 			continue
@@ -117,12 +126,20 @@ func ParseVersionName(pattern, name string) ParsedVersion {
 			pv.Ver = m[i]
 		case "build":
 			pv.Build = m[i]
+		case "sub":
+			pv.SubVersion, hasSub = m[i], true
 		}
 	}
 	if pv.Region == "" {
-		pv.Region = "DEFAULT"
+		pv.Region = NoRegion
 	}
-	pv.SubVersion = extractSubVersion(pv.Ver)
+	if !hasSub {
+		pv.SubVersion = extractSubVersion(pv.Ver)
+	}
+	at := re.FindStringSubmatchIndex(name)
+	if v, b := re.SubexpIndex("ver"), re.SubexpIndex("build"); v > 0 && b > 0 && at[2*v] >= 0 && at[2*b] >= 0 {
+		pv.dotted = at[2*b] == at[2*v+1]+1 && name[at[2*v+1]] == '.'
+	}
 	return pv
 }
 

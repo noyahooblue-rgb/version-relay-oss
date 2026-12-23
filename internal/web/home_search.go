@@ -37,6 +37,7 @@ type SearchIndexEntry struct {
 
 	// Pre-lowercased fields for <= 1s search over 10,000+ versions.
 	nameLower    string
+	order        diffstore.VersionOrder // the version and build numbers of the name
 	filesLower   []string
 	classesLower []string
 }
@@ -74,6 +75,8 @@ type versionSearchIndex struct {
 	entries     []SearchIndexEntry // published, in storage-root order
 	builtAt     time.Time
 	extraLoaded bool // seeded by a test: scans do not overwrite it
+
+	publishMu sync.Mutex
 
 	mapMu sync.Mutex
 	byRel map[string]*searchSlot
@@ -379,15 +382,42 @@ func (s *Server) scanSearch(prefix string, force, background bool) {
 	s.publishSearch()
 }
 
-// publishSearch swaps in a fresh sorted slice of the entries.
+// versionPattern is the version-name rule in force.
+func (s *Server) versionPattern() string {
+	if s.diffs == nil {
+		return diffstore.DefaultVersionPattern
+	}
+	return s.diffs.Config().VersionPattern
+}
+
+// applyVersionRule files an entry under the chain its name belongs to.
+func applyVersionRule(pattern string, e *SearchIndexEntry) {
+	parsed := diffstore.ParseVersionName(pattern, e.VersionName)
+	e.ChainKey, e.Build, e.Unrecognized = "", parsed.Build, parsed.Unrecognized
+	e.order = diffstore.VersionOrderOf(pattern, e.VersionName)
+	if segs := strings.Split(e.VersionRel, "/"); !parsed.Unrecognized && len(segs) >= 3 {
+		e.ChainKey = diffstore.MakeChainKey(segs[0], segs[1], segs[2], parsed.Region, parsed.App, parsed.SubVersion)
+	}
+}
+
+// publishSearch swaps in a fresh sorted slice of the entries, all read
+// with the version-name rule in force, so a changed rule needs no walk.
 func (s *Server) publishSearch() {
 	idx := s.searchIdx()
+	// One at a time: a publish that started under the old rule must not
+	// land on top of one that used the new rule.
+	idx.publishMu.Lock()
+	defer idx.publishMu.Unlock()
+	pattern := s.versionPattern()
 	idx.mapMu.Lock()
 	out := make([]SearchIndexEntry, 0, len(idx.byRel))
 	for _, sl := range idx.byRel {
 		out = append(out, sl.entry)
 	}
 	idx.mapMu.Unlock()
+	for i := range out {
+		applyVersionRule(pattern, &out[i])
+	}
 	sort.Slice(out, func(i, j int) bool { return segLess(out[i].VersionRel, out[j].VersionRel) })
 	idx.mu.Lock()
 	if !idx.extraLoaded {
@@ -444,17 +474,13 @@ func listVersionRels(root, prefix string) []string {
 }
 
 // buildSearchEntry reads one version folder: its file list and the
-// class names of its current snapshot.
+// class names of its current snapshot. publishSearch fills in what the
+// version-name rule says about it.
 func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID string, sealed bool) SearchIndexEntry {
 	s.searchWalks.Add(1)
 	segs := strings.Split(verRel, "/")
 	proj, batch, layer, name := segs[0], segs[1], segs[2], segs[3]
 	verAbs := filepath.Join(root, filepath.FromSlash(verRel))
-	parsed := diffstore.ParseVersionName(diffstore.DefaultVersionPattern, name)
-	chainKey := ""
-	if !parsed.Unrecognized {
-		chainKey = diffstore.MakeChainKey(proj, batch, layer, parsed.Region, parsed.App, parsed.SubVersion)
-	}
 	var files, classes []string
 	classSeen := make(map[string]struct{})
 	_ = filepath.WalkDir(verAbs, func(p string, d fs.DirEntry, werr error) error {
@@ -516,9 +542,6 @@ func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID str
 		VersionName:  name,
 		VersionRel:   verRel,
 		LayerRel:     proj + "/" + batch + "/" + layer,
-		ChainKey:     chainKey,
-		Build:        parsed.Build,
-		Unrecognized: parsed.Unrecognized,
 		Sealed:       sealed,
 		ModTime:      modTime,
 		Files:        files,
@@ -548,7 +571,7 @@ func (s *Server) LatestChains() []ChainLatestSummary {
 		}
 		out = append(out, ChainLatestSummary{
 			ChainKey:    ck,
-			ChainLabel:  strings.ReplaceAll(ck, "|", " / "),
+			ChainLabel:  chainLabel(ck),
 			VersionName: e.VersionName,
 			VersionRel:  e.VersionRel,
 			LatestURL:   "/latest/" + url.PathEscape(ck),
@@ -566,12 +589,37 @@ func (s *Server) LatestChains() []ChainLatestSummary {
 	return out
 }
 
+// unreadVersions counts the versions the naming rule does not recognise.
+func (s *Server) unreadVersions() int {
+	n := 0
+	for _, e := range s.searchEntries() {
+		if e.Unrecognized {
+			n++
+		}
+	}
+	return n
+}
+
+// chainLabel is the readable form of a chain key. A rule without region
+// or sub-version leaves those parts out.
+func chainLabel(key string) string {
+	parts := strings.Split(key, "|")
+	if n := len(parts); n >= 3 && parts[n-3] == diffstore.NoRegion {
+		parts = append(parts[:n-3:n-3], parts[n-2:]...)
+	}
+	return strings.TrimSuffix(strings.Join(parts, " / "), " / ")
+}
+
 func compareVersionOrder(a, b SearchIndexEntry) int {
 	if a.ModTime != b.ModTime {
 		if a.ModTime > b.ModTime {
 			return 1
 		}
 		return -1
+	}
+	// Put here together (one copy or one upload): the numbers decide.
+	if c := diffstore.CompareVersionOrder(a.order, b.order); c != 0 {
+		return c
 	}
 	if a.VersionName > b.VersionName {
 		return 1

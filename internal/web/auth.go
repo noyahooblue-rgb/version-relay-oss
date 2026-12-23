@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"version-relay/internal/audit"
+	"version-relay/internal/config"
 	"version-relay/internal/session"
 	"version-relay/internal/users"
 )
@@ -101,16 +102,27 @@ func (s *Server) userCheck(userID, username, sessionIP string) (int, bool) {
 
 // currentSession resolves the request's session cookie, if any.
 func (s *Server) currentSession(r *http.Request) (*session.Record, bool) {
-	c, err := r.Cookie(sessionCookie)
+	c, err := r.Cookie(s.sessionCookieName())
 	if err != nil {
 		return nil, false
 	}
 	return s.sessions.Validate(c.Value, clientIP(r), s.cfg.Session.BindIP, time.Now(), s.userCheck)
 }
 
+// sessionCookieName is vr_session, plus the service name when this is a
+// further installation on the machine: browsers send a host's cookies to
+// every port, so with one name signing in to one product would sign the
+// user out of the other.
+func (s *Server) sessionCookieName() string {
+	if n := s.cfg.Instance.ServiceName; n != "" && n != config.DefaultServiceName {
+		return sessionCookie + "_" + n
+	}
+	return sessionCookie
+}
+
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
+		Name:     s.sessionCookieName(),
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
@@ -121,7 +133,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
 
 func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
+		Name:     s.sessionCookieName(),
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
@@ -369,7 +381,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case users.LoginOK:
 		// Re-sign the session ID: destroy whatever session the request
 		// carried, then issue a fresh one (§5.2 session-fixation guard).
-		if c, err := r.Cookie(sessionCookie); err == nil {
+		if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 			s.sessions.Destroy(c.Value)
 		}
 		token, _, err := s.sessions.CreateFor(res.User.Name, res.User.ID, res.User.Display(), res.User.UserVersion, ip, time.Now())
@@ -477,7 +489,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		// rides in the form field (§5.3).
 		if err := r.ParseForm(); err == nil &&
 			session.CheckCSRF(rec, r.FormValue("csrf_token")) && checkSameOrigin(r) {
-			if c, err := r.Cookie(sessionCookie); err == nil {
+			if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 				s.sessions.Destroy(c.Value)
 			}
 			s.auditOp(rec.Username, ip, "退出登录", "/logout", "成功")

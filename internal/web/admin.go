@@ -308,7 +308,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		// account's other sessions and the login lockout counters
 		// are deliberately untouched: the legitimate owner mistyping
 		// on one device must not lock the account).
-		if c, err := r.Cookie(sessionCookie); err == nil {
+		if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 			s.pwFailMu.Lock()
 			if s.pwFail == nil {
 				s.pwFail = map[string]int{}
@@ -330,7 +330,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A correct current password clears the session's miss count.
-	if c, err := r.Cookie(sessionCookie); err == nil {
+	if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 		s.pwFailMu.Lock()
 		delete(s.pwFail, c.Value)
 		s.pwFailMu.Unlock()
@@ -351,7 +351,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 	rotated := false
 	var newCSRF string
 	if u, ok := s.users.Get(ac.User); ok {
-		if c, err := r.Cookie(sessionCookie); err == nil {
+		if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 			if nt, nc, rok := s.sessions.Rotate(c.Value, ac.Session.UserVersion, u.UserVersion); rok {
 				kept, rotated, newCSRF = true, true, nc
 				s.setSessionCookie(w, nt)

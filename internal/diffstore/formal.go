@@ -24,7 +24,7 @@ var (
 	// ErrFeatureProduction refuses the 已上生产 mark on a 功能版本.
 	ErrFeatureProduction = errors.New("功能版本不能标已上生产")
 	// ErrCrossSubVersion refuses a manual comparison across sub-versions.
-	ErrCrossSubVersion = errors.New("只能比对同一子版本（Y/O/M）的正式版本")
+	ErrCrossSubVersion = errors.New("只能比对同一产品、同一子版本的正式版本")
 )
 
 // IsFeatureVersionRel reports whether rel lies in a 功能版本 layer.

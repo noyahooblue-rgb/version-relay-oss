@@ -235,7 +235,6 @@ function DiffApp(props: AppProps) {
   // Admin diff config fold
   const [cfgLoaded, setCfgLoaded] = useState(false);
   const [cfgLoadErr, setCfgLoadErr] = useState("");
-  const [cfgPattern, setCfgPattern] = useState("");
   const [cfgPrefixes, setCfgPrefixes] = useState("");
   const [cfgMaxGB, setCfgMaxGB] = useState("");
   const [cfgGrace, setCfgGrace] = useState("");
@@ -336,7 +335,6 @@ function DiffApp(props: AppProps) {
     try {
       const d = await postJSON<DiffConfigResp>("/api/admin/diff/config/get", props.csrf, {});
       if (d.config) {
-        setCfgPattern(d.config.version_pattern || "");
         setCfgPrefixes((d.config.own_jar_prefixes || []).join(", "));
         setCfgGrace(String(d.config.grace_days == null ? 7 : d.config.grace_days));
         setCfgSqlExcl((d.config.sql_exclude_packages || []).join(", "));
@@ -540,7 +538,6 @@ function DiffApp(props: AppProps) {
       .filter(Boolean);
     try {
       const d = await postJSON<DiffConfigResp>("/api/admin/diff/config/set", props.csrf, {
-        version_pattern: cfgPattern.trim(),
         own_jar_prefixes: prefixes,
         max_space_bytes: maxGB * 1024 * 1024 * 1024,
         sql_exclude_packages: sqlExcl,
@@ -1195,18 +1192,9 @@ function DiffApp(props: AppProps) {
                 )}
               </div>
             )}
-            <label class="lf">
-              版本名解析正则（只解析不校验，未匹配标「未识别版本」）
-              <span class="field">
-                <input
-                  type="text"
-                  id="inp-cfg-pattern"
-                  class="mono"
-                  value={cfgPattern}
-                  onInput={(e) => setCfgPattern((e.currentTarget as HTMLInputElement).value)}
-                />
-              </span>
-            </label>
+            <p class="muted t13">
+              版本号怎么识别，在<a href="/settings/naming">版本命名规则</a>里设置。
+            </p>
             <div class="df-cfg-grid">
               <label class="lf">
                 自研 JAR 前缀（逗号分隔）
