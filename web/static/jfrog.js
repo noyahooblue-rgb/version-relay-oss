@@ -175,7 +175,7 @@
   var STATUS_TIP_TEXT = {
     "准备中": "首次上传前要补算一遍校验值，只做这一次，完成后自动继续预检和上传。",
     "预检中": "正在查 JFrog 上这个路径的现状，通常几秒钟。",
-    "等待上传": "预检已通过，排队等前面的文件夹传完；轮到它时会先复核一次远端再传。",
+    "等待上传": "预检已通过，等空闲连接；轮到它时会先复核一次远端再传。",
     "可上传": "JFrog 上这个路径是空的，可以直接上传。",
     "将续传": "JFrog 上已有一部分且都一致（上次中断留下的），只补缺的文件。",
     "上传中": "正在上传。可以关掉面板，任务会在后台继续。",
@@ -973,19 +973,18 @@
   // 「当前文件 … · 发起 <who> <time>」. Values come only from the
   // task's FolderResult / Task; a value the server does not give
   // is not shown (a bar without a number runs indeterminate):
-  //   上传  (uploaded_count + skipped_count) / file_count, or
-  //         done_bytes / total_bytes; 「完成」 once verifying;
+  //   上传  what has been sent so far, by size (liveProgress);
+  //         「完成」 once verifying;
   //   核对  「等待」 while uploading; while verifying the bar runs
   //         indeterminate with no number — 收尾批口径： the
   //         server's verification is one full-snapshot compare
   //         (run.go post-upload step), it has no per-file counter
   //         to report, so no count is derived or invented here;
-  //   当前文件  current_file (FolderResult, set by the server's
-  //         upload loop); 发起  Task user_name / user +
-  //         started_at (created_at as fallback).
+  //   files sent so far and the ones being sent (flyingHTML);
+  //   发起  Task user_name / user + started_at (created_at as
+  //         fallback).
   // runHTML is re-rendered in place on every task poll
   // (updateRunBlocks), so the bars move between card refreshes.
-  function frac(a, b) { return typeof a === "number" && typeof b === "number" && b > 0 ? Math.max(0, Math.min(1, a / b)) : null; }
   function stageHTML(label, f, num, cls, colour) {
     return '<div class="stage' + (cls ? " " + cls : "") + '"><span class="k">' + label + "</span>" +
       '<div class="prog' + (f === null && cls !== "wait" && cls !== "done" ? " is-indeterminate" : "") + '"' +
@@ -996,22 +995,18 @@
     var fr = taskFolder(fs.name) || {};
     var t = lastTask || {};
     var verifying = phaseOf(fs) === PHASE_VERIFYING;
-    var up = verifying ? 1 : frac(typeof fr.uploaded_count === "number" ? fr.uploaded_count + (fr.skipped_count || 0) : null, fr.file_count);
-    if (up === null && !verifying) up = frac(fr.done_bytes, fr.total_bytes);
+    var lp = liveProgress(fr);
+    var up = verifying ? 1 : lp.frac;
     var vf = verifying ? null : 0;
-    var upNum = verifying ? "完成" : up !== null ? Math.round(up * 100) + "%" : "";
+    var upNum = verifying ? "完成" : up !== null ? Math.floor(up * 100) + "%" : "";
     var vfNum = !verifying ? "等待" : "";
     var html = '<div class="vf-stages">' +
       stageHTML("上传", up, upNum, verifying ? "done" : "") +
       stageHTML("核对", verifying ? vf : 0, vfNum, verifying ? "" : "wait", "var(--c-uploaded)") + "</div>";
     var facts = [];
-    if (fr.current_file && !verifying) {
-      var curIdx = fr.file_count > 0 ? Math.min(fr.file_count, (fr.uploaded_count || 0) + (fr.skipped_count || 0) + (fr.failed_count || 0) + 1) : 0;
-      var curLabel = '当前文件 <span class="mono">' + esc(fr.current_file) + "</span>";
-      if (curIdx > 0) curLabel += "（第 " + curIdx + "/" + fr.file_count + " 个）";
-      var curEl = C.elapsedHTML(fr.current_file_started_at, fr.current_file_elapsed_ms);
-      if (curEl) curLabel += " · 已用 " + curEl;
-      facts.push('<span class="vf-cur">' + curLabel + "</span>");
+    if (!verifying) {
+      if (lp.count) facts.push("<span>已传完 " + lp.done + " / " + lp.count + " 个文件</span>");
+      flyingOf(fr).slice(0, 2).forEach(function (f) { facts.push('<span class="vf-cur">' + flyingHTML(f) + "</span>"); });
     }
     var by = t.user_name || t.user;
     var at = fmtTimeCard(t.started_at || t.created_at);
@@ -1064,7 +1059,7 @@
     if (waiting) {
       // C (第二批): waiting is not transferring — a plain line,
       // never the spinning indeterminate bar.
-      body += '<p class="vf-wait">' + ICON.clock + "<span>等待上传：前面的文件夹传完后开始，开始前会先复核一次远端。</span></p>";
+      body += '<p class="vf-wait">' + ICON.clock + "<span>等待上传：有空闲连接时开始，开始前会先复核一次远端。</span></p>";
     } else if (isTransferring(fs)) {
       body += '<div class="vf-run" data-run-for="' + esc(fs.name) + '">' + runHTML(fs) + "</div>";
     } else if (fs.active_phase) {
@@ -2039,36 +2034,54 @@
   function canStop(task) {
     return !!J.admin || (!!J.user && task.user === J.user);
   }
-  // v1.2 live line under the total bar — current file (with size),
-  // file index (第 N/M 个文件), attempt number (from the second on),
-  // and per-second ticking elapsed time (C.elapsedHTML). Remaining
-  // time / ETA is omitted by design.
-  //   正在传：文件名（大小）· 第 2/10 个文件 · 已用 0:45
-  // Folders go one after the other, so at most one file is live.
-  function liveFileOf(task) {
-    var list = task.folders || [];
-    for (var i = 0; i < list.length; i++) {
-      if (!list[i].outcome && list[i].current_file && list[i].phase === PHASE_UPLOADING) return list[i];
-    }
-    return null;
+  // What has been sent so far, of a task or of one version folder:
+  // settled files plus the server's running estimate. While files are
+  // still moving it stays below 100%.
+  function liveProgress(x) {
+    var folders = x.folders || [x];
+    var p = { bytes: x.done_bytes || 0, total: x.total_bytes || 0, frac: null, done: 0, count: 0 };
+    folders.forEach(function (fr) {
+      p.bytes += fr.live_bytes || 0;
+      p.done += (fr.uploaded_count || 0) + (fr.skipped_count || 0) + (fr.batch_done || 0);
+      p.count += fr.file_count || 0;
+    });
+    p.bytes = Math.min(p.bytes, p.total);
+    p.done = Math.min(p.done, p.count);
+    if (p.total > 0) p.frac = p.bytes / p.total;
+    else if (p.count > 0) p.frac = p.done / p.count;
+    if (p.frac !== null && folders.some(function (fr) { return flyingOf(fr).length; })) p.frac = Math.min(p.frac, 0.99);
+    return p;
   }
+  // The files one folder is sending right now, biggest first. Files sent
+  // one by one come from the current_file fields.
+  function flyingOf(fr) {
+    if (fr.outcome || fr.phase !== PHASE_UPLOADING) return [];
+    if (fr.in_flight && fr.in_flight.length) return fr.in_flight;
+    if (!fr.current_file || fr.batch_total) return [];
+    return [{ rel: fr.current_file, size: fr.current_file_size, retries: Math.max((fr.current_file_attempt || 1) - 1, 0),
+      clock: C.elapsedHTML(fr.current_file_started_at, fr.current_file_elapsed_ms) }];
+  }
+  //   正在传 app.zip（120 MB / 258 MB）· 已用 2:05 · 重传 1 次
+  // name: the version folder, given where files of several are listed.
+  function flyingHTML(f, name) {
+    var size = f.size > 0 ? "（" + (f.sent >= f.size - 1 ? "已发完，等 JFrog 确认，" : f.sent > 0 ? esc(C.fmtSize(f.sent)) + " / " : "") + esc(C.fmtSize(f.size)) + "）" : "";
+    return "正在传 " + (name ? esc(name) + " 的 " : "") + '<span class="mono">' + esc(f.rel) + "</span>" + size +
+      " · 已用 " + (f.clock || C.elapsedHTML(f.started_at, f.elapsed_ms)) +
+      (f.retries > 0 ? ' · <span class="warn-t">重传 ' + f.retries + " 次</span>" : "");
+  }
+  // The lines under the total bar: how many files are done, and each
+  // file being sent. Remaining time / ETA is omitted by design.
   function liveLineHTML(task) {
     if (task.state !== "running" || task.phase === "preparing") return "";
-    var parts = [];
-    var fr = liveFileOf(task);
-    if (fr) {
-      var s = '正在传：<span class="mono">' + esc(fr.current_file) + "</span>";
-      if (typeof fr.current_file_size === "number" && fr.current_file_size > 0) s += "（" + esc(C.fmtSize(fr.current_file_size)) + "）";
-      parts.push(s);
-      if (typeof fr.file_count === "number" && fr.file_count > 0) {
-        var curIdx = Math.min(fr.file_count, (fr.uploaded_count || 0) + (fr.skipped_count || 0) + (fr.failed_count || 0) + 1);
-        parts.push("第 " + curIdx + "/" + fr.file_count + " 个文件");
-      }
-      if (fr.current_file_attempt > 1) parts.push("第 " + fr.current_file_attempt + " 次");
-      var el = C.elapsedHTML(fr.current_file_started_at, fr.current_file_elapsed_ms);
-      if (el) parts.push("已用 " + el);
-    }
-    return parts.length ? '<p class="facts" id="jsh-live" role="status">' + parts.join(" · ") + "</p>" : "";
+    var flying = [], count = 0, many = (task.folders || []).length > 1;
+    (task.folders || []).forEach(function (fr) {
+      flyingOf(fr).forEach(function (f) { flying.push({ f: f, name: many ? fr.name : "" }); });
+      count += fr.file_count || 0;
+    });
+    if (!flying.length) return "";
+    flying.sort(function (a, b) { return (b.f.size || 0) - (a.f.size || 0); });
+    return '<div id="jsh-live"><p class="facts">已传完 ' + liveProgress(task).done + " / " + count + " 个文件，正在同时传 " + flying.length + " 个</p>" +
+      flying.map(function (x) { return '<p class="facts">' + flyingHTML(x.f, x.name) + "</p>"; }).join("") + "</div>";
   }
   // 0.8.6 B4: per-folder stage durations, folded (closed) by
   // default. Unset times (zero time / empty) show nothing: a span
@@ -2109,7 +2122,8 @@
       var rate = f.checksum_hit ? "秒传" : (f.batch_window ? "" : fmtRate(f.size, f.duration_ms));
       if (!f.checksum_hit && f.maybe_checksum_hit) rate = (rate ? rate + " · " : "") + "可能秒传";
       return "<li><span>" + esc(name) + '</span><span class="muted num">' + esc(C.fmtSize(f.size || 0)) +
-        (f.batch_window ? "" : " · " + esc(C.fmtDuration(f.duration_ms))) + (rate ? " · " + esc(rate) : "") + "</span></li>";
+        (f.batch_window ? "" : " · " + esc(C.fmtDuration(f.duration_ms))) + (rate ? " · " + esc(rate) : "") +
+        (f.retries > 0 ? ' · <span class="warn-t"' + (f.retry_cause ? ' data-tip="' + esc(f.retry_cause) + '"' : "") + ">重传 " + f.retries + " 次</span>" : "") + "</span></li>";
     });
     var head = "";
     if (batch) {
@@ -2139,17 +2153,34 @@
       '<span class="muted" style="margin-left:auto">' + files.length + " 个文件</span></summary>" +
       '<div class="grp"><ul>' + head + rows.join("") + (files.length > 50 ? '<li class="muted">只列最大的 50 个</li>' : "") + "</ul></div></details>";
   }
-  var DIAG_TONE = { network_limit: "sealed", proxy: "blocked", disk: "blocked", latency: "blocked", program: "blocked" };
+  var DIAG_TONE = { network_limit: "sealed", proxy: "blocked", disk: "blocked", latency: "blocked", program: "blocked", retried: "blocked" };
+  // What was really sent and what JFrog already had, said apart: only
+  // the first has a speed.
+  function sentParts(task) {
+    var sp = task.speed, out = [];
+    if (!sp) return out;
+    if (sp.files > 0) {
+      out.push("实际传输 " + sp.files + " 个文件，" + C.fmtSize(sp.bytes) + "，用时 " + C.fmtDuration(sp.transfer_ms) +
+        "，" + Number(sp.mb_s || 0).toFixed(1) + " MB/s");
+    }
+    if (sp.checksum_hit_files) {
+      out.push("秒传 " + sp.checksum_hit_files + " 个文件，" + C.fmtSize(sp.checksum_hit_bytes || 0) + "（JFrog 已有相同内容，没有传数据）");
+    }
+    return out;
+  }
   function speedBlockHTML(task) {
     var sp = task.speed, dg = task.diag;
     if (!sp && !dg) return "";
     var h = '<div class="speed-sum" data-speed-sum>';
-    if (sp && sp.bytes > 0) {
-      h += '<p class="facts"><b>本次上传速度：' + esc(Number(sp.mb_s || 0).toFixed(1)) + " MB/s</b>（实际传输 " + sp.files + " 个文件 " + esc(C.fmtSize(sp.bytes)) + "，用时 " + esc(C.fmtDuration(sp.transfer_ms)) + "）" +
-        (sp.checksum_hit_files ? "；另有 " + sp.checksum_hit_files + " 个文件秒传，不计入速度" : "") +
-        (sp.checksum_unknown ? '；<span class="warn-t">可能含秒传</span>（没能查到 JFrog 已有哪些内容，速度可能偏高）' : "") + "</p>";
-    } else if (sp && sp.checksum_hit_files) {
-      h += '<p class="facts">全部 ' + sp.checksum_hit_files + " 个文件秒传（JFrog 已有相同内容），没有实际传输</p>";
+    var sent = sentParts(task);
+    if (sent.length) {
+      h += '<p class="facts"><b>' + sent.map(esc).join("；") + "</b></p>";
+      if (sp.checksum_unknown) h += '<p class="facts"><span class="warn-t">可能含秒传</span>：没能查到 JFrog 已有哪些内容，速度可能偏高</p>';
+    }
+    var again = (task.files || []).filter(function (f) { return f.retries > 0; });
+    if (again.length) {
+      h += '<p class="facts"><span class="warn-t">' + again.length + " 个文件传输中断，从头重传共 " +
+        again.reduce(function (n, f) { return n + f.retries; }, 0) + " 次</span>，这会拖慢上传</p>";
     }
     if (dg) {
       if (dg.state === "running") {
@@ -2188,7 +2219,8 @@
     var mark = ok ? "✓ 上传完成 · " : "✗ 上传结束 · ";
     document.title = mark + baseTitle;
     C.toast((ok ? "JFrog 上传完成" : "JFrog 上传结束：" + (TASK_TEXT[task.state] || task.state)) +
-      (task.speed && task.speed.bytes > 0 ? " · " + Number(task.speed.mb_s || 0).toFixed(1) + " MB/s" : ""), { error: !ok, tone: ok ? "primary" : "idle", icon: ok ? "check-circle" : "warn" });
+      sentParts(task).map(function (s) { return " · " + s; }).join("") +
+      (task.speed && task.speed.checksum_unknown ? "（可能含秒传）" : ""), { error: !ok, tone: ok ? "primary" : "idle", icon: ok ? "check-circle" : "warn", ms: 8000 });
     var clear = function () {
       if (document.visibilityState === "visible") {
         setTimeout(function () { document.title = baseTitle; }, 4000);
@@ -2245,7 +2277,8 @@
     var folders = task.folders || [];
     var doneN = folders.filter(function (fr) { return !!fr.outcome; }).length;
     var hasBytes = typeof task.done_bytes === "number" && task.total_bytes;
-    var frac = hasBytes ? task.done_bytes / task.total_bytes : (folders.length ? doneN / folders.length : 0);
+    var lp = liveProgress(task);
+    var frac = hasBytes ? lp.frac : (folders.length ? doneN / folders.length : 0);
     // 0.8.6 B1: while the task is still preparing (back-filling
     // check values) the one progress block shows the preparation
     // numbers. The files' SHA1 / MD5 are empty until it ends:
@@ -2255,7 +2288,7 @@
     var barFrac = preparing ? (pf || 0) : frac;
     var barIndet = preparing ? pf === null : (task.state === "running" && !hasBytes && !doneN);
     var barText = preparing ? esc(C.prepText(task.prep)) : (hasBytes
-      ? esc(C.fmtSize(task.done_bytes)) + " / " + esc(C.fmtSize(task.total_bytes)) + " · " + Math.round(frac * 100) + "%"
+      ? esc(C.fmtSize(lp.bytes)) + " / " + esc(C.fmtSize(task.total_bytes)) + " · " + Math.floor(frac * 100) + "%"
       : doneN + " / " + folders.length + " 个版本文件夹" + (task.total_bytes ? " · 共 " + esc(C.fmtSize(task.total_bytes)) : ""));
     // The panel is re-rendered on every poll: keep the 「明细」 /
     // 「阶段耗时」 folds the user opened (0.8.6 E).
@@ -2267,7 +2300,7 @@
       liveLineHTML(task);
     folders.forEach(function (fr) {
       var files = fr.file_count ? (typeof fr.uploaded_count === "number"
-        ? (fr.uploaded_count + (fr.skipped_count || 0)) + " / " + fr.file_count + " 个文件" : fr.file_count + " 个文件") : "";
+        ? liveProgress(fr).done + " / " + fr.file_count + " 个文件" : fr.file_count + " 个文件") : "";
       html += '<div class="prow" data-fname="' + esc(fr.name) + '"><div class="stage' + (fr.outcome ? " done" : fr.phase && fr.phase !== PHASE_WAITING ? "" : " wait") + '"><span class="k">' + esc(fr.name) + "</span>" +
         "<span>" + (fr.outcome
           ? esc(OUTCOME_TEXT[fr.outcome] || fr.outcome) + (fr.reason ? " — " + esc(fr.reason) : fr.message ? " — " + esc(fr.message) : "")

@@ -115,6 +115,10 @@ type FileEntry struct {
 	// lookup could not run, so this file may have been deployed by
 	// checksum without anyone knowing; its rate is uncertain.
 	MaybeHit bool `json:"maybe_checksum_hit,omitempty"`
+	// Retries counts how often the CLI lost the connection and sent
+	// this file again from its first byte; RetryCause is why, last time.
+	Retries    int    `json:"retries,omitempty"`
+	RetryCause string `json:"retry_cause,omitempty"`
 }
 
 // FolderResult is one version folder's sub-result inside a layer
@@ -172,6 +176,10 @@ type FolderResult struct {
 	BatchDone            int   `json:"batch_done,omitempty"`
 	BatchTotal           int   `json:"batch_total,omitempty"`
 	CurrentFileElapsedMS int64 `json:"current_file_elapsed_ms,omitempty"`
+	// LiveBytes: sent by the running transfer and not yet in DoneBytes
+	// (an estimate). InFlight: the files being sent, biggest first.
+	LiveBytes int64          `json:"live_bytes,omitempty"`
+	InFlight  []InFlightFile `json:"in_flight,omitempty"`
 
 	// Spans (0.8.6, item 3): the folder's phase timeline, in
 	// order, each with start and end (see timing.go).
@@ -559,6 +567,10 @@ type Manager struct {
 	// ParallelFolders: ParallelAuto, ParallelOn or ParallelOff.
 	ParallelFolders string
 
+	// Connections: files one task sends at the same time
+	// (0 = DefaultConnections).
+	Connections int
+
 	// HTTP (rc5 §16.2 Path B, EXPERIMENTAL, nil by default): when set,
 	// a folder's missing files go up over native HTTP (checksum deploy
 	// first) instead of the CLI spec call; the same fresh-snapshot
@@ -876,6 +888,7 @@ func (m *Manager) getCopy(id string) (*Task, bool) {
 	for i := range cp.Folders {
 		cp.Folders[i].Mismatches = append([]Mismatch(nil), t.Folders[i].Mismatches...)
 		cp.Folders[i].Spans = append([]PhaseSpan(nil), t.Folders[i].Spans...)
+		cp.Folders[i].InFlight = append([]InFlightFile(nil), t.Folders[i].InFlight...)
 	}
 	if t.Prep != nil {
 		prep := *t.Prep

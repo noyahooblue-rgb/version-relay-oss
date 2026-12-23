@@ -673,7 +673,7 @@ func (c *Client) SearchPrefix(ctx context.Context, prefix string) ([]RemoteFile,
 		}
 		for _, rf := range page {
 			if prev, seen := pageOf[rf.Path]; seen && prev != pageIdx {
-				return nil, fmt.Errorf("分页期间远端发生变化：路径 %s 在第 %d 页与第 %d 页重复出现，无法判定远端全量状态", rf.Path, prev+1, pageIdx+1)
+				return nil, fmt.Errorf("%w：路径 %s 在第 %d 页与第 %d 页重复出现，无法判定远端全量状态", errRemoteChanged, rf.Path, prev+1, pageIdx+1)
 			}
 			pageOf[rf.Path] = pageIdx
 			byPath[rf.Path] = rf
@@ -691,6 +691,9 @@ func (c *Client) SearchPrefix(ctx context.Context, prefix string) ([]RemoteFile,
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }
+
+// errRemoteChanged: files arrived between two pages of a search.
+var errRemoteChanged = errors.New("分页期间远端发生变化")
 
 // SearchPageSize is the per-page row count of SearchPrefix: small
 // enough to stay far below the server-side query limit it defends
@@ -891,7 +894,7 @@ func (c *Client) Upload(ctx context.Context, absSrc, target, dir string) (string
 // while polling the child process's OS write-byte counter (Linux /proc/<pid>/io
 // wchar; Windows GetProcessIoCounters WriteTransferCount) so live SentBytes and
 // realtime ETA work in default CLI mode without modifying CLI upload semantics.
-func (c *Client) UploadWithProgressCLI(ctx context.Context, absSrc, target, dir string, onProgress UploadProgressFunc) (string, error) {
+func (c *Client) UploadWithProgressCLI(ctx context.Context, absSrc, target, dir string, onProgress UploadProgressFunc, onLine func(line string)) (string, error) {
 	args := c.withServer("rt", "upload", absSrc, target)
 	if onProgress == nil {
 		return c.run(ctx, dir, args...)
@@ -908,7 +911,9 @@ func (c *Client) UploadWithProgressCLI(ctx context.Context, absSrc, target, dir 
 	var stdout bytes.Buffer
 	stderr := &cappedWriter{cap: stderrCap}
 	cmd.Stdout = &stdout
-	cmd.Stderr = stderr
+	cmd.Stderr = &lineTap{cap: stderr, fn: onLine}
+	// The CLI's warnings name its retries.
+	cmd.Env = append(cmd.Env, "JFROG_CLI_LOG_LEVEL=WARN")
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("jfrog rt upload 启动失败: %w", err)
 	}

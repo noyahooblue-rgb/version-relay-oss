@@ -53,7 +53,7 @@ func TestRC2Field_WindowsStopProcessTreeImplemented(t *testing.T) {
 //   - leave already-uploaded f1.bin intact and zero partial artifact for f2.bin on remote
 func TestRC2Field_StopKillsChildProcessTreeWithin5sNoPartial(t *testing.T) {
 	fx := newLayerFixtureCustom(t, map[string]string{
-		"V1.0.0-demo/f1.bin": "part1-complete",
+		"V1.0.0-demo/f1.bin": "part1-complete-the-bigger-file-goes-first",
 		"V1.0.0-demo/f2.bin": "part2-in-flight",
 	})
 

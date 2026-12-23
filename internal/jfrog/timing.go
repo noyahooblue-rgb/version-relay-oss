@@ -66,6 +66,13 @@ func (fr *FolderResult) clearCurrent() {
 	fr.CurrentFileAttempt = 0
 	fr.CurrentFileStartedAt = time.Time{}
 	fr.CurrentFileElapsedMS = 0
+	fr.clearLive()
+}
+
+// clearLive forgets the running transfer's live numbers.
+func (fr *FolderResult) clearLive() {
+	fr.BatchStarted, fr.BatchDone, fr.BatchTotal = 0, 0, 0
+	fr.LiveBytes, fr.InFlight = 0, nil
 }
 
 // fillLive computes the snapshot-time elapsed durations (file in
@@ -87,6 +94,10 @@ func (t *Task) fillLive(now time.Time) {
 				ms = d.Milliseconds()
 			}
 			sp.ElapsedMS = &ms
+		}
+		for j := range fr.InFlight {
+			f := &fr.InFlight[j]
+			f.ElapsedMS = max(now.Sub(f.StartedAt).Milliseconds(), 0)
 		}
 		if fr.Phase != PhaseUpload || fr.CurrentFile == "" || fr.CurrentFileStartedAt.IsZero() {
 			continue
