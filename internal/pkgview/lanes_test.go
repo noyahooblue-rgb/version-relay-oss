@@ -699,11 +699,13 @@ func TestSpoolOwnCapSparesOthers(t *testing.T) {
 	}
 	a, _ := s.create("a", "甲", 9, true) // 甲正在慢慢下载
 	s.finish(a, true)
+	defer s.unref(a) // Windows cannot delete the test directory while it is open
 	_, err := s.create("a2", "甲", 5, true)
 	left := 0
 	for i := range 3 {
-		if s.get(fmt.Sprint("b", i)) != nil {
+		if f := s.get(fmt.Sprint("b", i)); f != nil {
 			left++
+			s.unref(f)
 		}
 	}
 	t.Logf("甲: %v，乙的缓存还剩 %d/3", err, left)
