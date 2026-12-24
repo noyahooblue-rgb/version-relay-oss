@@ -1,0 +1,44 @@
+<nav class="help-toc" aria-label="目录"><a href="#s1">版本中转站是什么</a><a href="#s5">先认识一下</a><a href="#s9">下载版本（不用登录）</a><a href="#s15">常见问题</a></nav>
+<article class="help-doc">
+<h2 id="s1">版本中转站是什么</h2>
+<p>版本中转站是团队存放和交付版本的地方。打包好的版本先传到这里，核对后锁定，再由系统传到 JFrog。要用版本的人直接打开网页下载，不需要账号。</p>
+<h3 id="s2">它能省掉什么</h3>
+<ul><li><strong>不用到处问“哪个是最新版”。</strong> 首页列出每条版本线最新的一个，也可以把“最新版”存成书签。</li><li><strong>不用担心下载的文件不对。</strong> 已封版的内容有校验清单，之后有任何改动都能查出来。</li><li><strong>不用为看一个文件下载整个包。</strong> zip 和 jar 可以直接在网页里翻，单独下载里面的一个文件。</li><li><strong>不用守着上传。</strong> 推送在服务器上跑，关掉网页也会继续，传完自动核对。</li><li><strong>不用手工比对两个版本。</strong> 正式版本封版后，自动列出和上一次相比改了哪些文件、哪些 SQL。</li></ul>
+<h3 id="s3">一个版本怎么走</h3>
+<ol><li><strong>上传</strong>：版本管理员把版本文件夹传上来。</li><li><strong>封版</strong>：系统给每个文件算校验值，生成清单并锁住内容。</li><li><strong>推送</strong>：传到 JFrog，逐个核对。</li><li><strong>下载</strong>：任何人打开网页就能下载。</li></ol>
+<h3 id="s4">三件要记住的事</h3>
+<ul><li>下载正式用的版本，先看是不是“已封版”。“未封版”的内容还可能变。</li><li>本站从不删除 JFrog 上的内容。在本站删掉一个版本，JFrog 上的那份还在。</li><li>本站删掉的版本先进回收区，保留期内系统管理员可以找回。</li></ul>
+<p>图中的项目、版本、账号全部是虚构的示例。图上的红圈数字和正文步骤的数字对应。</p>
+<h2 id="s5">先认识一下</h2>
+<h3 id="s6">版本放在哪里</h3>
+<p>版本按四层文件夹存放，从外到内是：</p>
+<div class="help-table"><table><thead><tr><th>层</th><th>例子</th><th>说明</th></tr></thead><tbody><tr><td>项目</td><td>示例网银</td><td>一个系统一个项目</td></tr><tr><td>批次</td><td>P2701</td><td>一次投产一个批次</td></tr><tr><td>类型</td><td>正式版本、功能版本</td><td>名称只能是这两个，封版以这一层为单位</td></tr><tr><td>版本文件夹</td><td>DEMO-G-IFS_V01.1Y_B53</td><td>真正要交付的文件在这里面</td></tr></tbody></table></div>
+<p>类型这一层的页面叫<strong>发布页</strong>。</p>
+<h3 id="s7">谁能做什么</h3>
+<div class="help-table"><table><thead><tr><th>身份</th><th>能做的事</th></tr></thead><tbody><tr><td>不登录</td><td>浏览、搜索、下载版本，下载共享区文件</td></tr><tr><td>版本管理员</td><td>上面全部，加上传、封版、解封追加、推送 JFrog、清理旧功能版、管理共享区文件</td></tr><tr><td>系统管理员</td><td>上面全部，加删除和恢复版本、管理账号、设置路径与开放范围、查看审计日志</td></tr></tbody></table></div>
+<h3 id="s8">页面上的状态是什么意思</h3>
+<div class="help-table"><table><thead><tr><th>状态</th><th>意思</th><th>你该做什么</th></tr></thead><tbody><tr><td>未封版</td><td>内容还可能变</td><td>下载前先问一下上传的人</td></tr><tr><td>追加解封中</td><td>原有版本仍锁着，正在补充新版本</td><td>原有版本可以下载，新加的先问一下上传的人</td></tr><tr><td>封版中</td><td>正在计算校验值</td><td>等它完成，页面可以照常浏览</td></tr><tr><td>已封版</td><td>内容已锁定，和清单一致</td><td>可以放心下载</td></tr><tr><td>封版异常</td><td>有文件和清单对不上</td><td>先别用，联系系统管理员</td></tr></tbody></table></div>
+<h2 id="s9">下载版本（不用登录）</h2>
+<h3 id="s10">从首页找到版本</h3>
+<figure><img src="/help/public/anon-home.webp" alt="首页" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>首页</figcaption></figure>
+<ol><li>从“全部项目”进入，按 项目、批次、类型 一层层点进去。想回上一层，点左上角的路径。</li><li>“最新发布”列出每条版本线最新的一个版本，点版本名直接打开。右边的“最新版书签”是固定网址，存下来以后点它总是最新版。</li></ol>
+<h3 id="s11">用搜索更快</h3>
+<figure><img src="/help/public/anon-search.webp" alt="搜索" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>搜索</figcaption></figure>
+<ol><li>点顶部搜索框，或者按键盘上的 <code>/</code>。输入版本号、文件名或类名的一部分，结果会直接列出来，点一下就打开。</li></ol>
+<h3 id="s12">在发布页下载</h3>
+<figure><img src="/help/public/anon-layer.webp" alt="未登录看到的发布页" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>未登录看到的发布页</figcaption></figure>
+<ol><li>先看这里是不是“已封版”。</li><li>点“打包下载”，把这一层的全部版本下载成一个 zip。</li><li>只要其中一个版本，就点那张卡片上的“打包下载”。卡片上的大号数字是 build 号（例如 B53.07 的 07），每个子版本的最新版放在最上面，旧版本在下面的列表里。</li></ol>
+<h3 id="s13">只下载一个文件</h3>
+<figure><img src="/help/public/anon-version.webp" alt="版本文件夹" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>版本文件夹</figcaption></figure>
+<ol><li>打开版本文件夹后，点文件右边的“下载”。</li><li>点“复制链接”，可以把这一页发给同事，对方不用登录就能打开。</li></ol>
+<aside>下载中断了，用浏览器自带的“继续下载”接着下即可，不用从头开始。打包下载的 zip 不支持续传，中断后要重新下载。</aside>
+<h3 id="s14">不下载，直接看包里有什么</h3>
+<p>zip 和 jar 文件右边有“包内浏览”。</p>
+<figure><img src="/help/public/anon-pkg.webp" alt="包内浏览" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>包内浏览</figcaption></figure>
+<ol><li>左边逐层点开目录，点文件可以预览文字、PDF 和图片，也可以单独下载这一个文件。</li><li>右上角可以按文件名或类名搜索整个包。</li></ol>
+<p>包里的压缩包也能继续点开，最多 5 层。很大的内层包要先在服务器上解开，同一时间只解一个，所以可能看到“正在排队”，等几秒就好。小文件不用排队。</p>
+<p>看到“这里没展开”时，右边会写明原因，例如内层包太大或者排队超时。这时下载整包到自己电脑上看。</p>
+<h2 id="s15">常见问题</h2>
+<p>下面没有写到的，请把页面地址、出现的时间和提示文字发给系统管理员。</p>
+<div class="help-table"><table><thead><tr><th>现象</th><th>原因和办法</th></tr></thead><tbody><tr><td>打开下载提示“并发已达上限”</td><td>同时下载的人太多，等几秒后刷新重试</td></tr><tr><td>包内浏览显示“这里没展开”</td><td>内层包太大、排队超时或服务器临时空间不够，点那一行可以看原因。先下载整包，或者过 1 分钟重新打开</td></tr><tr><td>显示“封版异常”</td><td>有文件和清单对不上，先不要用，联系系统管理员</td></tr><tr><td>看不到比对或 SQL 清单</td><td>这项功能要登录，或者被系统管理员关了</td></tr></tbody></table></div>
+</article>

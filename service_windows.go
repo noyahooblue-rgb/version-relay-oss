@@ -456,7 +456,7 @@ func runInstallService(o svcOptions) int {
 	if o.noAutostart {
 		startMode = "demand"
 	}
-	binPath := fmt.Sprintf("%q serve -config %q", exeAbs, o.cfgPath)
+	binPath := serviceBinPath(exeAbs, o.cfgPath)
 	out, err := runTool("sc.exe", "create", service,
 		"binPath=", binPath, "start=", startMode,
 		"obj=", localForm(o.account), "password=", password,

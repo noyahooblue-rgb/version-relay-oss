@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -375,9 +376,37 @@ func (m *Manager) LatestPipelineForLayer(layerRel string) (*PublishPipeline, boo
 	return clonePipeline(best), true
 }
 
+// BusyError: the layer is publishing other versions than the ones asked
+// for. Answering with the running pipeline would make a caller believe
+// its own versions had been published.
+type BusyError struct{ Folders []string } // empty = the whole layer
+
+func (e *BusyError) Error() string {
+	what := "全部版本"
+	if n := len(e.Folders); n > 0 {
+		what = strings.Join(e.Folders[:min(n, 5)], "、")
+		if n > 5 {
+			what += fmt.Sprintf(" 等 %d 个版本", n)
+		}
+	}
+	return "这一层正在发布 " + what + "，等它结束后再发布其他版本"
+}
+
+// sameFolders compares two folder selections; order does not matter and
+// empty means the whole layer.
+func sameFolders(a, b []string) bool {
+	set := func(l []string) []string {
+		l = slices.Clone(l)
+		slices.Sort(l)
+		return slices.Compact(l)
+	}
+	return slices.Equal(set(a), set(b))
+}
+
 // StartOneClickPublish starts an N9-08 one-click publish pipeline for layerRel:
 // seal (full hash) -> precheck -> upload -> reconcile.
-// Enforces single active pipeline per layer.
+// Enforces single active pipeline per layer: the same request again gets
+// the running one, a request for other folders a *BusyError.
 func (m *Manager) StartOneClickPublish(op users.Operator, ip, layerRel string, folders []string) (*PublishPipeline, bool, error) {
 	layerRel = strings.Trim(strings.TrimSpace(layerRel), "/")
 	if layerRel == "" {
@@ -390,6 +419,9 @@ func (m *Manager) StartOneClickPublish(op users.Operator, ip, layerRel string, f
 		if existing, exists := ps.pipelines[activeID]; exists && existing.State == PublishStatePublishing {
 			cp := clonePipeline(existing)
 			ps.mu.Unlock()
+			if !sameFolders(cp.Folders, folders) {
+				return cp, true, &BusyError{Folders: cp.Folders}
+			}
 			return cp, true, nil
 		}
 	}

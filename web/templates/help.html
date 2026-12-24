@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{{template "head" "帮助"}}
+<link rel="stylesheet" href="/static/help.css">
+</head>
+<body>
+{{template "topbar" .}}
+<main class="container">
+  <nav class="crumbs" aria-label="当前位置"><a href="/help">帮助</a></nav>
+  <div class="page-head section">
+    <div class="grow">
+      <h1>帮助</h1>
+      <p class="meta">版本中转站是做什么的，每一步怎么操作</p>
+    </div>
+    {{if .HasPDF}}<div class="actions">
+      <a class="btn btn-primary" href="/help/{{if .LoggedIn}}member{{else}}public{{end}}/guide.pdf"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19.5h14"/></svg>下载 PDF</a>
+    </div>{{end}}
+  </div>
+  <div class="help-body">
+{{.Body}}
+  </div>
+  {{if not .LoggedIn}}<p class="help-more">上传、封版和发布的说明，<a href="/login?next=/help">登录</a>后可以看到。</p>{{end}}
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

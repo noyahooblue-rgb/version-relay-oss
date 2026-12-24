@@ -770,6 +770,12 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		p, _, err := s.jfrog.StartOneClickPublish(op, clientIP(r), layerRel, folders)
+		var busy *jfrog.BusyError
+		if errors.As(err, &busy) {
+			s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+			writeV1Error(w, http.StatusConflict, "publishing", busy.Error())
+			return
+		}
 		if err != nil {
 			s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
 			writeV1Error(w, http.StatusConflict, "publish_failed", s.sanitizePublic(err.Error()))

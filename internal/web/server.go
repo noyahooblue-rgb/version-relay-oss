@@ -313,7 +313,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		// app.js groups the version cards with the same rule.
 		"versionRule":        func() string { return versionRule() },
 		"versionRuleDefault": func() bool { return versionRule() == diffstore.DefaultVersionPattern },
-	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html", "templates/settings-naming.html")
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html", "templates/settings-naming.html", "templates/help.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}

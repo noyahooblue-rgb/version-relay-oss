@@ -5,6 +5,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -36,6 +37,11 @@ func (s *Server) handlePublishStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, existing, err := s.jfrog.StartOneClickPublish(ac.Operator(clientIP(r)), clientIP(r), rel, req.Folders)
+	var busy *jfrog.BusyError
+	if errors.As(err, &busy) {
+		writeCodedError(w, http.StatusConflict, "publishing", busy.Error(), p.ID)
+		return
+	}
 	if err != nil {
 		writeCodedError(w, http.StatusConflict, "publish_failed", s.sanitizePublic(err.Error()), "")
 		return

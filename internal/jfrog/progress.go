@@ -37,6 +37,7 @@ type batchProgress struct {
 	sizes   map[string]int64
 	hits    map[string]bool // content JFrog already holds: read once, not sent
 	there   int64           // bytes of files that need not be sent
+	thereN  int
 	calls   []*callProgress
 	refused map[string]bool // rel answered "403 Forbidden"
 }
@@ -104,6 +105,7 @@ func (p *batchProgress) present(rels, send []string) {
 		if !slices.Contains(send, rel) {
 			p.done[rel] = true
 			p.there += p.sizes[rel]
+			p.thereN++
 		}
 	}
 	p.publish("")
@@ -140,7 +142,7 @@ func (p *batchProgress) publish(current string) {
 	})
 	p.m.mutateMemory(p.id, func(t *Task) {
 		r := &t.Folders[p.idx]
-		r.BatchTotal, r.BatchStarted, r.BatchDone = p.total, p.started, len(p.done)
+		r.BatchTotal, r.BatchStarted, r.BatchDone = p.total, p.started, len(p.done)-p.thereN // booked as skipped already
 		r.LiveBytes, r.InFlight = live, files
 		if current != "" {
 			r.CurrentFile = current

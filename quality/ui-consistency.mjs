@@ -10,7 +10,7 @@ const LAYER = "DEMO-PROJ/DEMO-BATCH/正式版本";
 const VER = LAYER + "/DEMO-G-APP_V01.1Y_B44.02";
 const pages = {
   版本库: enc(""), 项目: enc("DEMO-PROJ"), 批次: enc("DEMO-PROJ/DEMO-BATCH"), 发布页: enc(LAYER), 版本文件夹: enc(VER), 子目录: enc(VER + "/docs"),
-  比对: "/diff", 共享区: "/share", 空间管理: "/settings/space", 版本管理员: "/admin/users", 审计日志: "/admin/audit",
+  比对: "/diff", 共享区: "/share", 帮助: "/help", 空间管理: "/settings/space", 版本管理员: "/admin/users", 审计日志: "/admin/audit",
   JFrog路径: "/settings/jfrog", 开放范围: "/settings/access", 版本命名规则: "/settings/naming",
 };
 const errors = [];

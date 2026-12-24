@@ -36,9 +36,9 @@ type spaceBatchJSON struct {
 }
 
 type spaceLayerJSON struct {
-	Rel          string `json:"rel"`
-	Name         string `json:"name"`
-	SealState    string `json:"seal_state"`
+	Rel       string `json:"rel"`
+	Name      string `json:"name"`
+	SealState string `json:"seal_state"`
 	// UnsealMode: "" | append | delete — the open unseal window (0.9.1).
 	UnsealMode   string `json:"unseal_mode"`
 	JFrogSummary string `json:"jfrog_summary"`

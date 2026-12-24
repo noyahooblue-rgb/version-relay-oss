@@ -1479,7 +1479,11 @@
     var m = document.querySelector('meta[name="vr-version-rule"]');
     if (!m) return;
     verRuleDefault = m.getAttribute("data-default") !== "0";
-    try { verRule = new RegExp(m.getAttribute("content").trim().replace(/\(\?P</g, "(?<")); } catch (e) { verRule = null; }
+    var src = m.getAttribute("content").trim().replace(/\(\?P</g, "(?<");
+    // d：记下每一段在名字里的位置，后缀里又出现同样的数字时不会找错
+    try { verRule = new RegExp(src, "d"); } catch (e) {
+      try { verRule = new RegExp(src); } catch (e2) { verRule = null; }
+    }
   })();
   function numsIn(s) { return (s.match(/\d+/g) || []).map(Number); }
   // 2.3 和 2.3.0 是同一个版本：末尾的 0 不参与比较
@@ -1498,9 +1502,10 @@
       if (!verRuleDefault || !sub) {
         if (!build) return alone;
         // 构建号前紧挨着的单个字母一起显示（_B43.1 显示 B43.1）
-        var at = name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
+        var pos = (r.indices && r.indices.groups) || {}, lead = name.length - name.trimStart().length;
+        var at = pos.build ? lead + pos.build[0] : name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
         // 大卡上连版本一起写（2.3.18 B7.10）：没有子版本标签，只写构建号看不出是哪一版
-        var from = ver ? name.lastIndexOf(ver, at - ver.length) : at;
+        var from = !ver ? at : pos.ver ? lead + pos.ver[0] : name.lastIndexOf(ver, at - ver.length);
         var app = (g.region ? g.region + "-" : "") + (g.app || "");
         return {
           key: app + "|" + sub, sub: sub, build: (pre ? pre[1] : "") + build, num: /[^.]*$/.exec(build)[0],

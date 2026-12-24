@@ -226,6 +226,11 @@ func (s *Server) registerRoutes(reg *routeRegistry, staticHandler http.Handler) 
 	// permAdmin.
 	reg.handle("GET", "/admin/audit", permSession, s.handleAuditPage)
 	reg.handle("GET", "/settings/space", permSession, s.handleSpacePage)
+	// Built-in help: the page picks the edition by session, the member
+	// edition's files need one.
+	reg.handle("GET", "/help", permPublic, s.handleHelpPage)
+	reg.handle("GET", "/help/public/{name}", permPublic, s.handleHelpPublicFile)
+	reg.handle("GET", "/help/member/{name}", permSession, s.handleHelpMemberFile)
 	reg.handle("POST", "/api/jfrog/targets/get", permUser, s.handleJFrogTargetsGet)
 	reg.handle("POST", "/api/jfrog/targets/set", permAdmin, s.handleJFrogTargetsSet)
 	reg.handle("POST", "/api/jfrog/targets/preview", permUser, s.handleJFrogTargetsPreview)

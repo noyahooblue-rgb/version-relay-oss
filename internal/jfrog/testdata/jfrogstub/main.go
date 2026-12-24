@@ -208,7 +208,14 @@ func saveState(st *state, p string) {
 			err = os.Rename(tmp, p)
 		}
 	}
-	_ = os.Remove(p + ".lock")
+	// Windows refuses to delete a file another process is looking at; a
+	// lock left behind holds the next process up for two seconds.
+	for i := 0; i < 100; i++ {
+		if rerr := os.Remove(p + ".lock"); rerr == nil || os.IsNotExist(rerr) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stub: cannot save state: %v\n", err)
 		os.Exit(3)

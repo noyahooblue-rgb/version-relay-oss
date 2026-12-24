@@ -959,7 +959,8 @@
   var startErr = "";
   function pipeOutdated(latest) {
     var task = latest.task || null;
-    if (layerState() !== "sealed") return !!pipe.jfrog_task_id || pipe.state === "sealed";
+    // 没封版时只有「自动封版失败」的原因还有用；过了封版这一步的，或者封好后又解封的，都是旧话
+    if (layerState() !== "sealed") return pipe.stage !== "sealing" || !!(ls && ls.unseal_mode);
     if (task && task.task_id !== pipe.jfrog_task_id && C.timeMs(task.created_at) > C.timeMs(pipe.created_at)) return true;
     return !!(ls && ls.sealed_at) && C.timeMs(ls.sealed_at) > C.timeMs(pipe.updated_at);
   }
@@ -981,7 +982,7 @@
     var chk = latest.self_check || {}, c = stripInfo(latest);
     if (startText) {
       startText.textContent = running ? "查看上传进度" : c.phase === "done" ? "重新核对"
-        : c.phase === "attention" ? (c.can ? "继续上传" : "查看并重新检查") : "上传到 JFrog";
+        : c.phase === "attention" ? (!c.can ? "查看并重新检查" : c.ok + c.failed + c.stopped + c.unknown + c.extra ? "继续上传" : "上传到 JFrog") : "上传到 JFrog";
     }
     startBtn.classList.toggle("btn-primary", c.phase !== "done");
     if (!running && chk.available === false) {
