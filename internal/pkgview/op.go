@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"version-relay/internal/fsopen"
+	"version-relay/internal/textenc"
 )
 
 const (
@@ -239,7 +240,7 @@ func (o *op) open(parent io.ReaderAt, f *zip.File, prefix string) (*layer, error
 		return l, nil
 	}
 	size := f.UncompressedSize64
-	if reason := checkEntrySafety(f.CompressedSize64, size, 0, o.m.limits); reason != "" {
+	if reason := checkEntrySafety(f.CompressedSize64, size, o.m.limits); reason != "" {
 		return nil, &skipError{reason: reason, err: ErrUnsafeArchive}
 	}
 	mem, nested := o.used()
@@ -435,10 +436,11 @@ func findEntry(ra io.ReaderAt, size int64, seg string, lim Limits) (*zip.File, e
 	if err != nil {
 		return nil, ErrNotArchive
 	}
-	for _, zf := range zr.File {
-		if clean, ok := sanitizeZipEntryName(zf.Name); ok && clean == seg {
+	names, _ := textenc.ZipNames(zr.File)
+	for i, zf := range zr.File {
+		if clean, ok := sanitizeZipEntryName(names[i]); ok && clean == seg && !textenc.IsDir(zf, names[i]) {
 			// Always check bomb / ratio limits before touching bytes.
-			if reason := checkEntrySafety(zf.CompressedSize64, zf.UncompressedSize64, 0, lim); reason != "" {
+			if reason := checkEntrySafety(zf.CompressedSize64, zf.UncompressedSize64, lim); reason != "" {
 				return nil, fmt.Errorf("%w: %s", ErrUnsafeArchive, reason)
 			}
 			return zf, nil

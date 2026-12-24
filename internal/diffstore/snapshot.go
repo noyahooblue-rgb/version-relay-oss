@@ -15,18 +15,16 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"unicode/utf8"
-
-	"golang.org/x/text/encoding/simplifiedchinese"
-
 	"version-relay/internal/atomicfile"
 	"version-relay/internal/fsopen"
+	"version-relay/internal/textenc"
 )
 
 const (
@@ -234,6 +232,11 @@ func openStore(dir string, shouldYield func() bool, reconcileHook func(), opts .
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return nil, fmt.Errorf("创建比对存储目录失败: %w", err)
 		}
+	}
+	// Left behind when the service was killed during a baseline upload.
+	left, _ := filepath.Glob(filepath.Join(dir, baselineTemp))
+	for _, p := range left {
+		_ = os.Remove(p)
 	}
 	s := &Store{
 		dir:           dir,
@@ -541,15 +544,15 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 		cfg:   cfg,
 	}
 	defer c.unpinAll()
+	names := entryNames(zr)
 	// Strip single common top-level directory matching versionName if present.
 	prefixStrip := ""
-	if len(zr.File) > 0 {
-		first := strings.TrimPrefix(strings.ReplaceAll(zr.File[0].Name, "\\", "/"), "/")
+	if len(names) > 0 {
+		first := names[0]
 		if idx := strings.IndexByte(first, '/'); idx > 0 {
 			cand := first[:idx+1]
 			allMatch := true
-			for _, f := range zr.File {
-				fn := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
+			for _, fn := range names {
 				if !strings.HasPrefix(fn, cand) {
 					allMatch = false
 					break
@@ -561,34 +564,62 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 		}
 	}
 
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
+	for i, f := range zr.File {
+		if textenc.IsDir(f, names[i]) {
 			continue
 		}
 		s.maybeYield()
-		clean := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
-		if prefixStrip != "" {
-			clean = strings.TrimPrefix(clean, prefixStrip)
-		}
-		if clean == "" || strings.Contains(clean, "..") {
+		clean := strings.TrimPrefix(names[i], prefixStrip)
+		if !plainPath(clean) {
 			continue
 		}
 		if isBombEntry(f.CompressedSize64, f.UncompressedSize64) {
+			c.addCDRecord(clean, f, c.isThirdPartyJarPath(clean))
 			continue
 		}
-		rc, err := f.Open()
+		if f.UncompressedSize64 > uint64(maxSnapInMemZipBytes) {
+			if err := c.addViaTemp(clean, f); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		data, err := readEntry(f, int64(maxSnapInMemZipBytes))
 		if err != nil {
-			continue
-		}
-		data, err := io.ReadAll(io.LimitReader(rc, int64(maxSnapInMemZipBytes)+1))
-		_ = rc.Close()
-		if err != nil || len(data) > maxSnapInMemZipBytes {
+			c.addCDRecord(clean, f, c.isThirdPartyJarPath(clean))
 			continue
 		}
 		c.addMemoryFile(clean, data, 1)
 	}
 
 	return s.finalizeSnapshot(c, versionRel, versionName, project, batch, layerType, parsed, chainKey, "baseline_upload")
+}
+
+// entryNames returns the readable names of zr, without a leading slash.
+func entryNames(zr *zip.Reader) []string {
+	names, _ := textenc.ZipNames(zr.File)
+	for i := range names {
+		names[i] = strings.TrimPrefix(names[i], "/")
+	}
+	return names
+}
+
+// plainPath: not empty and no "..", which would point outside. Two dots
+// inside a name are fine.
+func plainPath(p string) bool {
+	return p != "" && !slices.Contains(strings.Split(p, "/"), "..")
+}
+
+func readEntry(f *zip.File, limit int64) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		err = errors.New("内容超过声明的大小")
+	}
+	return data, err
 }
 
 func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, project, batch, layerType string, parsed ParsedVersion, chainKey, source string) (*Snapshot, error) {
@@ -852,30 +883,64 @@ func (c *snapCapturer) walkZipCD(ra io.ReaderAt, size int64, prefix string) {
 	if err != nil {
 		return
 	}
+	names := entryNames(zr)
 	for i, zf := range zr.File {
 		if i&255 == 0 {
 			c.store.maybeYield()
 		}
-		if zf.FileInfo().IsDir() || strings.HasSuffix(zf.Name, "/") {
+		if textenc.IsDir(zf, names[i]) || !plainPath(names[i]) {
 			continue
 		}
-		clean := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "/")
-		if clean == "" || strings.Contains(clean, "..") {
-			continue
-		}
-		if isBombEntry(zf.CompressedSize64, zf.UncompressedSize64) {
-			continue
-		}
-		c.files = append(c.files, FileRecord{
-			Path:        prefix + "!/" + clean,
-			Size:        zf.UncompressedSize64,
-			SHA256:      cdToken(zf.CRC32),
-			IsContainer: isZipExt(clean),
-			IsText:      isTextLikeExt(clean),
-			CDOnly:      true,
-			CRC32:       zf.CRC32,
-		})
+		c.addCDRecord(prefix+"!/"+names[i], zf, false)
 	}
+}
+
+// addCDRecord records an entry from the central directory alone. Entries
+// that cannot or must not be unpacked are kept this way, never left out:
+// a file missing here would show up as added or deleted.
+func (c *snapCapturer) addCDRecord(fullPath string, zf *zip.File, thirdParty bool) {
+	c.files = append(c.files, FileRecord{
+		Path:            fullPath,
+		Size:            zf.UncompressedSize64,
+		SHA256:          cdToken(zf.CRC32),
+		IsContainer:     isZipExt(fullPath),
+		IsText:          isTextLikeExt(fullPath),
+		IsThirdPartyJar: thirdParty,
+		CDOnly:          true,
+		CRC32:           zf.CRC32,
+	})
+}
+
+const baselineTemp = "baseline-*.tmp"
+
+// addViaTemp records an entry too large for memory the way a file in a
+// version folder is recorded.
+func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File) error {
+	tmp, err := os.CreateTemp(c.store.dir, baselineTemp)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	rc, err := zf.Open()
+	if err == nil {
+		var n int64
+		n, err = io.Copy(tmp, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
+		_ = rc.Close()
+		if err == nil && uint64(n) != zf.UncompressedSize64 {
+			err = zip.ErrFormat
+		}
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, zip.ErrChecksum) {
+		c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("临时存放基线包里的大文件失败: %w", err)
+	}
+	return c.addDiskFile(fullPath, tmp.Name())
 }
 
 func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, depth int) {
@@ -883,21 +948,20 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 	if err != nil {
 		return
 	}
+	names := entryNames(zr)
 	for i, zf := range zr.File {
 		if i&31 == 0 {
 			c.store.maybeYield()
 		}
-		if zf.FileInfo().IsDir() || strings.HasSuffix(zf.Name, "/") {
-			continue
-		}
-		clean := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "/")
-		if clean == "" || strings.Contains(clean, "..") {
-			continue
-		}
-		if isBombEntry(zf.CompressedSize64, zf.UncompressedSize64) {
+		clean := names[i]
+		if textenc.IsDir(zf, clean) || !plainPath(clean) {
 			continue
 		}
 		fullPath := prefix + "!/" + clean
+		if isBombEntry(zf.CompressedSize64, zf.UncompressedSize64) {
+			c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
+			continue
+		}
 		isZip := isZipExt(clean)
 		isText := isTextLikeExt(clean)
 		isOwnCls := c.isOwnClassPath(fullPath)
@@ -918,10 +982,6 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("嵌套包超过 %d MB，未展开扫描", maxSnapInMemZipBytes>>20)})
 		}
 
-		rc, err := zf.Open()
-		if err != nil {
-			continue
-		}
 		if needBytes {
 			lim := int64(maxSnapInMemZipBytes)
 			if !isZip {
@@ -930,9 +990,9 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 					lim = sqlMaxXMLBytes
 				}
 			}
-			data, rerr := io.ReadAll(io.LimitReader(rc, lim+1))
-			_ = rc.Close()
-			if rerr != nil || int64(len(data)) > lim {
+			data, err := readEntry(zf, lim)
+			if err != nil {
+				c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
 				continue
 			}
 			c.addMemoryFile(fullPath, data, depth)
@@ -940,10 +1000,16 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		}
 
 		// Stream-hash large binary/third-party entries without retaining bytes in memory.
+		rc, err := zf.Open()
+		if err != nil {
+			c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
+			continue
+		}
 		h := sha256.New()
-		n, rerr := io.Copy(h, rc)
+		n, err := io.Copy(h, rc)
 		_ = rc.Close()
-		if rerr != nil {
+		if err != nil {
+			c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
 			continue
 		}
 		c.files = append(c.files, FileRecord{
@@ -973,17 +1039,9 @@ func (c *snapCapturer) extractSQLFor(location string, raw []byte) {
 	}
 }
 
-func decodeTextForDiff(raw []byte) []byte {
-	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
-		return raw[3:]
-	}
-	if utf8.Valid(raw) {
-		return raw
-	}
-	if dec, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw); err == nil && utf8.Valid(dec) {
-		return dec
-	}
-	return []byte(strings.ToValidUTF8(string(raw), "\uFFFD"))
+func decodeTextForDiff(raw []byte) string {
+	text, _ := textenc.Decode(raw, false)
+	return text
 }
 
 // ListSnapshots returns all snapshot metadata ordered newest-first.
