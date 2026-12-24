@@ -27,9 +27,9 @@ type CheckReport struct {
 	Failed      int
 }
 
-// OK: everything is listed and what was tried could be taken out.
+// OK: everything is listed under its real name and what was tried could be taken out.
 func (r CheckReport) OK() bool {
-	return r.Listed == r.Actual && r.Failed == 0 && len(r.Notes) == 0
+	return r.Listed == r.Actual && r.Failed == 0 && r.NamesBad == 0 && len(r.Notes) == 0
 }
 
 // checkSamples files are taken out of each package.

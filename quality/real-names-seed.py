@@ -1,4 +1,4 @@
-"""造一个名字像真包的虚构版本：GBK 中文名、超长名、带空格和特殊字符的名字、几百个 jar 的 lib。
+"""造一个名字像真包的虚构版本：GBK 中文名、超长名、带空格和特殊字符的名字、几百个 jar 的 lib、上千个文件的目录。
 
 用法：python3 quality/real-names-seed.py <存储根目录>
 给 ui-consistency.mjs（名字有没有被截断）和 pkgview-names.mjs（列得全不全、点不点得开）用。
@@ -42,7 +42,7 @@ package = build([
     ("50%off&a=b#c+d.txt", "特殊字符"),
     (LONG + ".txt", "长名字"),
     ("demo-app.jar", app),
-])
+] + [(f"很多文件/{i:04d}.txt", "x") for i in range(2100)])
 d = pathlib.Path(sys.argv[1]) / VERSION
 d.mkdir(parents=True, exist_ok=True)
 (d / "demo-package.zip").write_bytes(package)

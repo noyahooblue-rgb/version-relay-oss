@@ -24,53 +24,64 @@ const flagUTF8 = 0x800
 
 // ZipNames returns the readable name of every entry, in the order of
 // files, with "/" as separator. The same archive always gives the same
-// names, and names with different bytes stay different, so a name shown
-// to a reader finds its entry again.
+// names, so a name shown to a reader finds its entry again.
 //
 // A name marked as UTF-8 is taken as it is, then the Unicode name some
-// tools add next to the raw one (Info-ZIP field 0x7075). The rest is
-// judged together, because one archive is written by one tool and a
-// single short name can be valid in both encodings.
+// tools add next to the raw one (Info-ZIP field 0x7075). Of the rest, a
+// name that is UTF-8 with Chinese characters in it is UTF-8, whatever
+// lies next to it: GBK text almost never happens to look like that. A
+// name with invalid bytes is GBK. Short names can be valid in both; they
+// go with the others of the archive.
 func ZipNames(files []*zip.File) ([]string, NameStats) {
 	names := make([]string, len(files))
-	var open []int
+	var st NameStats
+	var short, broken []int
 	gbk, wide := false, false
 	for i, f := range files {
-		switch raw := f.Name; {
-		case isASCII(raw), f.Flags&flagUTF8 != 0 && utf8.ValidString(raw):
-			names[i] = raw
+		raw := f.Name
+		names[i] = raw
+		if isASCII(raw) || f.Flags&flagUTF8 != 0 && utf8.ValidString(raw) {
+			continue
+		}
+		if u, ok := unicodeName(f); ok {
+			names[i] = u
+			continue
+		}
+		switch valid := utf8.ValidString(raw); {
+		case valid && !narrow(raw):
+			wide = true
+		case valid:
+			short = append(short, i)
 		default:
-			if u, ok := unicodeName(f); ok {
-				names[i] = u
+			out, bad := decodeGB(raw)
+			if bad {
+				broken = append(broken, i)
 				continue
 			}
-			open = append(open, i)
-			if !utf8.ValidString(raw) {
-				gbk = true
-			} else if !narrow(raw) {
-				wide = true
-			}
-		}
-	}
-	var st NameStats
-	// Valid UTF-8, but only two-byte characters: Greek or Cyrillic
-	// letters that make up Chinese characters when read as GBK.
-	if !gbk && !wide && len(open) > 0 {
-		gbk = true
-		for _, i := range open {
-			if _, bad := decodeGB(files[i].Name); bad {
-				gbk = false
-			}
-		}
-	}
-	for _, i := range open {
-		names[i] = files[i].Name
-		if gbk {
-			var bad bool
-			names[i], bad = decodeGB(files[i].Name)
+			names[i] = out
 			st.GBK++
-			if bad {
-				st.Bad++
+			gbk = true
+		}
+	}
+	for _, i := range broken {
+		st.Bad++
+		if wide && !gbk {
+			names[i] = escapeInvalid(names[i])
+			continue
+		}
+		names[i], _ = decodeGB(names[i])
+		st.GBK++
+	}
+	if !gbk && !wide {
+		for _, i := range short {
+			gbk = gbk || !latin(names[i])
+		}
+	}
+	if gbk {
+		for _, i := range short {
+			if out, bad := decodeGB(names[i]); !bad {
+				names[i] = out
+				st.GBK++
 			}
 		}
 	}
@@ -79,6 +90,34 @@ func ZipNames(files []*zip.File) ([]string, NameStats) {
 		names[i] = strings.ReplaceAll(names[i], `\`, "/")
 	}
 	return names, st
+}
+
+// latin: single accented letters or signs between ASCII, as in café or
+// 10×20. GBK text of this form would be a lone, rare character.
+func latin(s string) bool {
+	last := false
+	for _, r := range s {
+		if r >= 0x100 || last && r >= utf8.RuneSelf {
+			return false
+		}
+		last = r >= utf8.RuneSelf
+	}
+	return true
+}
+
+// escapeInvalid writes the bytes that are not UTF-8 as %XX.
+func escapeInvalid(s string) string {
+	var b strings.Builder
+	for s != "" {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 {
+			fmt.Fprintf(&b, "%%%02X", s[0])
+		} else {
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
 }
 
 // IsDir reports whether the entry with this readable name is a folder.

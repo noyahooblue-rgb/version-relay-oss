@@ -1,6 +1,7 @@
 package diffstore
 
 import (
+	"slices"
 	"strings"
 
 	"version-relay/internal/textenc"
@@ -9,9 +10,11 @@ import (
 // Snapshots taken before 0.9.2 hold GBK names from zip archives as raw
 // bytes, which the JSON file turned into U+FFFD. The first comparison
 // after the upgrade would report each such file as deleted and added, so
-// a garbled name takes the readable one of the other side. Names of the
-// same length garble alike; then the content decides, and what is still
-// unclear stays as it is.
+// a garbled name takes the readable one of the other side. Different
+// names of the same length garble alike, so the content has to be the
+// same too. A changed file is matched only when files next to it have
+// proved what its folders are called; otherwise it stays deleted and
+// added, which hides nothing.
 func alignLegacyNames(a, b *Snapshot) (*Snapshot, *Snapshot) {
 	return withNamesOf(a, b), withNamesOf(b, a)
 }
@@ -82,38 +85,53 @@ func matchGarbled(from, to []named) map[int]string {
 		}
 	}
 	out := map[int]string{}
-	used := map[int]bool{}
-	for _, byContent := range []bool{false, true} {
+	proved := map[string]bool{} // garbled path + readable path, for every folder on the way
+	pair := func(key func(named) string, ok func(old, new string) bool) {
 		group := func(list []named, idx []int) map[string][]int {
 			m := map[string][]int{}
 			for _, i := range idx {
-				k := garbledKey(list[i].name)
-				if byContent {
-					k += "\x00" + list[i].tag
-				}
+				k := key(list[i])
 				m[k] = append(m[k], i)
 			}
 			return m
 		}
-		left, right := group(from, bad), group(to, good)
-		bad, good = nil, nil
-		for k, is := range left {
-			if js := right[k]; len(is) == 1 && len(js) == 1 {
+		right := group(to, good)
+		for k, is := range group(from, bad) {
+			if js := right[k]; len(is) == 1 && len(js) == 1 && ok(from[is[0]].name, to[js[0]].name) {
 				out[is[0]] = to[js[0]].name
-				used[js[0]] = true
-			} else {
-				bad = append(bad, is...)
-			}
-		}
-		for _, js := range right {
-			for _, j := range js {
-				if !used[j] {
-					good = append(good, j)
-				}
 			}
 		}
 	}
+	pair(func(n named) string { return garbledKey(n.name) + "\x00" + n.tag }, func(string, string) bool { return true })
+	used := map[string]bool{}
+	for i, n := range out {
+		used[n] = true
+		eachPrefix(from[i].name, n, func(p string, _ bool) bool { proved[p] = true; return true })
+	}
+	bad = slices.DeleteFunc(bad, func(i int) bool { return out[i] != "" })
+	good = slices.DeleteFunc(good, func(i int) bool { return used[to[i].name] })
+	pair(func(n named) string { return garbledKey(n.name) }, func(old, new string) bool {
+		return eachPrefix(old, new, func(p string, garbled bool) bool { return !garbled || proved[p] })
+	})
 	return out
+}
+
+// eachPrefix walks two paths side by side, folder by folder and the whole
+// path last. garbled says that the step itself has a garbled name.
+func eachPrefix(old, new string, f func(pair string, garbled bool) bool) bool {
+	a, b := strings.Split(old, "/"), strings.Split(new, "/")
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := strings.Join(a[:i+1], "/"), strings.Join(b[:i+1], "/")
+		// "x.zip" is the archive and "x.zip!" the folder inside it.
+		p := strings.TrimSuffix(x, "!") + "\x00" + strings.TrimSuffix(y, "!")
+		if !f(p, strings.ContainsRune(a[i], '\uFFFD')) {
+			return false
+		}
+	}
+	return true
 }
 
 // garbledKey garbles every archive level that is still readable: the

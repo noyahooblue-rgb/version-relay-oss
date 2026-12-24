@@ -48,7 +48,7 @@ func cmdPkgCheck(args []string) int {
 		fmt.Fprintf(os.Stderr, "配置加载失败: %v\n", err)
 		return 2
 	}
-	pkgs, err := newestPackages(cfg.Storage.Root)
+	pkgs, broken, err := newestPackages(cfg.Storage.Root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "读不了存储根目录")
 		return 2
@@ -59,9 +59,13 @@ func cmdPkgCheck(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	removeStaleCheckDirs(cfg.Storage.DataDir)
 	bad := 0
 	fmt.Printf("包内浏览体检：共 %d 个包，检查最近的 %d 个。只读，不改任何包；不输出包名和文件名。\n", total, len(pkgs))
 	ioprio.Background("pkgcheck", func() { bad, err = checkPackages(ctx, os.Stdout, cfg, pkgs) })
+	if broken > 0 {
+		fmt.Printf("另有 %d 个文件扩展名是压缩包但打不开，没有检查。\n", broken)
+	}
 	switch {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "体检中断：%v\n", err)
@@ -80,10 +84,10 @@ type pkgFile struct {
 	mod  time.Time
 }
 
-// newestPackages lists the packages under root, newest first.
-func newestPackages(root string) ([]pkgFile, error) {
-	var out []pkgFile
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+// newestPackages lists the packages under root, newest first, and counts
+// the files that look like one but do not open.
+func newestPackages(root string) (out []pkgFile, broken int, err error) {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == root {
 				return err
@@ -99,18 +103,36 @@ func newestPackages(root string) ([]pkgFile, error) {
 		if d.IsDir() || !pkgview.IsArchiveCandidate(d.Name()) {
 			return nil
 		}
-		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() && pkgview.IsZipFile(p) {
+		fi, err := d.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		if pkgview.IsZipFile(p) {
 			out = append(out, pkgFile{p, fi.Size(), fi.ModTime()})
+		} else if !strings.EqualFold(filepath.Ext(p), ".exe") { // mostly ordinary programs
+			broken++
 		}
 		return nil
 	})
 	slices.SortFunc(out, func(a, b pkgFile) int { return b.mod.Compare(a.mod) })
-	return out, err
+	return out, broken, err
+}
+
+const checkDirPrefix = "pkgcheck-"
+
+// removeStaleCheckDirs deletes what a check that was killed left behind.
+func removeStaleCheckDirs(dataDir string) {
+	dirs, _ := filepath.Glob(filepath.Join(dataDir, checkDirPrefix+"*"))
+	for _, d := range dirs {
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() && time.Since(fi.ModTime()) > 24*time.Hour {
+			_ = os.RemoveAll(d)
+		}
+	}
 }
 
 func checkPackages(ctx context.Context, w io.Writer, cfg *config.Config, pkgs []pkgFile) (bad int, err error) {
 	// Not the directory of the running service, which empties its own.
-	tmp, err := os.MkdirTemp(cfg.Storage.DataDir, "pkgcheck-")
+	tmp, err := os.MkdirTemp(cfg.Storage.DataDir, checkDirPrefix)
 	if err != nil {
 		return 0, errors.New("数据目录里建不了临时目录")
 	}
@@ -144,7 +166,7 @@ func checkPackages(ctx context.Context, w io.Writer, cfg *config.Config, pkgs []
 		}
 		fmt.Fprintf(w, "\n%d. %s，%.1f MB，用时 %.1f 秒\n", i+1, mark, float64(p.size)/(1<<20), time.Since(start).Seconds())
 		if err != nil {
-			fmt.Fprintf(w, "   读不了：%s\n", checkErrText(m, err))
+			fmt.Fprintf(w, "   读不了：%s\n", m.Explain(err))
 			continue
 		}
 		fmt.Fprintf(w, "   列出 %d 个文件，包里有 %d 个", r.Listed, r.Actual)
@@ -166,14 +188,6 @@ func checkPackages(ctx context.Context, w io.Writer, cfg *config.Config, pkgs []
 	}
 	fmt.Fprintln(w)
 	return bad, nil
-}
-
-// checkErrText leaves out system errors, which carry paths.
-func checkErrText(m *pkgview.Manager, err error) string {
-	if pkgview.Temporary(err) || errors.Is(err, pkgview.ErrTooLarge) || errors.Is(err, pkgview.ErrNotArchive) {
-		return m.Explain(err)
-	}
-	return "读取压缩包失败"
 }
 
 func sortedKeys(m map[string]int) []string {

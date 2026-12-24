@@ -573,8 +573,8 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 		if !plainPath(clean) {
 			continue
 		}
-		if isBombEntry(f.CompressedSize64, f.UncompressedSize64) {
-			c.addCDRecord(clean, f, c.isThirdPartyJarPath(clean))
+		if isBombEntry(f.CompressedSize64, f.UncompressedSize64) || f.UncompressedSize64 > maxBaselineTemp {
+			c.addHashed(clean, f)
 			continue
 		}
 		if f.UncompressedSize64 > uint64(maxSnapInMemZipBytes) {
@@ -911,7 +911,37 @@ func (c *snapCapturer) addCDRecord(fullPath string, zf *zip.File, thirdParty boo
 	})
 }
 
-const baselineTemp = "baseline-*.tmp"
+const (
+	baselineTemp = "baseline-*.tmp"
+	// maxBaselineTemp: the temp file of one entry; maxBaselineHash: how
+	// much of one is read just for its checksum.
+	maxBaselineTemp = 1 << 30
+	maxBaselineHash = 8 << 30
+)
+
+// addHashed reads an entry for its checksum only, which is what a version
+// folder has for the same file. Nothing inside it is looked at.
+func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
+	thirdParty := c.isThirdPartyJarPath(fullPath)
+	if isZipExt(fullPath) && !thirdParty {
+		c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "内层包太大或压缩比过高，未展开扫描"})
+	}
+	if zf.UncompressedSize64 <= maxBaselineHash {
+		if rc, err := zf.Open(); err == nil {
+			h := sha256.New()
+			n, err := io.Copy(h, io.LimitReader(rc, maxBaselineHash+1))
+			_ = rc.Close()
+			if err == nil && uint64(n) == zf.UncompressedSize64 {
+				c.files = append(c.files, FileRecord{
+					Path: fullPath, Size: uint64(n), SHA256: hex.EncodeToString(h.Sum(nil)),
+					IsContainer: isZipExt(fullPath), IsText: isTextLikeExt(fullPath), IsThirdPartyJar: thirdParty,
+				})
+				return
+			}
+		}
+	}
+	c.addCDRecord(fullPath, zf, thirdParty)
+}
 
 // addViaTemp records an entry too large for memory the way a file in a
 // version folder is recorded.

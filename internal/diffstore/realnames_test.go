@@ -105,7 +105,8 @@ func TestSnapshotKeepsEveryEntryUnderItsRealName(t *testing.T) {
 // The snapshot of the version before the upgrade has garbled names.
 func TestGarbledNamesOfOldSnapshotsMatch(t *testing.T) {
 	files := func(sql string) map[string][]byte {
-		return map[string][]byte{"包.zip": gbkZip(t, "脚本/建表.sql", sql, "说明甲.txt", "same", "说明乙.txt", "same too")}
+		return map[string][]byte{"包.zip": gbkZip(t, "脚本/建表.sql", sql, "说明甲.txt", "same", "说明乙.txt", "same too",
+			"配置/app.yml", sql, "配置/其他.yml", "same three")}
 	}
 	st := openTest(t)
 	old, cur := capture(t, st, relA, files("select 1;")), capture(t, st, relB, files("select 2;"))
@@ -127,16 +128,37 @@ func TestGarbledNamesOfOldSnapshotsMatch(t *testing.T) {
 		for _, m := range rep.Modified {
 			changed = append(changed, m.Path)
 		}
-		if len(rep.Added)+len(rep.Deleted) != 0 || !slices.Equal(changed, []string{"包.zip", "包.zip!/脚本/建表.sql"}) {
+		// 配置/其他.yml proves the folder of app.yml. Nothing proves the
+		// name of the changed 脚本/建表.sql.
+		if !slices.Equal(changed, []string{"包.zip", "包.zip!/配置/app.yml"}) || len(rep.Added) != 1 || len(rep.Deleted) != 1 {
 			t.Errorf("新增 %+v\n删除 %+v\n修改 %q", rep.Added, rep.Deleted, changed)
 		}
 	}
 
-	// Same length, both changed: no telling which is which.
-	unclear := capture(t, st, relB, map[string][]byte{"包.zip": gbkZip(t, "脚本/建表.sql", "select 1;", "说明甲.txt", "1", "说明乙.txt", "2")})
-	rep := st.compareSnapshots(old, unclear, "manual")
-	if len(rep.Added) != 2 || len(rep.Deleted) == 0 {
-		t.Errorf("分不清的不能乱配：新增 %+v 删除 %+v", rep.Added, rep.Deleted)
+	// Two unrelated files whose names garble alike are not one change.
+	x := capture(t, st, relA, map[string][]byte{"p.zip": gbkZip(t, "补丁.sql", "select 1;")})
+	x.Files[slices.IndexFunc(x.Files, func(f FileRecord) bool { return f.Path == "p.zip!/补丁.sql" })].Path = "p.zip!/" + garble("补丁.sql")
+	rep := st.compareSnapshots(x, capture(t, st, relB, map[string][]byte{"p.zip": gbkZip(t, "备份.sql", "drop;")}), "manual")
+	if len(rep.Added) != 1 || len(rep.Deleted) != 1 || len(rep.Modified) != 1 {
+		t.Errorf("新增 %+v 删除 %+v 修改 %+v", rep.Added, rep.Deleted, rep.Modified)
+	}
+}
+
+// Same size, other content: a change, also for files that are only
+// hashed because they compress so well.
+func TestBaselineSeesChangeInHighlyCompressedFile(t *testing.T) {
+	a, b := make([]byte, 8<<20), make([]byte, 8<<20)
+	b[7] = 1
+	st := openTest(t)
+	base, err := st.CaptureBaselineZip(relA, gbkZip(t, "zero.bin", string(a)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep := st.compareSnapshots(base, capture(t, st, relB, map[string][]byte{"zero.bin": b}), "manual"); len(rep.Modified) != 1 {
+		t.Errorf("%+v", rep.Modified)
+	}
+	if rep := st.compareSnapshots(base, capture(t, st, relB, map[string][]byte{"zero.bin": a}), "manual"); len(rep.Modified)+len(rep.Added)+len(rep.Deleted) != 0 {
+		t.Errorf("%+v", rep)
 	}
 }
 

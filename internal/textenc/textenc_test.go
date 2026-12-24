@@ -70,6 +70,13 @@ func TestZipNames(t *testing.T) {
 	check(t, zipOf(t, &zip.FileHeader{Name: "说明.txt"}), "说明.txt")
 	// One name that is valid in both: 一 is D2 BB.
 	check(t, zipOf(t, raw(gb(t, "一.txt"))...), "一.txt")
+	// One damaged name does not change the others, nor do single signs.
+	st = check(t, zipOf(t, raw("部署说明.txt", "bad\xFF.txt", "é.txt")...), "部署说明.txt", "bad%FF.txt", "é.txt")
+	if st.Bad != 1 {
+		t.Fatalf("%+v", st)
+	}
+	check(t, zipOf(t, raw("部署说明.txt", gb(t, "升级步骤.txt"))...), "部署说明.txt", "升级步骤.txt")
+	check(t, zipOf(t, raw("10×20.png", "café.txt", "±5°.txt")...), "10×20.png", "café.txt", "±5°.txt")
 	// A marked name next to an unmarked GBK one.
 	check(t, zipOf(t, append(raw(gb(t, "甲.txt")), &zip.FileHeader{Name: "乙.txt"})...), "甲.txt", "乙.txt")
 	// Four-byte GB18030, and bytes that are nothing at all.

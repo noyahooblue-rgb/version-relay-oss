@@ -40,6 +40,9 @@ const (
 	DefaultMaxFiles = 50000
 	// DefaultMaxRootFiles caps the entries of the package itself.
 	DefaultMaxRootFiles = 200000
+	// maxPathLevels: every level of a name becomes a row of its own, so a
+	// tiny package with very deep names could fill the memory.
+	maxPathLevels = 200
 	// DefaultMaxTotalUncompressed caps the declared content of the nested
 	// archives that are opened (4 GiB). Every nesting level counts again,
 	// so a 384 MB archive two levels down already adds more than twice
@@ -308,8 +311,13 @@ func (m *Manager) Explain(err error) string {
 		return fmt.Sprintf("内层包解开后超过预览上限（%d MB），可以下载整包", m.limits.MaxNested>>20)
 	case errors.Is(err, ErrTempSpace):
 		return "服务器上预览用的临时空间不够，请稍后再试，也可以下载整包"
-	default:
+	case errors.Is(err, ErrNotArchive):
+		return ErrNotArchive.Error()
+	case errors.Is(err, ErrInvalidInner), errors.Is(err, ErrEntryNotFound), errors.Is(err, ErrDepthExceeded),
+		errors.Is(err, ErrUnsafeArchive), errors.Is(err, ErrTooManyWaiting), errors.Is(err, ErrSuperseded):
 		return err.Error()
+	default:
+		return "读取压缩包失败" // system errors carry paths
 	}
 }
 
@@ -751,7 +759,7 @@ func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedF
 		b.entries = append(b.entries, entry)
 	}
 	if illegal > 0 {
-		b.note(prefix, fmt.Sprintf("有 %d 个条目的路径不合法（绝对路径或含“..”），没有列出", illegal))
+		b.note(prefix, fmt.Sprintf("有 %d 个条目的路径不合法（绝对路径、含“..”或目录层数太多），没有列出", illegal))
 	}
 	if left > 0 {
 		b.truncated = true
@@ -859,8 +867,11 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 		notes:    make(map[string][]string),
 	}
 	zr, err := zip.NewReader(f, fi.Size())
+	if errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, ErrNotArchive
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotArchive, err)
+		return nil, err // the disk, not the file
 	}
 	if err := b.walk(zr, f, "", 1); err != nil {
 		return nil, err
@@ -908,6 +919,15 @@ func (idx *Index) LibJars() int {
 		}
 	}
 	return n
+}
+
+// Missing says what a listing or search of dir leaves out. A package cut
+// at the limit may lack entries in any folder.
+func (idx *Index) Missing(dir string) []string {
+	if dir != "" && idx.Truncated {
+		return append(idx.Notes[""][:len(idx.Notes[""]):len(idx.Notes[""])], idx.Notes[dir]...)
+	}
+	return idx.Notes[dir]
 }
 
 // ListDir returns direct children of dirPath ("" for root of archive) in idx.
@@ -1372,6 +1392,9 @@ func sanitizeZipEntryName(raw string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(s, "/")
+	if len(parts) > maxPathLevels {
+		return "", false
+	}
 	out := make([]string, 0, len(parts))
 	for _, seg := range parts {
 		if seg == "" || seg == "." {

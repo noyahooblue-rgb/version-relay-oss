@@ -252,7 +252,7 @@ func TestRootLimitIsSaid(t *testing.T) {
 	f.limits.MaxRootFiles = 2
 	disk := f.write(t, "p.zip", map[string][]byte{"a": nil, "b": nil, "c": nil})
 	idx := f.build(t, disk)
-	if !idx.Truncated || len(idx.Notes[""]) != 1 || !strings.Contains(idx.Notes[""][0], "1 个") {
+	if !idx.Truncated || len(idx.Notes[""]) != 1 || !strings.Contains(idx.Notes[""][0], "1 个") || len(idx.Missing("any")) != 1 {
 		t.Fatalf("%v %v", idx.Truncated, idx.Notes)
 	}
 }
@@ -282,6 +282,18 @@ func TestLongChineseTextIsNotCutInsideACharacter(t *testing.T) {
 	pv, _, err := f.PreviewEntry(context.Background(), Request{Client: who("a"), RelPath: "p.zip", DiskPath: disk, Inner: "a.log"})
 	if err != nil || pv.Encoding != "UTF-8" || !strings.HasPrefix(pv.Content, "a演示") || strings.ContainsRune(pv.Content, '\uFFFD') || !pv.Truncated {
 		t.Fatalf("%v %s %.20q", err, pv.Encoding, pv.Content)
+	}
+}
+
+// The text goes on the page and into the output of pkgcheck.
+func TestReadErrorsCarryNoPath(t *testing.T) {
+	f := newFixture(t, Options{})
+	disk := f.write(t, "DEMO-SECRET.zip", map[string][]byte{"a": nil})
+	_, err := os.Open(disk + "x")
+	for _, err := range []error{err, fmt.Errorf("wrapped: %w", err), fmt.Errorf("%w: %v", ErrNotArchive, err)} {
+		if s := f.Explain(err); strings.Contains(s, "SECRET") {
+			t.Error(s)
+		}
 	}
 }
 

@@ -37,7 +37,7 @@ const preview = async (name) => {
   return page.locator("#pkg-preview-body").innerText();
 };
 
-await page.locator(".pkg-count", { hasText: "共 5 项" }).waitFor();
+await page.locator(".pkg-count", { hasText: "共 6 项" }).waitFor();
 const want = ["部署说明", "数据库脚本", "demo-app.jar", "50%off&a=b#c+d.txt", LONG + ".txt"];
 const got = await names();
 expect("根目录列得不对", want.every((n) => got.includes(n)), got);
@@ -48,6 +48,13 @@ expect("中文名打不开", (await preview("升级步骤（必读）.txt")).inc
 await page.locator(".pkg-crumb-btn", { hasText: "根目录" }).click();
 await open("数据库脚本", 1);
 expect("带两个点的名字打不开", (await preview("01_建表 v1..v2.sql")).includes("select 1"));
+await page.locator(".pkg-crumb-btn", { hasText: "根目录" }).click();
+await open("很多文件", 2100);
+expect("第一次显示的行数", (await rows.count()) === 2000, await rows.count());
+await page.locator("#pkg-more", { hasText: "还有 100 项" }).click();
+await rows.nth(2099).waitFor();
+expect("全部显示后还有按钮", (await page.locator("#pkg-more").count()) === 0);
+expect("最后一个文件打不开", (await preview("2099.txt")).includes("x"));
 await page.locator(".pkg-crumb-btn", { hasText: "根目录" }).click();
 await open("demo-app.jar", 2);
 await open("BOOT-INF", 2);

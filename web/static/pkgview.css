@@ -216,4 +216,5 @@
   .pkg-head { padding: 20px 12px 10px 20px; }
   .pkg-toolbar { padding: 0 20px 14px; }
   .pkg-search-box { flex: 1 1 100%; }
+  .pkg-row-name { min-width: 72px; }
 }

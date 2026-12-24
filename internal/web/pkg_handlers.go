@@ -152,7 +152,11 @@ func (s *Server) handlePkgStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// handlePkgTree serves GET /api/pkg/tree?path=<rel>&dir=<innerDir>.
+// pkgTreeRows: a folder can hold tens of thousands of files, too many for
+// one answer and for the page.
+const pkgTreeRows = 2000
+
+// handlePkgTree serves GET /api/pkg/tree?path=<rel>&dir=<innerDir>[&offset=N].
 func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimSpace(r.URL.Query().Get("path"))
 	dir := r.URL.Query().Get("dir") // names may begin or end with a space
@@ -180,6 +184,10 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	children := pkgview.ListDir(idx, dir)
+	total := len(children)
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	offset = min(max(offset, 0), total)
+	children = children[offset:min(offset+pkgTreeRows, total)]
 	type treeItem struct {
 		pkgview.Entry
 		PreviewKind string `json:"preview_kind"`
@@ -205,7 +213,8 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 		"sealed":       sealed,
 		"total_files":  idx.TotalFiles,
 		"truncated":    idx.Truncated,
-		"warnings":     idx.Notes[dir],
+		"warnings":     idx.Missing(dir),
+		"total":        total, // of this folder; entries holds pkgTreeRows of them from offset on
 		"entries":      items,
 		"can_download": s.accessPolicy.FeatureEnabled(access.FeaturePkgDownload),
 		"can_preview":  s.accessPolicy.FeatureEnabled(access.FeaturePkgPreview),
@@ -265,6 +274,7 @@ func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
 		"total":    len(hits),
 		"more":     more, // the page says that the list is not complete
 		"lib_jars": idx.LibJars(),
+		"warnings": idx.Missing(""),
 		"hits":     hits,
 	})
 }

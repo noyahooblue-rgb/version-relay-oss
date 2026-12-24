@@ -105,3 +105,39 @@ func TestSearchLimitsEachKindAndSaysSo(t *testing.T) {
 		t.Errorf("%d 条，应为 50 个版本加 1 个文件、1 个类", n)
 	}
 }
+
+func TestLargeFolderComesInParts(t *testing.T) {
+	srv, root := newTestServer(t)
+	rel := "DEMO-PROJ/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.10/p.zip"
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := range pkgTreeRows + 5 {
+		if _, err := zw.Create(fmt.Sprintf("d/%05d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, c := range []struct{ offset, n int }{{0, pkgTreeRows}, {pkgTreeRows, 5}, {pkgTreeRows + 5, 0}, {1 << 40, 0}, {-1, pkgTreeRows}} {
+		m := getMap(t, srv, fmt.Sprintf("/api/pkg/tree?path=%s&dir=d&offset=%d", url.QueryEscape(rel), c.offset))
+		es := m["entries"].([]any)
+		if len(es) != c.n || m["total"] != float64(pkgTreeRows+5) {
+			t.Errorf("offset %d: %d of %v", c.offset, len(es), m["total"])
+		}
+		for _, x := range es {
+			seen[x.(map[string]any)["path"].(string)] = true
+		}
+	}
+	if len(seen) != pkgTreeRows+5 {
+		t.Errorf("%d 个", len(seen))
+	}
+}

@@ -47,8 +47,8 @@ func TestPkgCheckCountsAndKeepsNamesPrivate(t *testing.T) {
 	put("DEMO-secret-good.zip", demoZip(t, "DEMO-inner-a", "lib/DEMO-inner-b.jar", "\xbc\xd7.txt"))
 	put("DEMO-secret-odd.zip", demoZip(t, "DEMO-inner-a", "../DEMO-inner-c"))
 	put("DEMO-not-a-package.zip", []byte("text"))
-	pkgs, err := newestPackages(cfg.Storage.Root)
-	if err != nil || len(pkgs) != 2 {
+	pkgs, broken, err := newestPackages(cfg.Storage.Root)
+	if err != nil || len(pkgs) != 2 || broken != 1 {
 		t.Fatalf("%v %v", pkgs, err)
 	}
 	var out bytes.Buffer
