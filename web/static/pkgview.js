@@ -294,8 +294,8 @@
     }, 350);
   }
 
-  function treeURL(offset) {
-    return "/api/pkg/tree?path=" + encodeURIComponent(curRel) + "&dir=" + encodeURIComponent(curDir) + "&offset=" + offset;
+  function getTree(offset, signal) {
+    return getJSON("/api/pkg/tree?path=" + encodeURIComponent(curRel) + "&dir=" + encodeURIComponent(curDir) + "&offset=" + offset, signal);
   }
 
   function loadMore() {
@@ -303,7 +303,7 @@
     btn.disabled = true;
     btn.textContent = "正在读取…";
     var signal = startList();
-    getJSON(treeURL(curEntries.length), signal).then(function (resp) {
+    getTree(curEntries.length, signal).then(function (resp) {
       if (signal.aborted) return;
       var top = listEl.scrollTop;
       renderRows(curEntries.concat(resp.entries || []), null, resp.total);
@@ -331,7 +331,7 @@
     var signal = startList();
     pollStatus(rel, signal);
 
-    getJSON(treeURL(0), signal).then(function (resp) {
+    getTree(0, signal).then(function (resp) {
       if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
