@@ -191,13 +191,20 @@
     });
   }
 
-  function renderRows(entries, isSearch) {
+  // search is the search answer, or nothing for a plain folder listing.
+  function renderRows(entries, search) {
     curEntries = entries || [];
+    var isSearch = !!search;
+    // Said whenever a class may exist but cannot be found here.
+    var lib = isSearch && search.lib_jars
+      ? '<div class="pkg-note">lib 里的 jar 只列出文件名，里面的类在这里搜不到。已封版的版本可以用页面顶部的搜索查类名。</div>' : "";
     if (!curEntries.length) {
-      listEl.innerHTML = '<div class="pkg-note">' + (isSearch ? "未找到匹配的包内文件或类名" : "当前目录为空") + '</div>';
+      listEl.innerHTML = '<div class="pkg-note">' + (isSearch ? "未找到匹配的包内文件或类名" : "当前目录为空") + '</div>' + lib;
       return;
     }
-    var html = "";
+    var html = '<div class="pkg-count">' + (isSearch && search.more
+      ? "只列出前 " + curEntries.length + " 项，还有更多，请把名字输得更完整"
+      : (isSearch ? "找到 " : "共 ") + curEntries.length + " 项") + '</div>';
     curEntries.forEach(function (item, idx) {
       var icon = item.is_dir ? tile("folder", "folder") : (item.is_archive ? tile("zip", "ft-zip") : tile("other", "file"));
       var badge = "";
@@ -219,7 +226,7 @@
         dlBtn +
       '</div>';
     });
-    listEl.innerHTML = html;
+    listEl.innerHTML = html + lib;
     listEl.querySelectorAll(".pkg-row-dl").forEach(function (a) {
       a.addEventListener("click", function (ev) { ev.stopPropagation(); });
     });
@@ -238,9 +245,16 @@
           loadTree(curRel, item.path);
           return;
         }
+        var dl = item.download_url ? '<a class="btn btn-sm btn-primary" href="' + C.esc(item.download_url) + '" download>下载这个文件</a>' : "";
+        if (item.in_lib) {
+          startPreview();
+          previewHeadEl.innerHTML = '<span class="semibold mono grow">' + C.esc(item.path) + '</span>' + dl;
+          previewBodyEl.innerHTML = '<div class="banner" data-tone="primary"><p>lib 里的 jar 只列出，不往里展开。需要看里面的内容，请下载后打开。</p></div>';
+          return;
+        }
         if (item.not_expanded || item.blocked) {
           startPreview();
-          previewHeadEl.innerHTML = '<span class="semibold">' + C.esc(item.name) + '</span><span class="pkg-badge pkg-badge-warn">这里没展开</span>';
+          previewHeadEl.innerHTML = '<span class="semibold mono grow">' + C.esc(item.path) + '</span><span class="pkg-badge pkg-badge-warn">这里没展开</span>' + dl;
           previewBodyEl.innerHTML = '<div class="banner" data-tone="pending"><p>' + C.esc(item.not_expanded_reason || "这里没展开：触发安全或嵌套层数限制") + '</p></div>';
           return;
         }
@@ -296,7 +310,7 @@
       } else {
         warnEl.hidden = true;
       }
-      renderRows(resp.entries || [], false);
+      renderRows(resp.entries || []);
     }, function (err) {
       if (signal.aborted) return;
       clearInterval(statusTimer);
@@ -307,13 +321,14 @@
 
   function runSearch(q) {
     listEl.innerHTML = '<div class="pkg-note">正在跨层搜索…</div>';
+    warnEl.hidden = true;
     var signal = startList();
     pollStatus(curRel, signal);
     getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q), signal).then(function (resp) {
       if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
-      renderRows(resp.hits || [], true);
+      renderRows(resp.hits || [], resp);
     }, function (err) {
       if (signal.aborted) return;
       clearInterval(statusTimer);

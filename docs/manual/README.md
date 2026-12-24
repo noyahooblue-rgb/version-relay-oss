@@ -3,7 +3,7 @@
 平台“帮助”页（`/help`）和它的 PDF 都从这里生成：《介绍.md》讲平台是什么，《使用手册.md》讲怎么操作。截图由脚本在本机演示服务上自动生成，全部是虚构数据。界面或文字改了以后，按下面重跑一遍，不要手工截图。
 
 ```sh
-VERSION=0.9.1 docs/manual/tools/start.sh /tmp/vr-manual  # 起演示服务（只监听本机，JFrog 用测试桩）
+VERSION=0.9.2 docs/manual/tools/start.sh /tmp/vr-manual  # 起演示服务（只监听本机，JFrog 用测试桩）
 node docs/manual/tools/shots.mjs /tmp/vr-manual /tmp/vr-manual-shots # 截图；有一步失败就非 0 退出
 node docs/manual/tools/build.mjs /tmp/vr-manual-shots # 生成 internal/helpdoc/
 kill "$(cat /tmp/vr-manual/pid)"
@@ -23,7 +23,7 @@ kill "$(cat /tmp/vr-manual/pid)"
 用脚本，不要手工放图再编译：
 
 ```sh
-bash scripts/build-release.sh 0.9.1 <help-assets.zip> <输出目录>
+bash scripts/build-release.sh 0.9.2 <help-assets.zip> <输出目录>
 ```
 
 它从干净的提交编译，放入图片，核对不多不少且和清单一致，编出 Windows exe，再从编好的 exe 里逐个核对图片，最后给出大小和 SHA-256。漏放、多放、放错都会停下。

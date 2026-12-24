@@ -899,6 +899,17 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 	return idx, nil
 }
 
+// LibJars counts the dependency jars, whose classes the index leaves out.
+func (idx *Index) LibJars() int {
+	n := 0
+	for i := range idx.Entries {
+		if idx.Entries[i].InLib {
+			n++
+		}
+	}
+	return n
+}
+
 // ListDir returns direct children of dirPath ("" for root of archive) in idx.
 func ListDir(idx *Index, dirPath string) []Entry {
 	dirPath = strings.Trim(strings.TrimSuffix(dirPath, ArchiveSep), "/")

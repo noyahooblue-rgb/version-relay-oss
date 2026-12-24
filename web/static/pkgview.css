@@ -21,17 +21,17 @@
 }
 
 .pkg-modal {
-  width: min(1120px, 96vw); height: min(820px, 90vh); border-radius: var(--r-sheet);
+  width: min(1320px, 96vw); height: min(820px, 90vh); border-radius: var(--r-sheet);
   background: var(--bg-elevated); box-shadow: var(--shadow-dialog); color: var(--text-1);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .pkg-head { display: flex; align-items: flex-start; gap: 12px; padding: 24px 20px 12px 28px; }
 .pkg-head > .grow { min-width: 0; }
 .pkg-head h2 { font-size: var(--fs-22); font-weight: var(--fw-semibold); }
-.pkg-head-title { margin-top: 2px; font-size: var(--fs-13); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pkg-head-title { margin-top: 2px; font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
 .pkg-toolbar { display: flex; align-items: center; gap: 12px; padding: 0 28px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pkg-crumbs { display: flex; align-items: center; gap: 2px; flex: 1 1 280px; min-width: 0; flex-wrap: wrap; font-size: var(--fs-13); margin-left: -10px; }
-.pkg-crumb-btn { background: transparent; border: 0; color: var(--ink-primary); cursor: pointer; min-height: 32px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-13); }
+.pkg-crumb-btn { background: transparent; border: 0; color: var(--ink-primary); cursor: pointer; min-height: 32px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-13); text-align: left; overflow-wrap: anywhere; }
 .pkg-crumb-btn:hover { background: var(--bg-hover); }
 .pkg-crumb-sep { color: var(--text-3); }
 .pkg-search-box { flex: 0 1 320px; padding: 0 12px; gap: 8px; }
@@ -72,7 +72,7 @@
 
 .pkg-body {
   display: grid;
-  grid-template-columns: minmax(320px, 44%) 1fr;
+  grid-template-columns: minmax(360px, 52%) minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -110,19 +110,16 @@
 
 .pkg-row-name {
   flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 160px;
+  overflow-wrap: anywhere;
 }
+.pkg-count { padding: 0 10px 8px; font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 .pkg-row-sub {
   display: block;
   font-size: var(--fs-12);
   color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .pkg-row-size {

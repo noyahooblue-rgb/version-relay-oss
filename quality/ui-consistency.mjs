@@ -1,6 +1,7 @@
 // 界面一致性检查（docs/design-system.md §8）：用真浏览器量，不靠肉眼。
 // 查的都是 rc7 现场出过、又反复回来的问题：浏览器自带的方框、框里套框、弹框半透明发糊、
-// 标题贴边、表头和内容错位、各页标题高低不一、手机上横向溢出。
+// 标题贴边、表头和内容错位、各页标题高低不一、手机上横向溢出、文件名被截断。
+// 先造长名字的数据：python3 quality/real-names-seed.py <存储根目录>
 // 用法：BASE_URL=http://127.0.0.1:18099 SMOKE_USER=… SMOKE_PASS=… node quality/ui-consistency.mjs
 import { chromium } from "playwright";
 
@@ -8,8 +9,9 @@ const base = process.env.BASE_URL || "http://127.0.0.1:18099";
 const enc = (rel) => "/browse/" + (rel ? rel.split("/").map(encodeURIComponent).join("/") + "/" : "");
 const LAYER = "DEMO-PROJ/DEMO-BATCH/正式版本";
 const VER = LAYER + "/DEMO-G-APP_V01.1Y_B44.02";
+const LONG_VER = "DEMO-NAMES/DEMO-BATCH/正式版本/DEMO-G-APP_V01.1Y_B44.09";
 const pages = {
-  版本库: enc(""), 项目: enc("DEMO-PROJ"), 批次: enc("DEMO-PROJ/DEMO-BATCH"), 发布页: enc(LAYER), 版本文件夹: enc(VER), 子目录: enc(VER + "/docs"),
+  版本库: enc(""), 项目: enc("DEMO-PROJ"), 批次: enc("DEMO-PROJ/DEMO-BATCH"), 发布页: enc(LAYER), 版本文件夹: enc(VER), 子目录: enc(VER + "/docs"), 长名字的版本: enc(LONG_VER),
   比对: "/diff", 共享区: "/share", 帮助: "/help", 空间管理: "/settings/space", 版本管理员: "/admin/users", 审计日志: "/admin/audit",
   JFrog路径: "/settings/jfrog", 开放范围: "/settings/access", 版本命名规则: "/settings/naming",
 };
@@ -68,6 +70,12 @@ const measure = () => {
       if (d > 2) bad.push("表头和内容错开 " + Math.round(d) + "px：" + name(t) + " 第 " + (i + 1) + " 列");
     });
   }
+  // 文件名、版本名、路径要换行显示全；说明文字可以截断。
+  for (const e of document.querySelectorAll("body *")) {
+    if (!e.firstChild || !seen(e) || e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).textOverflow !== "ellipsis") continue;
+    const t = e.textContent.trim();
+    if (/\.[A-Za-z0-9]{1,5}$|\/|_V\d|\w[-_]\w+[-_]\w/.test(t)) bad.push("名字被截断：" + name(e) + " " + t.slice(0, 40));
+  }
   const over = document.documentElement.scrollWidth - window.innerWidth;
   if (over > 0) bad.push("横向溢出 " + over + "px");
   return bad;
@@ -95,6 +103,7 @@ const dialogs = {
   封版: [enc(LAYER), ["#btn-seal"], ".modal"],
   修改密码: [enc(""), ["#user-chip", "#menu-password"], ".modal"],
   新增版本管理员: ["/admin/users", ["#btn-new-user"], ".sheet.is-open"],
+  "包内浏览（长名字）": [enc(LONG_VER), ['button:has-text("包内浏览")'], ".pkg-modal"],
   包内浏览: [enc(VER), ['button:has-text("包内浏览")'], ".pkg-modal"],
 };
 for (const [name, [path, clicks, sel]] of Object.entries(dialogs)) {

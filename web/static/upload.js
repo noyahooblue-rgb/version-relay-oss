@@ -233,7 +233,7 @@
     el.setAttribute("data-qid", String(it.id));
     el.innerHTML =
       '<span class="tile tile-sm" data-ft="other">' + ICON.file + "</span>" +
-      '<span class="nm"><span class="ellipsis">' + esc(it.relPath) + '</span><span class="cap-slot"></span></span>' +
+      '<span class="nm"><span class="fname">' + esc(it.relPath) + '</span><span class="cap-slot"></span></span>' +
       '<span class="acts"></span>' +
       '<span class="ds">' + esc(it.target) + " · " + C.fmtSize(it.file.size) + "</span>" +
       '<span class="bars"><span class="prog" data-tone="progress"><i></i></span>' +
@@ -360,7 +360,7 @@
     gel.innerHTML =
       '<div class="qgroup-head">' +
       '<span class="tile tile-sm" data-ft="folder">' + ICON.folder + "</span>" +
-      '<span class="nm"><span class="ellipsis">' + esc(name) + '</span><span class="cap-slot"></span></span>' +
+      '<span class="nm"><span class="fname">' + esc(name) + '</span><span class="cap-slot"></span></span>' +
       '<span class="acts"></span>' +
       '<span class="ds"></span>' +
       '<span class="bars"><span class="prog" data-tone="progress"><i></i></span>' +
@@ -1319,7 +1319,7 @@
       var pct = s.total_chunks ? Math.round(s.received / s.total_chunks * 100) : 0;
       html += '<div class="qitem unf-row" data-unf="' + esc(id) + '">' +
         '<span class="tile tile-sm" data-tone="' + (s.resumable ? "pending" : "danger") + '">' + ICON.pause + "</span>" +
-        '<span class="nm"><span class="ellipsis">' + esc(name) + "</span>" +
+        '<span class="nm"><span class="fname">' + esc(name) + "</span>" +
         capHTML(s.resumable ? "pending" : "danger", s.resumable ? "未传完" : "不能续传") + "</span>" +
         '<span class="acts">' +
         (s.resumable ? '<button type="button" class="btn btn-sm" data-unf-resume="' + esc(id) + '">' + ICON.retry + "续传</button>" : "") +

@@ -79,6 +79,8 @@ func run(args []string) int {
 		return cmdExportLegacy(args)
 	case "diff-fsck":
 		return cmdDiffFsck(args)
+	case "pkgcheck":
+		return cmdPkgCheck(args)
 	case "help", "-h", "--help":
 		usage()
 		return 0
@@ -121,6 +123,9 @@ func usage() {
                            旧版本清理：默认只预演清单；-confirm 且人工确认后移入回收区（§8.6）
   export-legacy [-config <路径>]   把比对数据库 vr.db 导出为旧版 diff/state.json（回退前用，需先停服务）
   diff-fsck [-config <路径>]       只读检查比对数据库与快照/报告文件是否一致
+  pkgcheck [-config <路径>] [-last N] [-all]
+                           包内浏览体检：只读检查最近 N 个包（默认 20）列得全不全、取不取得出，
+                           只输出数量和原因，不输出包名和文件名
 `, Version)
 }
 

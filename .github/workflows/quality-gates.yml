@@ -110,7 +110,15 @@ jobs:
         if: always()
         env:
           SMOKE_USER: smokeadmin
-        run: BASE_URL="$BASE" node quality/ui-consistency.mjs
+        run: |
+          python3 quality/real-names-seed.py /tmp/vr-root
+          BASE_URL="$BASE" node quality/ui-consistency.mjs
+      # 名字像真包时，包内浏览列得全、点得开（docs/真实使用清单.md）
+      - name: Package names
+        if: always()
+        env:
+          SMOKE_USER: smokeadmin
+        run: BASE_URL="$BASE" node quality/pkgview-names.mjs
       # 发布条每个阶段的标题、按钮、四步要说同一件事（docs/design-system.md §4）
       - name: Publish strip
         if: always()

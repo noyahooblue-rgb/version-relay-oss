@@ -124,7 +124,7 @@
 #jfrog-lasttask { margin-top: var(--sp-4); }
 #jfrog-strip:not(:empty) { margin-bottom: var(--sp-3); }
 .path { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 6px 6px 10px; border-radius: 10px; background: var(--bg-card-sub); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
-.path .mono { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path .mono { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .path .lbl { font-size: var(--fs-12); color: var(--text-2); flex: none; }
 .inline-block { padding: 10px 12px; border-radius: 12px; font-size: var(--fs-13); background: color-mix(in srgb, var(--c-danger) 7%, var(--bg-card)); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .inline-block p { line-height: 1.5; }
@@ -211,7 +211,7 @@
 .vf-card .vf-files li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .vf-card .vf-files .tile { width: 24px; height: 24px; border-radius: 7px; }
 .vf-card .vf-files .tile .i { width: 15px; height: 15px; }
-.vf-card .vf-files .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-card .vf-files .nm { min-width: 0; overflow-wrap: anywhere; }
 .vf-card .vf-files .sz { margin-left: auto; flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ---------- 0.8.3 收尾批 #4：上传中的版本文件夹卡——上传 / 核对两条进度（原型 publish cardBody .stage） ---------- */
