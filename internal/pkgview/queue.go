@@ -274,14 +274,23 @@ func (q *queue) promote(t *ticket, key string) {
 	}
 }
 
-// shouldGiveWay reports whether someone else is waiting for a normal
-// slot that t holds.
+// shouldGiveWay reports whether a normal slot that t holds would let in
+// somebody who is waiting. That includes the same person: with one slot
+// each, a click on a small package must not wait for the whole index of
+// the big one opened before it.
 func (q *queue) shouldGiveWay(t *ticket) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	l := &q.lanes[laneNormal]
 	for _, w := range l.waiting {
-		if !w.t.bg && (t.bg || w.t.key != t.key) && l.byKey[w.t.key] == 0 {
+		if w.t.bg {
+			continue
+		}
+		held := l.byKey[w.t.key]
+		if !t.bg && w.t.key == t.key {
+			held -= t.holding[laneNormal]
+		}
+		if held == 0 {
 			return true
 		}
 	}

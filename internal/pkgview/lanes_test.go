@@ -777,3 +777,33 @@ func TestBigFileUsesBigLane(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Second review of PR 56: with one slot per person, an index build must
+// also give way to the same person opening another package.
+func TestOwnIndexGivesWayToOwnPreview(t *testing.T) {
+	f := newFixture(t, Options{MaxNested: 100 * mib, QueueWait: 500 * time.Millisecond, ProcessTimeout: 2 * time.Second, ShouldYield: func() bool { return true }})
+	f.limits.MaxInMemArchiveBytes = 64 * mib
+	in := map[string][]byte{}
+	for i := range 12 {
+		in[fmt.Sprintf("n%d.jar", i)] = makeTestZip(t, map[string][]byte{"x.bin": noise(5*mib, int64(i))})
+	}
+	big := f.write(t, "big.zip", in)
+	small := f.write(t, "s.zip", map[string][]byte{"in.jar": makeTestZip(t, map[string][]byte{"a.txt": []byte("a")})})
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.GetOrBuild(context.Background(), who("me"), "big.zip", big, false)
+		done <- err
+	}()
+	waitFor(t, "building", func() bool {
+		f.queue.mu.Lock()
+		defer f.queue.mu.Unlock()
+		return f.queue.lanes[laneNormal].running == 1
+	})
+	st := time.Now()
+	_, _, err := f.PreviewEntry(context.Background(), Request{Client: who("me"), DiskPath: small, Inner: "in.jar!/a.txt"})
+	t.Logf("自己的小文件 %v %v", time.Since(st), err)
+	if err != nil {
+		t.Error(err)
+	}
+	t.Log("建目录", <-done, time.Since(st))
+}
