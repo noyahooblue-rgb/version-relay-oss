@@ -14,7 +14,7 @@
 .br-chain-ver { color: var(--text-1); overflow-wrap: anywhere; }
 .br-chain-ver:hover { color: var(--ink-primary); }
 .br-chain-files { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-13); }
-.br-chain-file { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-chain-file { color: var(--text-2); overflow-wrap: anywhere; }
 .br-chain-file:hover { color: var(--ink-primary); }
 
 /* ---------- unified browse workspace card ---------- */

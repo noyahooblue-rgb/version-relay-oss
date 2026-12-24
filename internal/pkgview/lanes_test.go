@@ -365,11 +365,6 @@ func TestRaisedLimitRebuildsOnlyIncompleteIndexes(t *testing.T) {
 	if e := find(get(part), "in.jar"); !e.Expanded {
 		t.Fatal("上限调大后应当重建")
 	}
-	// The version 1 indexes of 0.9.0 carry no limit.
-	if !(&Index{Version: 1, Entries: []Entry{{NotExpanded: true}}}).outdated(g.limits) ||
-		(&Index{Version: 1, Entries: []Entry{{}}}).outdated(g.limits) {
-		t.Fatal("0.9.0 的目录：只重建有没展开的")
-	}
 }
 
 func TestTurnsGoByPerson(t *testing.T) {

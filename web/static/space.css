@@ -158,7 +158,7 @@
 .sp-trow:hover { background: var(--bg-hover); }
 .sp-name-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .sp-name-text { display: flex; flex-direction: column; min-width: 0; }
-.sp-name-main { font-weight: var(--fw-medium); color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-name-main { font-weight: var(--fw-medium); color: var(--text-1); overflow-wrap: anywhere; }
 .sp-name-sub { font-size: var(--fs-12); color: var(--text-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sp-sub-mobile { display: none; font-variant-numeric: tabular-nums; }
 .sp-ficon {

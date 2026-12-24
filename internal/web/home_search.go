@@ -630,93 +630,88 @@ func compareVersionOrder(a, b SearchIndexEntry) int {
 	return 0
 }
 
-// SearchVersions executes fast substring search over version names, file names,
-// and indexed class names. Unrecognized versions ARE searchable (N9-11 ③).
+// SearchVersions searches version names, file names and class names. Each
+// kind has its own limit, so many matching versions do not push out the
+// files and classes. Unrecognized versions ARE searchable (N9-11 ③).
 func (s *Server) SearchVersions(q string, limit int) ([]SearchHit, time.Duration) {
 	start := time.Now()
+	hits, _ := s.searchVersions(q, limit)
+	return hits, time.Since(start)
+}
+
+// searchVersions also says of which kinds there is more than it returns.
+func (s *Server) searchVersions(q string, limit int) (hits []SearchHit, more map[string]bool) {
+	more = map[string]bool{}
 	q = strings.TrimSpace(strings.ToLower(q))
 	if q == "" {
-		return nil, 0
+		return nil, more
 	}
 	if limit <= 0 {
 		limit = 50
 	}
+	const kinds = 3
+	count := map[string]int{}
+	add := func(e *SearchIndexEntry, kind, match, suffix string) bool {
+		if count[kind] >= limit {
+			more[kind] = true
+			return false
+		}
+		count[kind]++
+		h := SearchHit{
+			Kind:         kind,
+			Match:        match,
+			VersionName:  e.VersionName,
+			VersionRel:   e.VersionRel,
+			Permalink:    "/p/" + e.VersionRel + suffix,
+			Unrecognized: e.Unrecognized,
+		}
+		if kind == "file" {
+			h.DownloadURL = "/dl/" + e.VersionRel + suffix
+		}
+		if !e.Unrecognized && e.ChainKey != "" {
+			h.LatestURL = "/latest/" + url.PathEscape(e.ChainKey)
+		}
+		hits = append(hits, h)
+		return true
+	}
 	entries := s.searchEntries()
-	var hits []SearchHit
 	for i := range entries {
 		e := &entries[i]
-		latestURL := ""
-		if !e.Unrecognized && e.ChainKey != "" {
-			latestURL = "/latest/" + url.PathEscape(e.ChainKey)
+		if len(more) == kinds {
+			break
 		}
-		if strings.Contains(e.nameLower, q) {
-			hits = append(hits, SearchHit{
-				Kind:         "version",
-				Match:        e.VersionName,
-				VersionName:  e.VersionName,
-				VersionRel:   e.VersionRel,
-				Permalink:    "/p/" + e.VersionRel,
-				LatestURL:    latestURL,
-				Unrecognized: e.Unrecognized,
-			})
-			if len(hits) >= limit {
-				break
-			}
+		if !more["version"] && strings.Contains(e.nameLower, q) {
+			add(e, "version", e.VersionName, "")
 		}
-		for j, fl := range e.filesLower {
-			if strings.Contains(fl, q) {
-				f := e.Files[j]
-				hits = append(hits, SearchHit{
-					Kind:         "file",
-					Match:        f,
-					VersionName:  e.VersionName,
-					VersionRel:   e.VersionRel,
-					Permalink:    "/p/" + e.VersionRel + "/" + f,
-					DownloadURL:  "/dl/" + e.VersionRel + "/" + f,
-					LatestURL:    latestURL,
-					Unrecognized: e.Unrecognized,
-				})
-				if len(hits) >= limit {
+		if !more["file"] {
+			for j, fl := range e.filesLower {
+				if strings.Contains(fl, q) && !add(e, "file", e.Files[j], "/"+e.Files[j]) {
 					break
 				}
 			}
 		}
-		if len(hits) >= limit {
-			break
-		}
-		for j, cl := range e.classesLower {
-			if strings.Contains(cl, q) {
-				c := e.Classes[j]
-				hits = append(hits, SearchHit{
-					Kind:         "class",
-					Match:        c,
-					VersionName:  e.VersionName,
-					VersionRel:   e.VersionRel,
-					Permalink:    "/p/" + e.VersionRel + "!/" + c,
-					LatestURL:    latestURL,
-					Unrecognized: e.Unrecognized,
-				})
-				if len(hits) >= limit {
+		if !more["class"] {
+			for j, cl := range e.classesLower {
+				if strings.Contains(cl, q) && !add(e, "class", e.Classes[j], "!/"+e.Classes[j]) {
 					break
 				}
 			}
-		}
-		if len(hits) >= limit {
-			break
 		}
 	}
-	return hits, time.Since(start)
+	return hits, more
 }
 
 // handleAPISearch handles GET /api/search?q=... (permPublic).
 func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	hits, elapsed := s.SearchVersions(q, 50)
+	start := time.Now()
+	hits, more := s.searchVersions(q, 50)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"query":      q,
 		"total":      len(hits),
-		"elapsed_ms": elapsed.Milliseconds(),
+		"more":       more,
+		"elapsed_ms": time.Since(start).Milliseconds(),
 		"results":    hits,
 		"indexing":   !s.searchIdx().ready.Load(), // rc5 §6.1: startup build still running
 	})

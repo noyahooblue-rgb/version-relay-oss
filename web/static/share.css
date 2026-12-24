@@ -41,7 +41,7 @@
 .sh-job[data-state="fail"] .sh-job-icon, .sh-job[data-state="fail"] .sh-job-note { color: var(--ink-danger); }
 .sh-job[data-state="skip"] .sh-job-icon { color: var(--ink-pending); }
 .sh-job[data-state="wait"] { color: var(--text-2); }
-.sh-job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-job-name { min-width: 0; overflow-wrap: anywhere; }
 .sh-job-note { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sh-job-bar { position: absolute; left: 30px; right: 0; bottom: 2px; height: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--c-progress) 16%, transparent); overflow: hidden; }
 .sh-job-bar > span { display: block; height: 100%; background: var(--c-progress); transition: width var(--dur-s) linear; }
@@ -69,7 +69,7 @@
 .sh-ftext { display: flex; flex-direction: column; min-width: 0; }
 .sh-sub-size { margin-right: 10px; color: var(--text-1); }
 .sh-sub { display: none; font-size: var(--fs-12); color: var(--text-2); font-variant-numeric: tabular-nums; }
-.sh-fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
+.sh-fname { overflow-wrap: anywhere; font-weight: var(--fw-medium); }
 .sh-ficon {
   --_c: var(--file-other); flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
   color: var(--_c); background: color-mix(in srgb, var(--_c) 12%, transparent);

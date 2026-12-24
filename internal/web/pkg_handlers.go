@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -143,7 +144,7 @@ func (s *Server) handlePkgStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
 		return
 	}
-	if inner := strings.TrimSpace(r.URL.Query().Get("inner")); inner != "" {
+	if inner := r.URL.Query().Get("inner"); inner != "" {
 		writeJSON(w, http.StatusOK, s.pkgIdx.EntryStatus(rel, inner))
 		return
 	}
@@ -151,14 +152,18 @@ func (s *Server) handlePkgStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// handlePkgTree serves GET /api/pkg/tree?path=<rel>&dir=<innerDir>.
+// pkgTreeRows: a folder can hold tens of thousands of files, too many for
+// one answer and for the page.
+const pkgTreeRows = 2000
+
+// handlePkgTree serves GET /api/pkg/tree?path=<rel>&dir=<innerDir>[&offset=N].
 func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimSpace(r.URL.Query().Get("path"))
-	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	dir := r.URL.Query().Get("dir") // names may begin or end with a space
 	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgBrowse, rel, false); !ok {
 		return
 	}
-	if strings.Contains(dir, "..") || strings.ContainsRune(dir, 0) {
+	if slices.Contains(strings.Split(dir, "/"), "..") || strings.ContainsRune(dir, 0) {
 		writeJSONError(w, http.StatusBadRequest, "包内路径不合法")
 		return
 	}
@@ -179,6 +184,10 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	children := pkgview.ListDir(idx, dir)
+	total := len(children)
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	offset = min(max(offset, 0), total)
+	children = children[offset:min(offset+pkgTreeRows, total)]
 	type treeItem struct {
 		pkgview.Entry
 		PreviewKind string `json:"preview_kind"`
@@ -204,13 +213,16 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 		"sealed":       sealed,
 		"total_files":  idx.TotalFiles,
 		"truncated":    idx.Truncated,
-		"warnings":     idx.Warnings,
+		"warnings":     idx.Missing(dir),
+		"total":        total, // of this folder; entries holds pkgTreeRows of them from offset on
 		"entries":      items,
 		"can_download": s.accessPolicy.FeatureEnabled(access.FeaturePkgDownload),
 		"can_preview":  s.accessPolicy.FeatureEnabled(access.FeaturePkgPreview),
 		"can_search":   s.accessPolicy.FeatureEnabled(access.FeaturePkgSearch),
 	})
 }
+
+const pkgSearchRows = 200
 
 // handlePkgSearch serves GET /api/pkg/search?path=<rel>&q=<query>.
 func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +249,11 @@ func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
 		s.writePkgErr(w, err, false)
 		return
 	}
-	rawHits := pkgview.Search(idx, q, 200)
+	rawHits := pkgview.Search(idx, q, pkgSearchRows+1)
+	more := len(rawHits) > pkgSearchRows
+	if more {
+		rawHits = rawHits[:pkgSearchRows]
+	}
 	type hitItem struct {
 		pkgview.SearchHit
 		DownloadURL string `json:"download_url,omitempty"`
@@ -253,17 +269,20 @@ func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
 		hits = append(hits, hi)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"path":  rel,
-		"q":     q,
-		"total": len(hits),
-		"hits":  hits,
+		"path":     rel,
+		"q":        q,
+		"total":    len(hits),
+		"more":     more, // the page says that the list is not complete
+		"lib_jars": idx.LibJars(),
+		"warnings": idx.Missing(""),
+		"hits":     hits,
 	})
 }
 
 // handlePkgPreview serves GET /api/pkg/preview?path=<rel>&inner=<innerPath>.
 func (s *Server) handlePkgPreview(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimSpace(r.URL.Query().Get("path"))
-	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	inner := r.URL.Query().Get("inner")
 	if _, ok := s.guardFeatureRead(w, r, access.FeaturePkgPreview, rel+"!/"+inner, false); !ok {
 		return
 	}
@@ -306,7 +325,7 @@ func (s *Server) handlePkgPreview(w http.ResponseWriter, r *http.Request) {
 // handlePkgFile serves GET /api/pkg/file?path=<rel>&inner=<innerPath>[&inline=1].
 func (s *Server) handlePkgFile(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimSpace(r.URL.Query().Get("path"))
-	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	inner := r.URL.Query().Get("inner")
 	inline := r.URL.Query().Get("inline") == "1"
 	s.servePkgEntry(w, r, rel, inner, inline)
 }
@@ -314,7 +333,7 @@ func (s *Server) handlePkgFile(w http.ResponseWriter, r *http.Request) {
 // handlePkgPermalink serves GET /pkg/{rest...}?inner=<innerPath> (permalink download).
 func (s *Server) handlePkgPermalink(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimSpace(r.PathValue("rest"))
-	inner := strings.TrimSpace(r.URL.Query().Get("inner"))
+	inner := r.URL.Query().Get("inner")
 	inline := r.URL.Query().Get("inline") == "1"
 	s.servePkgEntry(w, r, rel, inner, inline)
 }

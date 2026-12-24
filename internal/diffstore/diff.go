@@ -115,6 +115,7 @@ func (s *Store) Compare(oldID, newID, kind string) (*Report, error) {
 
 // compareSnapshots builds the report without saving it.
 func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Report {
+	oldSnap, newSnap = alignLegacyNames(oldSnap, newSnap)
 
 	oldMap := make(map[string]FileRecord, len(oldSnap.Files))
 	for _, f := range oldSnap.Files {
@@ -151,7 +152,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 			}
 			if nf.IsText && nf.HasBlob {
 				if raw, err := s.ReadBlob(nf.SHA256); err == nil {
-					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", string(decodeTextForDiff(raw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff("", decodeTextForDiff(raw))
 				}
 			} else if nf.IsOwnClass && s.decompiler != nil {
 				nfCopy := nf
@@ -174,7 +175,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 				oldRaw, err1 := s.ReadBlob(of.SHA256)
 				newRaw, err2 := s.ReadBlob(nf.SHA256)
 				if err1 == nil && err2 == nil {
-					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(oldRaw)), string(decodeTextForDiff(newRaw)))
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(decodeTextForDiff(oldRaw), decodeTextForDiff(newRaw))
 				}
 			} else if (nf.IsOwnClass || of.IsOwnClass) && s.decompiler != nil {
 				ofCopy, nfCopy := of, nf
@@ -200,7 +201,7 @@ func (s *Store) compareSnapshots(oldSnap, newSnap *Snapshot, kind string) *Repor
 			}
 			if of.IsText && of.HasBlob {
 				if raw, err := s.ReadBlob(of.SHA256); err == nil {
-					fd.LineDiff, fd.LineDiffNote = computeLineDiff(string(decodeTextForDiff(raw)), "")
+					fd.LineDiff, fd.LineDiffNote = computeLineDiff(decodeTextForDiff(raw), "")
 				}
 			} else if of.IsOwnClass && s.decompiler != nil {
 				ofCopy := of

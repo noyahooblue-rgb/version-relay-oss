@@ -22,12 +22,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
-
-	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"version-relay/internal/atomicfile"
 	"version-relay/internal/fsopen"
+	"version-relay/internal/textenc"
 )
 
 const (
@@ -37,11 +35,18 @@ const (
 
 	// DefaultMaxDepth is the default maximum nested archive depth (N9-04).
 	DefaultMaxDepth = 5
-	// DefaultMaxFiles caps indexed entries per package to prevent zip-flooding.
+	// DefaultMaxFiles caps the entries listed from nested archives, all
+	// together. An archive that would go over it stays closed as a whole.
 	DefaultMaxFiles = 50000
-	// DefaultMaxTotalUncompressed caps cumulative declared uncompressed bytes (4 GiB).
-	// Every nesting level counts again, so a 384 MB archive two levels
-	// down already adds more than twice its size.
+	// DefaultMaxRootFiles caps the entries of the package itself.
+	DefaultMaxRootFiles = 200000
+	// maxPathLevels: every level of a name becomes a row of its own, so a
+	// tiny package with very deep names could fill the memory.
+	maxPathLevels = 200
+	// DefaultMaxTotalUncompressed caps the declared content of the nested
+	// archives that are opened (4 GiB). Every nesting level counts again,
+	// so a 384 MB archive two levels down already adds more than twice
+	// its size.
 	DefaultMaxTotalUncompressed uint64 = 4 << 30
 	// DefaultMaxCompressionRatio flags zip bombs above 100:1 (when size >= RatioCheckMinBytes).
 	DefaultMaxCompressionRatio uint64 = 200
@@ -76,6 +81,7 @@ var (
 type Limits struct {
 	MaxDepth             int
 	MaxFiles             int
+	MaxRootFiles         int
 	MaxTotalUncompressed uint64
 	MaxCompressionRatio  uint64
 	RatioCheckMinBytes   uint64
@@ -88,6 +94,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		MaxDepth:             DefaultMaxDepth,
 		MaxFiles:             DefaultMaxFiles,
+		MaxRootFiles:         DefaultMaxRootFiles,
 		MaxTotalUncompressed: DefaultMaxTotalUncompressed,
 		MaxCompressionRatio:  DefaultMaxCompressionRatio,
 		RatioCheckMinBytes:   DefaultRatioCheckMinBytes,
@@ -107,6 +114,7 @@ type Entry struct {
 	NotExpanded       bool   `json:"not_expanded,omitempty"`
 	NotExpandedReason string `json:"not_expanded_reason,omitempty"`
 	Blocked           bool   `json:"blocked,omitempty"`
+	InLib             bool   `json:"in_lib,omitempty"` // a dependency jar: listed, never opened
 	Depth             int    `json:"depth"`
 	Size              uint64 `json:"size"`
 	CompressedSize    uint64 `json:"compressed_size,omitempty"`
@@ -115,31 +123,40 @@ type Entry struct {
 
 // Index is the persisted or temporary directory index of a single archive file.
 type Index struct {
-	Version    int      `json:"version"`
-	RelPath    string   `json:"rel_path"`
-	FileSize   int64    `json:"file_size"`
-	ModTime    int64    `json:"mod_time"`
-	Sealed     bool     `json:"sealed"`
-	BuiltAt    int64    `json:"built_at"`
-	Truncated  bool     `json:"truncated,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
-	TotalFiles int      `json:"total_files"`
-	Entries    []Entry  `json:"entries"`
+	Version   int      `json:"version"`
+	RelPath   string   `json:"rel_path"`
+	FileSize  int64    `json:"file_size"`
+	ModTime   int64    `json:"mod_time"`
+	Sealed    bool     `json:"sealed"`
+	BuiltAt   int64    `json:"built_at"`
+	Truncated bool     `json:"truncated,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
+	// Notes says what is missing from one listing, by the path of the
+	// archive it belongs to ("" = the package itself).
+	Notes      map[string][]string `json:"notes,omitempty"`
+	TotalFiles int                 `json:"total_files"`
+	Entries    []Entry             `json:"entries"`
 	// MaxNested is the preview limit the index was built with (Version 2).
 	MaxNested uint64 `json:"max_nested,omitempty"`
+	// Names counts names that were not UTF-8 (Version 3).
+	Names textenc.NameStats `json:"names,omitzero"`
 	// retryAt is set when something was left out for a passing reason:
 	// the index is not stored and is built again after this time.
 	retryAt time.Time
 }
 
-// indexVersion 2 records the limit the index was built with.
-const indexVersion = 2
+// indexVersion 2 records the limit the index was built with. Before
+// version 3 names could be garbled and folders incomplete.
+const indexVersion = 3
 
-// outdated reports whether an index left something closed under limits
-// other than today's. Everything else stays valid, so changing the limit
-// does not rebuild every package.
+// outdated reports whether an index must be built again: it was made by
+// an older version, or left something closed under another limit. The
+// rest stays valid, so changing the limit does not rebuild every package.
 func (idx *Index) outdated(lim Limits) bool {
-	if idx.Version >= indexVersion && idx.MaxNested == lim.MaxNested {
+	if idx.Version < indexVersion {
+		return true
+	}
+	if idx.MaxNested == lim.MaxNested {
 		return false
 	}
 	for i := range idx.Entries {
@@ -165,7 +182,7 @@ type BuildStatus struct {
 type PreviewResult struct {
 	Kind         string `json:"kind"` // "text" | "pdf" | "image" | "unsupported"
 	Language     string `json:"language,omitempty"`
-	Encoding     string `json:"encoding,omitempty"` // "UTF-8" | "GBK"
+	Encoding     string `json:"encoding,omitempty"` // "UTF-8" | "GBK" | "UTF-16"
 	MIMEType     string `json:"mime_type,omitempty"`
 	Previewable  bool   `json:"previewable"`
 	Truncated    bool   `json:"truncated,omitempty"`
@@ -294,8 +311,13 @@ func (m *Manager) Explain(err error) string {
 		return fmt.Sprintf("内层包解开后超过预览上限（%d MB），可以下载整包", m.limits.MaxNested>>20)
 	case errors.Is(err, ErrTempSpace):
 		return "服务器上预览用的临时空间不够，请稍后再试，也可以下载整包"
-	default:
+	case errors.Is(err, ErrNotArchive):
+		return ErrNotArchive.Error()
+	case errors.Is(err, ErrInvalidInner), errors.Is(err, ErrEntryNotFound), errors.Is(err, ErrDepthExceeded),
+		errors.Is(err, ErrUnsafeArchive), errors.Is(err, ErrTooManyWaiting), errors.Is(err, ErrSuperseded):
 		return err.Error()
+	default:
+		return "读取压缩包失败" // system errors carry paths
 	}
 }
 
@@ -577,10 +599,18 @@ type indexBuilder struct {
 	dirSeen         map[string]bool
 	warnings        []string
 	warnSeen        map[string]bool
+	notes           map[string][]string
+	names           textenc.NameStats
 	totalFiles      int
+	nestedFiles     int
 	archivesScanned int
 	totalUncomp     uint64
 	truncated       bool
+}
+
+func (b *indexBuilder) note(prefix, msg string) {
+	b.notes[prefix] = append(b.notes[prefix], msg)
+	b.addWarn(msg)
 }
 
 func (b *indexBuilder) addWarn(msg string) {
@@ -629,60 +659,71 @@ func (b *indexBuilder) ensureDirs(prefix, innerDir string, depth int) {
 	}
 }
 
-func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth int) error {
-	zr, err := zip.NewReader(ra, size)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotArchive, err)
-	}
+// nestedFile is an archive found inside another one.
+type nestedFile struct {
+	at int // its place in entries
+	f  *zip.File
+}
+
+// walk lists one archive completely before it opens any archive inside
+// it, so that nothing inside can take the place of what lies next to it.
+func (b *indexBuilder) walk(zr *zip.Reader, ra io.ReaderAt, prefix string, depth int) error {
 	b.archivesScanned++
 	b.mgr.maybeYield(&b.mgr.indexYields)
+	nested, err := b.list(zr, prefix, depth)
+	if err != nil {
+		return err
+	}
+	for _, n := range nested {
+		if err := b.expand(n, ra, depth); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedFile, error) {
+	names, st := textenc.ZipNames(zr.File)
+	b.names.GBK += st.GBK
+	b.names.Bad += st.Bad
+	var nested []nestedFile
+	illegal, left := 0, 0
 	for i, f := range zr.File {
 		if i&63 == 0 {
 			b.mgr.maybeYield(&b.mgr.indexYields)
 			b.mgr.updateProgress(b.relPath, b.totalFiles, b.archivesScanned)
 			if err := b.op.check(); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		if b.totalFiles >= b.limits.MaxFiles {
-			b.truncated = true
-			b.addWarn(fmt.Sprintf("这里没展开：条目数超过上限（%d），其余条目已省略", b.limits.MaxFiles))
-			return nil
+		if prefix == "" && i >= b.limits.MaxRootFiles {
+			left = len(zr.File) - i
+			break
 		}
-
-		cleanName, ok := sanitizeZipEntryName(f.Name)
+		cleanName, ok := sanitizeZipEntryName(names[i])
 		if !ok {
-			b.addWarn("已忽略含非法越界路径的条目")
+			illegal++
 			continue
 		}
 		if cleanName == "" {
 			continue
 		}
 
-		isDir := f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/")
 		fullPath := cleanName
 		if prefix != "" {
 			fullPath = prefix + ArchiveSep + cleanName
 		}
-
 		dirPart := path.Dir(cleanName)
 		if dirPart == "." {
 			dirPart = ""
 		}
-		if dirPart != "" {
-			b.ensureDirs(prefix, dirPart, depth)
-		}
 		parent := prefix
 		if dirPart != "" {
-			if prefix != "" {
-				parent = prefix + ArchiveSep + dirPart
-			} else {
-				parent = dirPart
-			}
+			b.ensureDirs(prefix, dirPart, depth)
+			parent = strings.TrimSuffix(fullPath, "/"+path.Base(cleanName))
 		}
 
-		if isDir {
+		if textenc.IsDir(f, names[i]) {
 			if !b.dirSeen[fullPath] {
 				b.dirSeen[fullPath] = true
 				b.entries = append(b.entries, Entry{
@@ -702,68 +743,96 @@ func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth 
 			Path:           fullPath,
 			Parent:         parent,
 			Name:           path.Base(cleanName),
-			IsDir:          false,
 			Depth:          depth,
 			Size:           f.UncompressedSize64,
 			CompressedSize: f.CompressedSize64,
 			ModTime:        f.Modified.Unix(),
 		}
-
-		// Bomb / ratio check BEFORE any decompression.
-		if reason := checkEntrySafety(f.CompressedSize64, f.UncompressedSize64, b.totalUncomp, b.limits); reason != "" {
+		if reason := checkEntrySafety(f.CompressedSize64, f.UncompressedSize64, b.limits); reason != "" {
 			entry.Blocked = true
-			entry.NotExpanded = true
-			entry.NotExpandedReason = reason
-			b.addWarn(reason)
-			b.entries = append(b.entries, entry)
-			continue
+			b.close(&entry, reason)
+		} else if isLibJar(cleanName) {
+			entry.IsArchive, entry.InLib = true, true
+		} else if IsArchiveCandidate(entry.Name) {
+			nested = append(nested, nestedFile{at: len(b.entries), f: f})
 		}
-		b.totalUncomp += f.UncompressedSize64
-
-		// Check if nested archive.
-		if IsArchiveCandidate(entry.Name) {
-			if depth >= b.limits.MaxDepth {
-				entry.IsArchive = true
-				entry.NotExpanded = true
-				entry.NotExpandedReason = fmt.Sprintf("这里没展开：超过最大嵌套层数上限（%d 层）", b.limits.MaxDepth)
-				b.entries = append(b.entries, entry)
-				continue
-			}
-
-			child, err := b.op.open(ra, f, fullPath)
-			var skip *skipError
-			if errors.As(err, &skip) {
-				entry.IsArchive = true
-				entry.NotExpanded = true
-				entry.NotExpandedReason = skip.reason
-				b.tempSkip = b.tempSkip || skip.temp
-				b.addWarn(skip.reason)
-				b.entries = append(b.entries, entry)
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			// Probe whether child is actually a valid zip (e.g. non-zip .exe is treated as normal file).
-			if _, probeErr := zip.NewReader(child, child.size); probeErr == nil {
-				entry.IsArchive = true
-				entry.Expanded = true
-				b.entries = append(b.entries, entry)
-				if err := b.walkZip(child, child.size, fullPath, depth+1); err != nil {
-					return err
-				}
-				b.op.pop()
-				if err := b.op.giveWay(); err != nil {
-					return err
-				}
-				continue
-			}
-			b.op.pop()
-		}
-
 		b.entries = append(b.entries, entry)
 	}
-	return nil
+	if illegal > 0 {
+		b.note(prefix, fmt.Sprintf("有 %d 个条目的路径不合法（绝对路径、含“..”或目录层数太多），没有列出", illegal))
+	}
+	if left > 0 {
+		b.truncated = true
+		b.note(prefix, fmt.Sprintf("这个包的条目太多，只列出前 %d 个，还有 %d 个没有列出，请下载整包查看", b.limits.MaxRootFiles, left))
+	}
+	return nested, nil
+}
+
+// close marks an entry whose content is not shown, with the reason.
+func (b *indexBuilder) close(e *Entry, reason string) {
+	e.NotExpanded = true
+	e.NotExpandedReason = reason
+	b.addWarn(reason)
+}
+
+// expand opens one nested archive and lists it, or notes on its row why
+// it stays closed.
+func (b *indexBuilder) expand(n nestedFile, parent io.ReaderAt, depth int) error {
+	e := b.entries[n.at]
+	defer func() { b.entries[n.at] = e }()
+	stay := func(reason string) error {
+		e.IsArchive = true
+		b.close(&e, reason)
+		return nil
+	}
+	if depth >= b.limits.MaxDepth {
+		return stay(fmt.Sprintf("这里没展开：超过最大嵌套层数上限（%d 层）", b.limits.MaxDepth))
+	}
+	if b.totalUncomp+e.Size > b.limits.MaxTotalUncompressed {
+		return stay("这里没展开：这个包里的内层包加起来太大，可以单独下载这一个")
+	}
+	child, err := b.op.open(parent, n.f, e.Path)
+	var skip *skipError
+	if errors.As(err, &skip) {
+		b.tempSkip = b.tempSkip || skip.temp
+		return stay(skip.reason)
+	}
+	if err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(child, child.size)
+	if err != nil {
+		b.op.pop() // an ordinary file with the extension of an archive
+		return nil
+	}
+	b.totalUncomp += e.Size
+	if b.nestedFiles+len(zr.File) > b.limits.MaxFiles {
+		b.op.pop()
+		return stay(fmt.Sprintf("这里没展开：里面有 %d 个条目，超过了一个包最多展开的数量（%d），可以单独下载", len(zr.File), b.limits.MaxFiles))
+	}
+	b.nestedFiles += len(zr.File)
+	e.IsArchive, e.Expanded = true, true
+	if err := b.walk(zr, child, e.Path, depth+1); err != nil {
+		return err
+	}
+	b.op.pop()
+	return b.op.giveWay()
+}
+
+// isLibJar: dependency jars are listed and can be downloaded, but not
+// opened. A service has hundreds of them, and their classes used to push
+// the jars themselves out of the listing.
+func isLibJar(name string) bool {
+	segs := strings.Split(strings.ToLower(name), "/")
+	if !strings.HasSuffix(segs[len(segs)-1], ".jar") {
+		return false
+	}
+	for _, s := range segs[:len(segs)-1] {
+		if s == "lib" || s == "libs" || s == "lib-provided" {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath string, fi os.FileInfo, sealed bool) (*Index, error) {
@@ -795,8 +864,16 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 		limits:   m.limits,
 		dirSeen:  make(map[string]bool),
 		warnSeen: make(map[string]bool),
+		notes:    make(map[string][]string),
 	}
-	if err := b.walkZip(f, fi.Size(), "", 1); err != nil {
+	zr, err := zip.NewReader(f, fi.Size())
+	if errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, ErrNotArchive
+	}
+	if err != nil {
+		return nil, err // the disk, not the file
+	}
+	if err := b.walk(zr, f, "", 1); err != nil {
 		return nil, err
 	}
 
@@ -822,6 +899,8 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 		BuiltAt:    time.Now().Unix(),
 		Truncated:  b.truncated,
 		Warnings:   b.warnings,
+		Notes:      b.notes,
+		Names:      b.names,
 		TotalFiles: b.totalFiles,
 		Entries:    b.entries,
 	}
@@ -831,10 +910,29 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 	return idx, nil
 }
 
+// LibJars counts the dependency jars, whose classes the index leaves out.
+func (idx *Index) LibJars() int {
+	n := 0
+	for i := range idx.Entries {
+		if idx.Entries[i].InLib {
+			n++
+		}
+	}
+	return n
+}
+
+// Missing says what a listing or search of dir leaves out. A package cut
+// at the limit may lack entries in any folder.
+func (idx *Index) Missing(dir string) []string {
+	if dir != "" && idx.Truncated {
+		return append(idx.Notes[""][:len(idx.Notes[""]):len(idx.Notes[""])], idx.Notes[dir]...)
+	}
+	return idx.Notes[dir]
+}
+
 // ListDir returns direct children of dirPath ("" for root of archive) in idx.
 func ListDir(idx *Index, dirPath string) []Entry {
-	dirPath = strings.Trim(strings.TrimSpace(dirPath), "/")
-	dirPath = strings.TrimSuffix(dirPath, ArchiveSep)
+	dirPath = strings.Trim(strings.TrimSuffix(dirPath, ArchiveSep), "/")
 	var out []Entry
 	for _, e := range idx.Entries {
 		if e.Parent == dirPath {
@@ -1130,20 +1228,30 @@ type PreviewClass struct {
 // Explicitly excludes docx/xlsx and class decompilation.
 func ClassifyPreview(name string) PreviewClass {
 	ext := strings.ToLower(path.Ext(name))
+	if ext == "" || ext == strings.ToLower(name) {
+		// Well-known text files without an extension.
+		switch strings.ToUpper(name) {
+		case "LICENSE", "NOTICE", "README", "CHANGELOG", "VERSION", "INDEX.LIST", "DOCKERFILE", "MAKEFILE":
+			return PreviewClass{Kind: "text", Language: "txt", MIMEType: "text/plain; charset=utf-8"}
+		}
+	}
 	switch ext {
+	case ".js", ".css", ".java", ".jsp", ".vm", ".ftl", ".py", ".groovy", ".ts", ".vue", ".c", ".h", ".go",
+		".list", ".lst", ".out", ".err", ".md5", ".sha1", ".sha256", ".vbs", ".ps1", ".tld", ".dtd":
+		return PreviewClass{Kind: "text", Language: "txt", MIMEType: "text/plain; charset=utf-8"}
 	case ".txt", ".log", ".md", ".csv":
 		return PreviewClass{Kind: "text", Language: strings.TrimPrefix(ext, "."), MIMEType: "text/plain; charset=utf-8"}
-	case ".sql":
+	case ".sql", ".ddl", ".prc", ".pck", ".pkb", ".pks", ".fnc", ".trg":
 		return PreviewClass{Kind: "text", Language: "sql", MIMEType: "text/plain; charset=utf-8"}
-	case ".xml":
+	case ".xml", ".xsd", ".xsl", ".xslt", ".wsdl", ".html", ".htm", ".xhtml":
 		return PreviewClass{Kind: "text", Language: "xml", MIMEType: "text/plain; charset=utf-8"}
 	case ".yml", ".yaml":
 		return PreviewClass{Kind: "text", Language: "yaml", MIMEType: "text/plain; charset=utf-8"}
-	case ".properties", ".ini", ".conf", ".cfg":
+	case ".properties", ".ini", ".conf", ".cfg", ".mf", ".factories", ".imports", ".env", ".toml":
 		return PreviewClass{Kind: "text", Language: "properties", MIMEType: "text/plain; charset=utf-8"}
 	case ".json":
 		return PreviewClass{Kind: "text", Language: "json", MIMEType: "text/plain; charset=utf-8"}
-	case ".sh", ".bat":
+	case ".sh", ".bat", ".cmd":
 		return PreviewClass{Kind: "text", Language: "shell", MIMEType: "text/plain; charset=utf-8"}
 	case ".pdf":
 		return PreviewClass{Kind: "pdf", MIMEType: "application/pdf"}
@@ -1162,7 +1270,7 @@ func ClassifyPreview(name string) PreviewClass {
 	}
 }
 
-// PreviewEntry reads up to 2 MiB of a text entry (auto-detecting UTF-8 / GBK),
+// PreviewEntry reads up to 2 MiB of a text entry (UTF-8, GBK or UTF-16),
 // or returns native preview metadata for PDF/image, or unsupported for binaries/docx/xlsx/class.
 // Per G5, text extraction takes a normal slot and yields when downloads >= 20.
 func (m *Manager) PreviewEntry(ctx context.Context, req Request) (PreviewResult, Entry, error) {
@@ -1236,7 +1344,7 @@ func (m *Manager) PreviewEntry(ctx context.Context, req Request) (PreviewResult,
 		truncated = true
 	}
 
-	text, enc := decodeTextAuto(raw)
+	text, enc := textenc.Decode(raw, truncated)
 	return PreviewResult{
 		Kind:         "text",
 		Language:     cls.Language,
@@ -1250,24 +1358,8 @@ func (m *Manager) PreviewEntry(ctx context.Context, req Request) (PreviewResult,
 	}, ent, nil
 }
 
-// decodeTextAuto detects UTF-8 vs GBK automatically without mojibake.
-func decodeTextAuto(raw []byte) (string, string) {
-	// Strip UTF-8 BOM if present.
-	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
-		raw = raw[3:]
-	}
-	if utf8.Valid(raw) {
-		return string(raw), "UTF-8"
-	}
-	decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw)
-	if err == nil && utf8.Valid(decoded) {
-		return string(decoded), "GBK"
-	}
-	// Fallback: replace invalid sequences cleanly as UTF-8.
-	return strings.ToValidUTF8(string(raw), "\uFFFD"), "UTF-8"
-}
-
-func checkEntrySafety(comp, uncomp, accumUncomp uint64, lim Limits) string {
+// checkEntrySafety looks for zip bombs, before anything is unpacked.
+func checkEntrySafety(comp, uncomp uint64, lim Limits) string {
 	if uncomp >= lim.RatioCheckMinBytes {
 		if comp == 0 || uncomp/comp > lim.MaxCompressionRatio {
 			ratio := uint64(0)
@@ -1276,9 +1368,6 @@ func checkEntrySafety(comp, uncomp, accumUncomp uint64, lim Limits) string {
 			}
 			return fmt.Sprintf("这里没展开：检测到高压缩比样本（约 %d:1），已拦截", ratio)
 		}
-	}
-	if accumUncomp+uncomp > lim.MaxTotalUncompressed {
-		return "这里没展开：累计解压总量超过安全上限，已拦截"
 	}
 	return ""
 }
@@ -1290,6 +1379,8 @@ func sanitizeZipEntryName(raw string) (string, bool) {
 	}
 	s := strings.ReplaceAll(raw, "\\", "/")
 	s = strings.TrimSuffix(s, "/")
+	// A folder whose name ends in "!" would read as a nested archive.
+	s = strings.ReplaceAll(s, ArchiveSep, "%21/")
 	if s == "" {
 		return "", true
 	}
@@ -1301,6 +1392,9 @@ func sanitizeZipEntryName(raw string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(s, "/")
+	if len(parts) > maxPathLevels {
+		return "", false
+	}
 	out := make([]string, 0, len(parts))
 	for _, seg := range parts {
 		if seg == "" || seg == "." {
@@ -1315,7 +1409,6 @@ func sanitizeZipEntryName(raw string) (string, bool) {
 }
 
 func parseInnerPath(inner string, maxDepth int) ([]string, error) {
-	inner = strings.TrimSpace(inner)
 	if inner == "" || strings.ContainsRune(inner, 0) {
 		return nil, ErrInvalidInner
 	}

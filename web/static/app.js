@@ -1725,13 +1725,15 @@
       active = -1;
     }
     function note(t) { return '<div class="vr-search-note">' + VR.esc(t) + "</div>"; }
-    function render(list, indexing) {
+    // more[kind]: the server found more of this kind than it sent.
+    function render(list, indexing, more) {
       // rc5 §6.1: while the startup build runs, results may be partial.
       var head = indexing ? note("索引建立中，结果可能不全") : "";
       if (!list.length) { show(head + note("无匹配结果")); return; }
       var html = head;
       GROUPS.forEach(function (g) {
-        var items = list.filter(function (it) { return it.kind === g[0]; }).slice(0, 8);
+        var all = list.filter(function (it) { return it.kind === g[0]; });
+        var items = all.slice(0, 8);
         if (!items.length) return;
         html += '<div class="vr-search-group" role="presentation">' + g[1] + "</div>";
         html += items.map(function (it) {
@@ -1741,6 +1743,7 @@
             '<span class="m">' + VR.esc(it.match) + "</span>" +
             (g[0] === "version" ? "" : '<span class="v">' + VR.esc((it.version_name || "") + tag) + "</span>") + "</a>";
         }).join("");
+        if (more[g[0]] || all.length > items.length) html += note("还有更多" + g[1] + "没有列出，请把名字输得更完整");
       });
       show(html || note("无匹配结果"));
       setActive(0);
@@ -1753,7 +1756,7 @@
       show(note("正在搜索…"));
       VR.getJSON("/api/search?q=" + encodeURIComponent(q)).then(function (d) {
         if (mySeq !== reqSeq) return;
-        render((d && d.results) || [], !!(d && d.indexing));
+        render((d && d.results) || [], !!(d && d.indexing), (d && d.more) || {});
       }).catch(function (err) {
         if (mySeq !== reqSeq) return;
         show(note("搜索失败：" + ((err && err.message) || "请稍后重试")));
