@@ -192,11 +192,7 @@
   // layer state (prototype capKey: unsealed / sealing), never a
   // JFrog verdict — nothing can be uploaded yet. Tips verbatim
   // from the prototype STATUS dictionary.
-  var LAYER_CAP = {
-    unsealed: { tone: "pending", text: "未封版", icon: "unlock", tip: "内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。" },
-    sealing: { tone: "progress", text: "封版中", icon: "", tip: "正在计算校验值，期间不能修改；页面可以照常浏览。" },
-    abnormal: { tone: "danger", text: "封版异常", icon: "lock-alert", tip: "有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」，或整层解封。" }
-  };
+  function layerCap() { var st = layerState(); return st && st !== "sealed" ? C.sealInfo(st, ls && ls.unseal_mode) : null; }
   // #3 card selection (components.md §5 default-value table): the
   // statuses whose folder can be picked for upload — checked by
   // default — and, for the rest, the reason written in place.
@@ -307,7 +303,7 @@
   // lookup keys on the bare status. #16: an unsealed / sealing /
   // abnormal LAYER overrides the JFrog status entirely.
   function statusCap(fs, capText) {
-    var lc = LAYER_CAP[layerState()];
+    var lc = layerCap();
     if (lc) {
       return C.cap(lc.tone, lc.text, {
         icon: lc.icon ? C.icon(lc.icon) : undefined,
@@ -879,7 +875,10 @@
     var task = latest.task || null;
     switch (c.phase) {
       case "empty": return ["还没有版本", "点上方「上传」，把版本文件夹放进来。"];
-      case "unsealed": return ["还没有封版", "内容还可以修改。改完点「封版」；想一次做完封版和上传，点「完成并发布」。"];
+      case "unsealed":
+        if (ls && ls.unseal_mode === "append") return ["追加解封中", "旧版本已锁定，可以加新版本。加完点「封版」；想一次做完封版和上传，点「完成并发布」。"];
+        if (ls && ls.unseal_mode === "delete") return ["删除解封中", "只放开了一个版本，其他版本已锁定。处理完点「封版」。"];
+        return ["还没有封版", "内容还可以修改。改完点「封版」；想一次做完封版和上传，点「完成并发布」。"];
       case "sealing": return ["正在封版", "封版期间不能修改，页面可以照常浏览。"];
       case "abnormal": return ["封版异常", "文件和封版清单对不上，先在「更多操作」里校验完整性。"];
       case "running": {
@@ -1470,7 +1469,7 @@
   // confirm; only a token-bearing, blocker-free prepare opens the
   // grade-3 confirm, and the delete call returns the token.
   var BLOCK_TITLE = {
-    sealed: "已封版，不能删除",
+    sealed: "内容已锁定，不能删除",
     delete_blocked: "现在不能删除",
     bad_request: "不能删除"
   };
@@ -1605,6 +1604,7 @@
     var total = items.reduce(function (a, c) { return a + (c.size || 0); }, 0);
     var cons = ["7 天内系统管理员可以恢复。", "只删本站，JFrog 上的文件保留。"];
     if (isSealed()) cons.push("本层已封版：会先解封、移走再重新封版，其余版本内容不变。");
+    else if (ls && ls.unseal_mode) cons.push("解封窗口保持不变，其他旧版本继续锁定。");
     var reasonDefault = "已被新功能版替代";
     C.confirm({
       title: all ? "只保留最新功能版？" : "清理旧功能版「" + names[0] + "」？",

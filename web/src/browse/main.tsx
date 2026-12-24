@@ -323,7 +323,7 @@ function initAuthenticatedBrowse(): void {
 
   // ---------- row delete with undo ----------
   const BLOCK_TITLE: Record<string, string> = {
-    sealed: "已封版，不能删除",
+    sealed: "内容已锁定，不能删除",
     delete_blocked: "现在不能删除",
     bad_request: "不能删除",
   };
@@ -541,22 +541,10 @@ function initAuthenticatedBrowse(): void {
   }
 
   // ---------- levels 0–2: space/status fills cards ----------
-  const SEAL_TEXT: Record<string, string> = { sealed: "已封版", unsealed: "未封版", sealing: "封版中", abnormal: "封版异常" };
-  const SEAL_TONE: Record<string, string> = { sealed: "sealed", unsealed: "pending", sealing: "progress", abnormal: "danger" };
-  const SEAL_TIP: Record<string, string> = {
-    sealed: "内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。",
-    unsealed: "内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。",
-    sealing: "正在计算校验值，期间不能修改；页面可以照常浏览。",
-    abnormal: "有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」，或整层解封。",
-  };
-
-  function sealCap(st: string): string {
-    const icon = st === "sealed" ? C.icon("lock") : st === "sealing" ? '<span class="spin-dot"></span>' : st === "abnormal" ? C.icon("alert-triangle") : C.icon("unlock");
-    return C.cap(SEAL_TONE[st] || "idle", SEAL_TEXT[st] || st, {
-      icon,
-      tip: SEAL_TIP[st] || "",
-      tipTitle: SEAL_TEXT[st] || "",
-    });
+  function sealCap(st: string, mode?: string): string {
+    const info = C.sealInfo(st, mode);
+    const icon = st === "sealing" ? '<span class="spin-dot"></span>' : info.icon ? C.icon(info.icon) : "";
+    return C.cap(info.tone, info.text, { icon, tip: info.tip, tipTitle: info.text });
   }
 
   const JF_CAP: Record<string, { tone: string; icon: string }> = {
@@ -569,9 +557,9 @@ function initAuthenticatedBrowse(): void {
     return n > 0 ? Math.floor(n) : 0;
   };
 
-  function rowSealCaps(st: string, legacyN: number): string {
+  function rowSealCaps(st: string, mode: string | undefined, legacyN: number): string {
     const legacy = C.cap("legacy", "旧版封版（" + legacyN + " 个）", { icon: C.icon("lock-old") });
-    return legacyN > 0 && st === "unsealed" ? legacy : sealCap(st) + (legacyN > 0 ? legacy : "");
+    return legacyN > 0 && st === "unsealed" ? legacy : sealCap(st, mode) + (legacyN > 0 ? legacy : "");
   }
 
   function typeRow(l: SpaceLayerStatus): string {
@@ -581,7 +569,7 @@ function initAuthenticatedBrowse(): void {
       '<a class="type-row" href="' + esc(C.browseHref(l.rel)) + '" data-tone="' + tone + '" data-layer="' + esc(l.rel) + '">' +
       '<span class="bar"></span><div class="grow"><div class="name">' + esc(l.name) + "</div>" +
       '<div class="sub" data-sub></div></div>' +
-      '<span class="br-caps" data-caps>' + rowSealCaps(st, legacyCount(l)) + "</span>" +
+      '<span class="br-caps" data-caps>' + rowSealCaps(st, l.unseal_mode, legacyCount(l)) + "</span>" +
       '<span class="chev">' + C.icon("chev", "i-sm") + "</span></a>"
     );
   }
@@ -602,7 +590,7 @@ function initAuthenticatedBrowse(): void {
       subEl.textContent = n + " 个版本" + (typeof lsVal.total_size === "number" ? " · " + C.fmtSize(lsVal.total_size) : "");
     }
     const st = lsVal?.state || l.seal_state || "unsealed";
-    let html = rowSealCaps(st, legacyCount(l));
+    let html = rowSealCaps(st, lsVal ? lsVal.unseal_mode : l.unseal_mode, legacyCount(l));
     const jf = latestVal?.layer_summary_key ? JF_CAP[latestVal.layer_summary_key] : undefined;
     if (jf) {
       let text = latestVal?.layer_summary || "";
@@ -658,7 +646,7 @@ function initAuthenticatedBrowse(): void {
           const mine = batches.find((b) => b.rel === cfg.dir);
           (mine?.layers || []).forEach((l) => {
             const capEl = cardsEl.querySelector('[data-seal-for="' + cssEsc(l.rel) + '"]');
-            if (capEl) capEl.innerHTML = sealCap(l.seal_state || "unsealed");
+            if (capEl) capEl.innerHTML = sealCap(l.seal_state || "unsealed", l.unseal_mode);
             const jf = cardsEl.querySelector<HTMLElement>('[data-jf-for="' + cssEsc(l.rel) + '"]');
             if (jf && l.jfrog_summary) { jf.textContent = "JFrog：" + l.jfrog_summary; jf.hidden = false; }
           });

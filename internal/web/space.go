@@ -39,6 +39,8 @@ type spaceLayerJSON struct {
 	Rel          string `json:"rel"`
 	Name         string `json:"name"`
 	SealState    string `json:"seal_state"`
+	// UnsealMode: "" | append | delete — the open unseal window (0.9.1).
+	UnsealMode   string `json:"unseal_mode"`
 	JFrogSummary string `json:"jfrog_summary"`
 	// LegacySealCount is the number of format-1 (0.7.0) seals
 	// still present below this layer — the browse page's batch
@@ -82,7 +84,7 @@ func (s *Server) handleSpaceStatus(w http.ResponseWriter, r *http.Request) {
 					_, summary := s.jfrog.FolderStatuses(lrel)
 					bj.Layers = append(bj.Layers, spaceLayerJSON{
 						Rel: lrel, Name: de.Name(),
-						SealState: string(info.State), JFrogSummary: summary,
+						SealState: string(info.State), UnsealMode: s.seals.UnsealModeOf(lrel), JFrogSummary: summary,
 						LegacySealCount: len(info.Legacy),
 					})
 				}

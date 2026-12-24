@@ -50,6 +50,23 @@ type UnsealGuard struct {
 	ByID          string    `json:"by_id,omitempty"`
 	ByName        string    `json:"by_name,omitempty"`
 	At            time.Time `json:"at"`
+	// Dropped lists the locked version folders a system admin deleted
+	// inside this window (0.9.1). They left Locked/LockedEmpty, so the
+	// reseal no longer expects them; restoring one from its trash
+	// session locks it again.
+	Dropped []DroppedFolder `json:"dropped,omitempty"`
+}
+
+// DroppedFolder is one locked version folder deleted inside the open
+// window. Session is its identity: a new folder uploaded under the
+// same name and deleted later has another session and is never taken
+// for the old version.
+type DroppedFolder struct {
+	FolderDigest
+	WasEmpty bool      `json:"was_empty,omitempty"`
+	Session  string    `json:"session"`
+	By       string    `json:"by,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 func (g *UnsealGuard) lockedName(name string) bool {
@@ -367,7 +384,7 @@ func (s *Store) ReleaseEmptyAfterDelete(rel string, op users.Operator) error {
 		return err
 	}
 	if len(tree.Folders) != 0 {
-		return fmt.Errorf("类型层下仍有版本，不能按空层处理: %s", rel)
+		return fmt.Errorf("%w: %s", ErrLayerHasVersions, rel)
 	}
 	if err := s.hashTreeOnce(rel, tree, nil, false); err != nil {
 		return err

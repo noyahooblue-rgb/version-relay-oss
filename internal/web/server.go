@@ -1059,6 +1059,8 @@ type browseData struct {
 	LayerRel        string
 	LayerName       string
 	LayerState      string // unsealed | sealing | sealed | abnormal
+	UnsealMode      string // "" | append | delete: the open unseal window (0.9.1)
+	WindowLocked    bool   // this page is inside a version the window keeps locked
 	TypeNameValid   bool
 	LegacySealed    bool // this level-4 folder carries a 0.7.0 seal
 	Sealed          bool
@@ -1131,6 +1133,8 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		data.TypeNameValid = seal.IsTypeName(data.LayerName)
 		linfo := s.seals.LayerStatus(layer)
 		data.LayerState = linfo.State
+		data.UnsealMode = s.seals.UnsealModeOf(layer)
+		data.WindowLocked = len(segs) >= 4 && s.seals.LockedInWindow(strings.Join(segs[:4], "/"))
 		data.Sealed = linfo.State == seal.StateSealed
 		data.SealStale = linfo.ManifestStale
 		data.SealStaleReason = linfo.StaleReason

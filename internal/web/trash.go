@@ -214,9 +214,24 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	segs, err := store.SplitRel(it.Rel)
-	if err != nil {
+	if _, err := store.SplitRel(it.Rel); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "原路径不合法")
+		return
+	}
+	// 0.9.1: a restore writes into its type layer, so it takes the same
+	// op lock as seal, unseal and delete; everything below is judged
+	// under it.
+	scope := it.Rel
+	if layer, ok := seal.GoverningLayer(it.Rel); ok {
+		scope = layer
+	}
+	releaseOp, ok := s.beginLayerOp(w, scope, "回收区恢复")
+	if !ok {
+		return
+	}
+	defer releaseOp()
+	if it, ok = s.findTrashItem(req.Session); !ok {
+		writeJSONError(w, http.StatusNotFound, "回收项不存在")
 		return
 	}
 	dstAbs, _, _, err := s.resolveRel(it.Rel)
@@ -232,7 +247,7 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	// v1.5: restoring into an existing type layer is refused while
 	// the layer is frozen (sealed / sealing / 需要处理), publishing,
 	// or inside an unseal window that locks the target.
-	if msg := s.restoreLayerRefusal(it.Rel); msg != "" {
+	if msg := s.restoreLayerRefusal(req.Session, it.Rel); msg != "" {
 		s.auditOp(ac.User, clientIP(r), "回收区恢复拒绝", it.Rel, msg)
 		writeCodedError(w, http.StatusConflict, "sealed", msg, "")
 		return
@@ -263,14 +278,36 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 			"磁盘空间不足：恢复该项还差 "+itoaBytes(short)+"（已扣除未落定预留与安全余量），请先清空回收区或清理磁盘", "")
 		return
 	}
+	if layer, dropped, ok := s.droppedInWindow(req.Session, it.Rel); ok {
+		s.restoreIntoWindow(w, ac.Operator(ip), it, layer, dropped, dstAbs)
+		return
+	}
+	if err := s.moveOutOfTrash(it, dstAbs); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "恢复失败: "+s.sanitizePublic(err.Error()))
+		return
+	}
+	note := "成功"
+	if s.afterTrashRestored(req.Session, it.Rel, dstAbs, it.Size) {
+		note = "成功（所在批次/类型层已按归档恢复，类型层回到未封版）"
+	}
+	s.auditOp(ac.User, ip, "回收区恢复", it.Rel, note)
+	writeJSON(w, http.StatusOK, map[string]any{"restored": it.Rel, "kind": it.Kind})
+}
+
+// moveOutOfTrash moves an item to its original place. The lock keeps
+// a purge or "立即释放" from removing the session at the same time.
+func (s *Server) moveOutOfTrash(it trashItem, dstAbs string) error {
+	s.trashMu.Lock()
+	defer s.trashMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "恢复失败: "+err.Error())
-		return
+		return err
 	}
-	if err := os.Rename(it.abs, dstAbs); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "恢复失败: "+err.Error())
-		return
-	}
+	return os.Rename(it.abs, dstAbs)
+}
+
+// afterTrashRestored books an item moved back out of the trash and
+// reports whether it had a space archive (a batch or layer delete).
+func (s *Server) afterTrashRestored(session, rel, dstAbs string, size int64) bool {
 	// Remove the whole session folder: a session holds exactly
 	// one item tree, so everything left inside after the rename
 	// is the empty path scaffolding MoveToTrash created on the
@@ -290,31 +327,24 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request) {
 	// left in place instead; once the index entry below is
 	// forgotten, findTrashItem's structural descent surfaces the
 	// leftover tree and it stays restorable.
-	sessDir := filepath.Join(s.trashDir, req.Session)
+	sessDir := filepath.Join(s.trashDir, session)
 	if !subtreeHasRegularFile(sessDir) {
 		_ = os.RemoveAll(sessDir)
 	}
-	_ = s.filemeta.FromTrash(req.Session, it.Rel)
-	s.trashIdx.forget(req.Session)
+	_ = s.filemeta.FromTrash(session, rel)
+	s.trashIdx.forget(session)
 	// rc5 §2.2(4): versions back in the root lose the source-deleted
 	// mark; one whose snapshot was recycled is captured again.
-	if relDepth(it.Rel) <= 4 {
+	if relDepth(rel) <= 4 {
 		s.bgWG.Add(1)
 		go func() {
 			defer s.bgWG.Done()
-			ioprio.Background("recapture", func() { s.captureRestored(it.Rel, dstAbs) })
+			ioprio.Background("recapture", func() { s.captureRestored(rel, dstAbs) })
 		}()
 	}
-	arch, wasArchived := s.space.TakeArchive(req.Session)
-	_ = arch
-	s.space.AddUsage(it.Rel, it.Size)
-	note := "成功"
-	if wasArchived {
-		note = "成功（所在批次/类型层已按归档恢复，类型层回到未封版）"
-	}
-	_ = segs
-	s.auditOp(ac.User, ip, "回收区恢复", it.Rel, note)
-	writeJSON(w, http.StatusOK, map[string]any{"restored": it.Rel, "kind": it.Kind})
+	_, wasArchived := s.space.TakeArchive(session)
+	s.space.AddUsage(rel, size)
+	return wasArchived
 }
 
 // handleTrashEmpty physically removes every trash item
@@ -536,7 +566,7 @@ func (ix *trashIndex) forget(session string) {
 // type layer ("" when the restore may go on). Restoring a whole layer
 // or anything above it is not affected (the layer comes back
 // unsealed, §14.4).
-func (s *Server) restoreLayerRefusal(rel string) string {
+func (s *Server) restoreLayerRefusal(session, rel string) string {
 	if s.seals == nil || relDepth(rel) < 4 {
 		return ""
 	}
@@ -551,6 +581,9 @@ func (s *Server) restoreLayerRefusal(rel string) string {
 		if p, found := s.jfrog.LatestPipelineForLayer(layer); found && p.State == jfrog.PublishStatePublishing {
 			return "目标类型层 " + layer + " 正在发布，禁止恢复"
 		}
+	}
+	if _, _, ok := s.droppedInWindow(session, rel); ok {
+		return "" // 0.9.1: deleted in this very window; it is locked again
 	}
 	if why := s.seals.WindowRefusal(rel); why != "" {
 		return why + "，禁止恢复"

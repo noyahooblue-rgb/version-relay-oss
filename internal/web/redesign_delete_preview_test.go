@@ -87,9 +87,11 @@ func TestRedesignD1ClearPreviewMeansDeleteSucceeds(t *testing.T) {
 // Review P0-1 (antigravity, PR #40): while an unseal window is open the
 // layer is StateUnsealed, so LayerFrozen is false — but the versions
 // that existed at unseal time stay locked (WindowRefusal). The preview
-// must say so and issue no token, for the version delete AND for a
-// plain file inside a locked version (fs delete preview).
-func TestRedesignD1UnsealWindowLockedVersionHasNoToken(t *testing.T) {
+// must say so and issue no token for a plain file inside a locked
+// version (fs delete preview). Since 0.9.1 the whole locked version can
+// be deleted by a system admin (window_delete_test.go), but never
+// without a valid token.
+func TestRedesignD1UnsealWindowLockedVersion(t *testing.T) {
 	for _, mode := range []string{seal.UnsealAppend, seal.UnsealDelete} {
 		t.Run(mode, func(t *testing.T) {
 			e := newP1aEnv(t)
@@ -110,11 +112,11 @@ func TestRedesignD1UnsealWindowLockedVersionHasNoToken(t *testing.T) {
 			}
 			prep := doAuthPOST(t, e.srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, v2), e.ck, e.csrf)
 			body := decodeJSON(t, prep)
-			if codes := strings.Join(previewCodes(t, body), ","); !strings.Contains(codes, "sealed") || body["token"] != nil {
+			if codes := strings.Join(previewCodes(t, body), ","); codes != "" || body["token"] == nil {
 				t.Fatalf("locked version in a %s window: blockers %q token %v (%s)", mode, codes, body["token"], prep.Body.String())
 			}
 			if rec := doAuthPOST(t, e.srv, "/api/delete", fmt.Sprintf(`{"path":%q,"token":"x","confirm_name":%q,"reason":"DEMO"}`, v2, filepath.Base(v2)), e.ck, e.csrf); rec.Code == http.StatusOK {
-				t.Fatalf("locked version deleted inside a %s window", mode)
+				t.Fatalf("locked version deleted without a valid token inside a %s window", mode)
 			}
 			fprep := doAuthPOST(t, e.srv, "/api/fs/delete/prepare", fmt.Sprintf(`{"path":%q}`, v2+"/b.jar"), e.ck, e.csrf)
 			fbody := decodeJSON(t, fprep)

@@ -777,6 +777,7 @@ func (s *Server) handleSealLayerStatus(w http.ResponseWriter, r *http.Request) {
 		"root_file_count":   info.RootFileCount,
 		"type_name_valid":   seal.IsTypeName(seal.TypeNameOf(rel)),
 		"legacy_seals":      info.Legacy,
+		"unseal_mode":       s.seals.UnsealModeOf(rel), // 0.9.1: "" | append | delete
 	}
 	// P6 (0.8.2): while a seal task runs on this layer, attach its
 	// determinate progress so any page landing mid-seal (not just
@@ -1053,6 +1054,19 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		verOpHeld = false
 		releaseVerOp()
 		s.startSealedVersionDelete(w, r, ac, layerRel, folder, reason, remoteNote)
+		return
+	}
+	if layerRel != "" && s.seals.LockedInWindow(rel) {
+		// 0.9.1: a locked version inside an open unseal window. This
+		// changes the layer's window record, so it needs the layer op.
+		verOpHeld = false
+		releaseVerOp()
+		releaseLayerOp, ok := s.beginLayerOp(w, layerRel, "删除版本")
+		if !ok {
+			return
+		}
+		defer releaseLayerOp()
+		s.deleteLockedInWindow(w, r, ac, layerRel, folder, reason)
 		return
 	}
 	abs, _, _, err := s.resolveRel(rel)

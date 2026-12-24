@@ -69,7 +69,8 @@ type deletePreview struct {
 	RemoteNote         string          `json:"remote_note"`
 	// ResealNote (redesign v2 D7): set for a version folder in a
 	// sealed layer — the delete runs 删除解封 → 移入回收区 → 重新封版
-	// itself, and the dialog says so.
+	// itself, and the dialog says so. Since 0.9.1 it also explains a
+	// delete inside an open unseal window.
 	ResealNote string `json:"reseal_note,omitempty"`
 }
 
@@ -186,6 +187,15 @@ func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePrev
 			resealNote = resealLastNoteText
 		}
 	}
+	restoreNote := restoreNoteFor(typ, sealed)
+	if isDir && s.seals.LockedInWindow(rel) {
+		layer, _ := seal.GoverningLayer(rel)
+		resealNote = windowDeleteNoteText
+		if s.seals.UnsealModeOf(layer) == seal.UnsealDelete {
+			resealNote = deleteWindowNoteText
+		}
+		restoreNote = "重新封版前恢复，会回到原位置并重新锁定"
+	}
 	return deletePreview{
 		ResealNote:         resealNote,
 		Name:               baseName(rel),
@@ -195,7 +205,7 @@ func (s *Server) buildDeletePreview(ctx context.Context, rel string) (deletePrev
 		SealedLayers:       sealed,
 		Blockers:           s.deleteBlockersFor(ctx, rel, isDir),
 		TrashRetentionDays: s.cfg.Storage.TrashRetentionDays,
-		RestoreNote:        restoreNoteFor(typ, sealed),
+		RestoreNote:        restoreNote,
 		RemoteNote:         "本地删除不影响 JFrog 上已上传的内容",
 	}, nil
 }
@@ -241,10 +251,11 @@ func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
 	if s.seals.Status(rel).Sealed {
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: "该版本已封版，禁止删除；如确需删除请先解封"})
 	}
-	if why := s.seals.WindowRefusal(rel); why != "" {
-		// Review P0-1: inside an open unseal window the layer is not
-		// "frozen", but the versions that existed at unseal time stay
-		// locked — the same rule refuseIfLayerFrozen applies.
+	if s.seals.LockedInWindow(rel) {
+		// 0.9.1: a version an open unseal window keeps locked is no
+		// blocker either — the delete takes just this folder out of
+		// the window's baseline (window_delete.go).
+	} else if why := s.seals.WindowRefusal(rel); why != "" {
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: why + "，禁止删除"})
 	} else if layer, ok := seal.GoverningLayer(rel); ok && s.seals.LayerFrozen(layer) && !s.sealedOneStep(layer) {
 		// Redesign v2 D7: a plainly SEALED layer is no blocker — the
@@ -275,3 +286,10 @@ func (s *Server) sealedOneStep(layer string) bool {
 const resealLastNoteText = "所在类型层已封版，这是本层最后一个版本：删除会自动完成「解封 → 移入回收区」，之后本层没有版本，回到未封版状态（不再重新封版）；任何一步失败都会把版本放回原位。"
 
 const resealNoteText = "所在类型层已封版：删除会自动完成「解封 → 移入回收区 → 重新封版」，重新封版时会再校验其余版本没有变化；任何一步失败都会把版本放回原位。"
+
+// The dialog lines for deleting a version an open unseal window keeps
+// locked (0.9.1): nothing is unsealed or resealed.
+const (
+	windowDeleteNoteText = "所在类型层正在追加解封：只删这一个版本，其他旧版本继续锁定，追加解封保持不变。"
+	deleteWindowNoteText = "所在类型层正在删除解封：只删这一个版本，其他旧版本继续锁定，删除解封保持不变。"
+)
