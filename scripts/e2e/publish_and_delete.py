@@ -3,11 +3,12 @@
 
 Called by run_e2e_ci.sh after its main chain. Proves that
 
-  1. three versions (one above 200 MB) published together all verify, and
-     the progress never counts more than there is;
+  1. three versions (one above 200 MB) published together arrive with the
+     size and SHA-1 sent, and no more files are counted done than there are;
   2. while a layer is publishing, a request for other versions is refused
      with 409 "publishing" and the same request returns the running job;
-  3. a version cannot be deleted while its layer is publishing;
+  3. a version cannot be deleted while its layer is publishing, neither at
+     the start nor while its files are being sent;
   4. deleting a published version on the relay, and restoring it, leaves
      every file on Artifactory exactly as it was (path, size, SHA-1,
      modification time) — in a sealed layer and in an open unseal window.
@@ -92,7 +93,26 @@ def make_version(relay, name, big_mb=0):
         files["demo-big.bin"] = os.urandom(big_mb << 20)
     for rel, data in files.items():
         put(relay, f"{LAYER}/{name}/{rel}", data)
-    return len(files)
+    return {f"{name}/{rel}": (len(data), hashlib.sha1(data).hexdigest()) for rel, data in files.items()}
+
+
+def check_arrived(remote, sent):
+    """Artifactory holds exactly the files sent, with their size and SHA-1."""
+    got = {p[p.index("DEMO-G-APP_"):]: v[:2] for p, v in remote.items()}
+    wrong = {p for p in got.keys() | sent.keys() if got.get(p) != sent.get(p)}
+    check(not wrong, f"Artifactory differs from what was sent: {sorted(wrong)}")
+
+
+def wait_sending(relay, job):
+    """Returns a version whose files are being sent right now."""
+    for _ in range(6000):
+        st = relay.ok("/api/publish/status", {"id": job})
+        for f in (st.get("jfrog_task") or {}).get("folders") or []:
+            if f.get("phase") == "上传中":
+                return f["name"]
+        check(st["pipeline"]["state"] == "publishing", "the publish ended before any version was seen being sent")
+        time.sleep(0.02)
+    check(False, "no version was sent within the time limit")
 
 
 def wait_published(relay, job):
@@ -103,12 +123,13 @@ def wait_published(relay, job):
         task, pipe = st.get("jfrog_task") or {}, st["pipeline"]
         for f in task.get("folders") or []:
             seen += 1
-            done = f["uploaded_count"] + f["skipped_count"] + f["failed_count"]
+            done = f["uploaded_count"] + f["skipped_count"] + f["failed_count"] + f.get("batch_done", 0)
             check(done <= f["file_count"], f"{f['name']}: {done} files done of {f['file_count']}")
             check(f["done_bytes"] <= f["total_bytes"], f"{f['name']}: {f['done_bytes']} bytes of {f['total_bytes']}")
         if pipe["state"] != "publishing":
             check(pipe["state"] == "published", f"publish ended as {pipe['state']}: {pipe.get('reason')}")
             check(task.get("state") == "done", f"task ended as {task.get('state')}")
+            check(seen > 0, "the task never listed its versions")
             say(f"PASS counters stayed within the totals ({seen} readings); sent {task['uploaded_count']}, found already there {task['skipped_count']}")
             return
         time.sleep(0.3)
@@ -157,8 +178,10 @@ def main():
         say(f"PASS {what}: {len(now)} files on Artifactory, all unchanged")
 
     v1, v2, v3, v4 = NAMES
-    files = sum(make_version(relay, n, args.big_mb if n == v3 else 0) for n in (v1, v2, v3))
-    say(f"three versions uploaded to the relay, {files} files, one of {args.big_mb} MB")
+    sent = {}
+    for n in (v1, v2, v3):
+        sent.update(make_version(relay, n, args.big_mb if n == v3 else 0))
+    say(f"three versions uploaded to the relay, {len(sent)} files, one of {args.big_mb} MB")
 
     # 1-3: publish together, and what is refused meanwhile.
     token = delete_token(relay, v1)
@@ -171,14 +194,18 @@ def main():
     check(again["existing"] and again["pipeline"]["id"] == job, f"the same request: {again}")
     say("PASS the same request returns the running job")
     code, resp = delete(relay, v1, token)
-    check(code in (403, 409), f"delete while publishing: {code} {resp}")
+    check(code == 409 or (code == 403 and resp.get("code") == "sealed"), f"delete right after the start: {code} {resp}")
+    say(f"PASS delete right after the start: {code} {resp['error']}")
+    name = wait_sending(relay, job)
+    code, resp = delete(relay, name, "never looked at: the running task refuses first")
+    check(code == 409 and "JFrog 上传任务" in resp.get("error", ""), f"delete while sending: {code} {resp}")
     still = relay.ok("/api/publish/status", {"id": job})["pipeline"]["state"]
-    check(still == "publishing", f"the publish had already ended ({still}); this run proves nothing about 409")
-    say(f"PASS delete while publishing: {code} {resp.get('error')}")
+    check(still == "publishing", f"the publish had already ended ({still}); this run proves nothing")
+    say(f"PASS delete while sending: 409 {resp['error']}")
     wait_published(relay, job)
     before = remote_files(args, password)
-    check(len(before) == files, f"{len(before)} files on Artifactory, want {files}")
-    say(f"PASS published and verified, {files} files on Artifactory")
+    check_arrived(before, sent)
+    say(f"PASS published, {len(sent)} files on Artifactory with the size and SHA-1 sent")
 
     # 4a: delete from the sealed layer (background task, then sealed again).
     code, resp = delete(relay, v1, delete_token(relay, v1))
@@ -202,12 +229,13 @@ def main():
     same("restore of the locked version")
 
     # Once the first publish is over, another version goes through.
-    more = make_version(relay, v4)
+    sent.update(make_version(relay, v4))
     job = relay.ok("/api/publish/start", {"path": LAYER, "folders": [v4]})["pipeline"]["id"]
     wait_published(relay, job)
     now = remote_files(args, password)
     record["after the fourth version"] = now
-    check(len(now) == files + more and all(now.get(p) == v for p, v in before.items()), "the fourth version changed the others")
+    check_arrived(now, sent)
+    check(all(now.get(p) == v for p, v in before.items()), "the fourth version changed the others")
     say("PASS a later request publishes the other version, the first three unchanged")
 
     with open(args.out, "w", encoding="utf-8") as f:
