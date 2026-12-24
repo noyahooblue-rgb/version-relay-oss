@@ -119,3 +119,24 @@ func TestIPWhitelistEmptyNoNotice(t *testing.T) {
 		t.Fatalf("unexpected deprecation notice: %q", out)
 	}
 }
+
+// A wrong preview setting falls back to its default and never keeps the
+// service from starting.
+func TestPkgViewSettings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		extra           string
+		mb, wait, limit int
+	}{
+		"不填":   {"", 384, 15, 60},
+		"在范围内": {"pkgview:\n  max_nested_mb: 512\n  queue_wait_seconds: 30\n  process_timeout_seconds: 120\n", 512, 30, 120},
+		"超出范围": {"pkgview:\n  max_nested_mb: 9000\n  queue_wait_seconds: -1\n  process_timeout_seconds: 5\n", 384, 15, 60},
+	} {
+		cfg, err := Load(writeConfig(t, tc.extra), true)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if g := cfg.PkgView; g.MaxNestedMB != tc.mb || g.QueueWaitSeconds != tc.wait || g.ProcessTimeoutSeconds != tc.limit {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+}

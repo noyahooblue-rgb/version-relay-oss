@@ -524,7 +524,7 @@ func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID str
 			}
 			fileRel := verRel + "/" + f
 			fileAbs := filepath.Join(verAbs, filepath.FromSlash(f))
-			if idxObj, ierr := s.pkgIdx.GetOrBuild(fileRel, fileAbs, true); ierr == nil && idxObj != nil {
+			if idxObj, ierr := s.pkgIdx.GetForSearch(fileRel, fileAbs); ierr == nil && idxObj != nil {
 				for _, pe := range idxObj.Entries {
 					if !pe.IsDir && strings.HasSuffix(strings.ToLower(pe.Path), ".class") {
 						full := f + "!/" + pe.Path

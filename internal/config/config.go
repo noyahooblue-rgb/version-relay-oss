@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -185,6 +186,19 @@ type Config struct {
 		QuotaGB float64 `yaml:"quota_gb"`
 	} `yaml:"share"`
 
+	// PkgView (0.9.1): browsing inside packages. Values out of range
+	// are replaced by the default with a log line, never an error: a
+	// preview setting must not keep the service from starting.
+	PkgView struct {
+		// MaxNestedMB caps what one operation unpacks from compressed
+		// nested archives, all levels together.
+		MaxNestedMB int `yaml:"max_nested_mb"`
+		// QueueWaitSeconds is how long a request waits for its turn.
+		QueueWaitSeconds int `yaml:"queue_wait_seconds"`
+		// ProcessTimeoutSeconds bounds one unpacking step.
+		ProcessTimeoutSeconds int `yaml:"process_timeout_seconds"`
+	} `yaml:"pkgview"`
+
 	// exeDir is the directory containing the executable (or the working
 	// directory under `go run`); used to resolve default paths.
 	exeDir string
@@ -275,6 +289,17 @@ func warnDeprecatedKeys(data []byte) {
 	}
 }
 
+// pkgviewSetting replaces a missing or out-of-range value by its default.
+func pkgviewSetting(name string, v *int, def, lo, hi int) {
+	if *v == 0 {
+		*v = def
+	}
+	if *v < lo || *v > hi {
+		log.Printf("警告: 配置项 pkgview.%s 只能是 %d 到 %d，当前 %d，改用默认值 %d", name, lo, hi, *v, def)
+		*v = def
+	}
+}
+
 func (c *Config) validate() error {
 	if err := c.Instance.normalize(); err != nil {
 		return err
@@ -294,6 +319,10 @@ func (c *Config) validate() error {
 	if !fi.IsDir() {
 		return fmt.Errorf("storage.root %s 不是目录", rootAbs)
 	}
+
+	pkgviewSetting("max_nested_mb", &c.PkgView.MaxNestedMB, 384, 64, 2048)
+	pkgviewSetting("queue_wait_seconds", &c.PkgView.QueueWaitSeconds, 15, 5, 120)
+	pkgviewSetting("process_timeout_seconds", &c.PkgView.ProcessTimeoutSeconds, 60, 10, 600)
 
 	switch v := strings.ToLower(strings.TrimSpace(c.JFrog.ParallelFolders)); v {
 	case "", "auto":

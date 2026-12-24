@@ -5,6 +5,7 @@ package web
 // and async index warming on seal.
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,13 +13,18 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"version-relay/internal/access"
+	"version-relay/internal/config"
 	"version-relay/internal/ioprio"
 	"version-relay/internal/pkgview"
 	"version-relay/internal/seal"
+	"version-relay/internal/space"
+	"version-relay/internal/upload"
 )
 
 func (s *Server) isRelSealed(rel string) bool {
@@ -48,6 +54,21 @@ func (s *Server) writePkgErr(w http.ResponseWriter, err error, plain bool) {
 	case errors.Is(err, pkgview.ErrDepthExceeded):
 		status = http.StatusBadRequest
 		msg = "超过最大嵌套层数上限，这里没展开"
+	case errors.Is(err, pkgview.ErrTooLarge):
+		status = http.StatusUnprocessableEntity
+		msg = s.pkgIdx.Explain(err)
+	case errors.Is(err, pkgview.ErrTempSpace):
+		status = http.StatusInsufficientStorage
+		msg = s.pkgIdx.Explain(err)
+	case errors.Is(err, pkgview.ErrSuperseded):
+		status = http.StatusConflict
+		msg = s.pkgIdx.Explain(err)
+	case errors.Is(err, context.Canceled):
+		status = http.StatusServiceUnavailable
+		msg = "已取消"
+	case pkgview.Temporary(err):
+		status = http.StatusServiceUnavailable
+		msg = s.pkgIdx.Explain(err)
 	case errors.Is(err, pkgview.ErrUnsafeArchive):
 		status = http.StatusForbidden
 		msg = err.Error()
@@ -62,6 +83,40 @@ func (s *Server) writePkgErr(w http.ResponseWriter, err error, plain bool) {
 		return
 	}
 	writeJSONError(w, status, msg)
+}
+
+// pkgClient says for whom a package is opened: turns go by account, or
+// by address for people not signed in. cid is a random number the page
+// makes up; it only lets a new preview replace this page's previous one.
+func (s *Server) pkgClient(r *http.Request) pkgview.Client {
+	c := pkgview.Client{Key: "ip:" + clientIP(r)}
+	if rec, ok := s.currentSession(r); ok {
+		c.Key = "user:" + rec.Username
+	}
+	if id := r.URL.Query().Get("cid"); rePkgCID.MatchString(id) {
+		c.ID = id
+	}
+	return c
+}
+
+var rePkgCID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// pkgTmpDiskOK applies the upload disk rule to the preview temp files:
+// free space minus what running uploads still need must leave the safety
+// margin. The data directory may lie on another disk than the packages.
+func pkgTmpDiskOK(sp *space.Manager, dir, root string, need int64) error {
+	if config.SameVolume(dir, root) {
+		_, err := sp.CheckRestoreDisk(need)
+		return err
+	}
+	free, err := upload.FreeSpace(dir)
+	if err != nil {
+		return space.ErrDiskUnknown
+	}
+	if int64(free) < need+sp.SafetyMargin() {
+		return space.ErrDisk
+	}
+	return nil
 }
 
 func pkgPermalink(relPath, innerPath string) string {
@@ -86,6 +141,10 @@ func (s *Server) handlePkgStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if fi.IsDir() {
 		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
+		return
+	}
+	if inner := strings.TrimSpace(r.URL.Query().Get("inner")); inner != "" {
+		writeJSON(w, http.StatusOK, s.pkgIdx.EntryStatus(rel, inner))
 		return
 	}
 	st := s.pkgIdx.Status(rel, abs, s.isRelSealed(rel))
@@ -113,7 +172,7 @@ func (s *Server) handlePkgTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sealed := s.isRelSealed(rel)
-	idx, err := s.pkgIdx.GetOrBuild(rel, abs, sealed)
+	idx, err := s.pkgIdx.GetOrBuild(r.Context(), s.pkgClient(r), rel, abs, sealed)
 	if err != nil {
 		s.writePkgErr(w, err, false)
 		return
@@ -173,7 +232,7 @@ func (s *Server) handlePkgSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
 		return
 	}
-	idx, err := s.pkgIdx.GetOrBuild(rel, abs, s.isRelSealed(rel))
+	idx, err := s.pkgIdx.GetOrBuild(r.Context(), s.pkgClient(r), rel, abs, s.isRelSealed(rel))
 	if err != nil {
 		s.writePkgErr(w, err, false)
 		return
@@ -217,7 +276,7 @@ func (s *Server) handlePkgPreview(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
 		return
 	}
-	pv, ent, err := s.pkgIdx.PreviewEntry(abs, inner)
+	pv, ent, err := s.pkgIdx.PreviewEntry(r.Context(), pkgview.Request{Client: s.pkgClient(r), RelPath: rel, DiskPath: abs, Inner: inner})
 	if err != nil {
 		s.writePkgErr(w, err, false)
 		return
@@ -277,25 +336,30 @@ func (s *Server) servePkgEntry(w http.ResponseWriter, r *http.Request, rel, inne
 		writePlainError(w, http.StatusBadRequest, "目标是目录，不是压缩包")
 		return
 	}
-	if !s.acquireSlot(w, r) {
-		return
-	}
-	defer s.releaseSlot()
-
+	// Take the file out of its archives first: waiting for a turn must
+	// not occupy one of the shared download streams.
+	req := pkgview.Request{Client: s.pkgClient(r), RelPath: rel, DiskPath: abs, Inner: inner}
 	var (
 		rc  io.ReadCloser
 		ent pkgview.Entry
 	)
 	if inline {
-		rc, ent, err = s.pkgIdx.OpenPreviewEntry(abs, inner)
+		rc, ent, err = s.pkgIdx.OpenPreviewEntry(r.Context(), req)
 	} else {
-		rc, ent, err = s.pkgIdx.OpenEntry(abs, inner)
+		// A plain download has no page that could show the queue, so it
+		// is given longer before it fails.
+		req.Wait = 4 * time.Duration(s.cfg.PkgView.QueueWaitSeconds) * time.Second
+		rc, ent, err = s.pkgIdx.OpenEntry(r.Context(), req)
 	}
 	if err != nil {
 		s.writePkgErr(w, err, true)
 		return
 	}
 	defer rc.Close()
+	if !s.acquireSlot(w, r) {
+		return
+	}
+	defer s.releaseSlot()
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	cls := pkgview.ClassifyPreview(ent.Name)

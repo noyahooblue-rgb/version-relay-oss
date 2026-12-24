@@ -336,8 +336,14 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		return nil, err
 	}
 	sem := make(chan struct{}, cfg.Download.MaxStreams)
-	pkgMgr, err := pkgview.NewManager(filepath.Join(cfg.Storage.DataDir, "pkgindex"), func() bool {
-		return len(sem) >= 20
+	pkgTmp := filepath.Join(cfg.Storage.DataDir, "pkgtmp")
+	pkgMgr, err := pkgview.NewManager(filepath.Join(cfg.Storage.DataDir, "pkgindex"), pkgview.Options{
+		TempDir:        pkgTmp,
+		MaxNested:      uint64(cfg.PkgView.MaxNestedMB) << 20,
+		QueueWait:      time.Duration(cfg.PkgView.QueueWaitSeconds) * time.Second,
+		ProcessTimeout: time.Duration(cfg.PkgView.ProcessTimeoutSeconds) * time.Second,
+		DiskOK:         func(need int64) error { return pkgTmpDiskOK(sp, pkgTmp, cfg.Storage.Root, need) },
+		ShouldYield:    func() bool { return len(sem) >= 20 },
 	})
 	if err != nil {
 		return nil, err
@@ -544,6 +550,7 @@ func (s *Server) HashCache() *hashcache.Cache { return s.cache }
 // flushes sessions, releases the upload sessions' temp-file handles
 // and closes the logs.
 func (s *Server) Close() {
+	s.pkgIdx.Close()     // first: background index builds below may wait for a turn
 	close(s.stopCleanup) // also ends the snapshots after a seal at the next version
 	<-s.cleanupDone
 	<-s.searchDone
