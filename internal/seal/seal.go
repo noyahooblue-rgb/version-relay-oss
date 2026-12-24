@@ -134,6 +134,9 @@ type Store struct {
 
 	layerWalks atomic.Int64 // rc5 §17: full layer walks (collectLayer)
 
+	holdMu sync.Mutex
+	holds  map[string]string // layers with an unfinished delete or restore, see Hold
+
 	treeMu    sync.Mutex
 	treeCache map[string]*sealedTree // sealed layers only, see sealedTreeOf
 }

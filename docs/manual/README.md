@@ -20,6 +20,12 @@ kill "$(cat /tmp/vr-manual/pid)"
 
 ## 打正式包
 
-1. 把随版本交付的 `help-assets.zip` 解到 `internal/helpdoc/assets/`（里面是 `public/` 和 `member/`）。
-2. `VR_HELP_REQUIRED=1 go test -count=1 ./internal/helpdoc/` 必须通过：文件齐全、和清单一致。
-3. 再编译。装好后打开 `/help`，能看到图和“下载 PDF”按钮。
+用脚本，不要手工放图再编译：
+
+```sh
+bash scripts/build-release.sh 0.9.1 <help-assets.zip> <输出目录>
+```
+
+它从干净的提交编译，放入图片，核对不多不少且和清单一致，编出 Windows exe，再从编好的 exe 里逐个核对图片，最后给出大小和 SHA-256。漏放、多放、放错都会停下。
+
+直接 `go build` 也能编，但 `version-relay.exe version` 会提示“不是正式包”。

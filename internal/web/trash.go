@@ -582,6 +582,9 @@ func (s *Server) restoreLayerRefusal(session, rel string) string {
 			return "目标类型层 " + layer + " 正在发布，禁止恢复"
 		}
 	}
+	if why := s.seals.Held(layer); why != "" {
+		return why
+	}
 	if _, _, ok := s.droppedInWindow(session, rel); ok {
 		return "" // 0.9.1: deleted in this very window; it is locked again
 	}

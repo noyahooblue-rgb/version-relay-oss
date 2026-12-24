@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"version-relay/internal/config"
+	"version-relay/internal/helpdoc"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/web"
 )
@@ -50,6 +51,9 @@ func run(args []string) int {
 		return cmdServe(args)
 	case "version":
 		fmt.Printf("version-relay %s\n", Version)
+		if helpdoc.CheckAssets() != nil {
+			fmt.Fprintln(os.Stderr, "注意：帮助页的图片和 PDF 不齐，这不是正式包（用 scripts/build-release.sh 打包）")
+		}
 		return 0
 	case "useradd":
 		return cmdUserAdd(args)

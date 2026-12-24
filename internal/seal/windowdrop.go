@@ -26,7 +26,36 @@ import (
 var (
 	ErrNotLockedFolder  = errors.New("该版本不是解封窗口内锁定的版本")
 	ErrLayerHasVersions = errors.New("类型层下仍有版本，不能按空层处理")
+	ErrLayerHeld        = errors.New("该类型层有没收尾的删除或恢复")
 )
+
+// Hold stops a layer whose record could not be brought in line with
+// the disk after a delete or restore: no seal, upload, delete or
+// restore until it is finished (at the next start, from its journal).
+// Without this an old version could sit in the layer unlocked, be
+// changed, and then be sealed as if it were new.
+func (s *Store) Hold(layer, why string) {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	if s.holds == nil {
+		s.holds = map[string]string{}
+	}
+	s.holds[layer] = why
+}
+
+// Unhold lets a finished layer go on.
+func (s *Store) Unhold(layer string) {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	delete(s.holds, layer)
+}
+
+// Held returns the reason given to Hold, or "".
+func (s *Store) Held(layer string) string {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	return s.holds[layer]
+}
 
 // LocksFolder reports whether name is a version the window keeps
 // locked (the target of a delete window is not).

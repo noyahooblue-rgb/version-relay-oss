@@ -12,10 +12,14 @@ package web
 //	journal → lift read-only on this folder → move it into the trash
 //	→ take it out of the window's baseline (seal.DropLocked)
 //
-// Restoring it from the same trash session before the reseal locks it
-// again with its original digest (seal.Relock); its content is hashed
-// again first. Both share featureCleanupJournal (field Window) and are
-// finished at start-up by recoverWindowJournal, which never reseals.
+// Restoring it from the same trash session before the reseal hashes its
+// content again, puts it back into the baseline with its original
+// digest (seal.Relock) and only then moves it: a stop in between leaves
+// "locked but missing", never "in place but unlocked". Both share
+// featureCleanupJournal (field Window) and are finished at start-up by
+// recoverWindowJournal, which never reseals. When a step can be neither
+// finished nor undone the journal stays and the layer is held
+// (seal.Hold): no seal, upload, delete or restore until it is settled.
 // Nothing here touches JFrog.
 
 import (
@@ -50,6 +54,7 @@ func (e *windowDeleteError) Error() string { return e.err.Error() }
 var (
 	dropLockedFn = (*seal.Store).DropLocked
 	relockFn     = (*seal.Store).Relock
+	moveOutFn    = (*Server).moveOutOfTrash
 )
 
 // dropFromWindow runs the steps above for the folder j names. The
@@ -104,10 +109,17 @@ func (s *Server) windowStuck(j *featureCleanupJournal, note, what string, err er
 	}
 	detail := what + "，请核对回收区 " + j.Session + "，类型层已置为需要处理"
 	if merr := s.seals.MarkAbnormal(j.Layer, what+"，需要人工处理: "+verRel); merr != nil {
-		detail += "；标记异常失败：" + merr.Error()
+		s.holdUnfinished(j)
+		return &windowDeleteError{err, what + "，请核对回收区 " + j.Session + "；标记需要处理也失败（" + merr.Error() + "），该层已停用，请重启服务"}
 	}
 	s.dropCleanupJournal(j.Layer)
 	return &windowDeleteError{err, detail}
+}
+
+// holdUnfinished keeps the journal and stops the layer until the next
+// start has finished the step.
+func (s *Server) holdUnfinished(j *featureCleanupJournal) {
+	s.seals.Hold(j.Layer, "版本 "+j.Folder+" 的删除或恢复没有收尾，这一层暂不能封版、上传、删除或恢复，请重启服务后再试")
 }
 
 // windowTailText closes a delete window that has no version left (it
@@ -219,20 +231,19 @@ func (s *Server) restoreIntoWindow(w http.ResponseWriter, op users.Operator, it 
 		s.seals.SetFolderReadOnly(it.abs, it.Rel, false)
 		s.dropCleanupJournal(layer)
 	}
-	if err := s.moveOutOfTrash(it, dstAbs); err != nil {
+	if err := relockFn(s.seals, layer, d.Name, it.Session, op); err != nil {
 		undo()
-		refuse(http.StatusInternalServerError, "", "恢复失败，版本仍在回收区："+err.Error())
+		refuse(http.StatusInternalServerError, "", "更新封版记录失败，没有恢复，版本仍在回收区："+err.Error())
 		return
 	}
-	if err := relockFn(s.seals, layer, d.Name, it.Session, op); err != nil {
-		if back := s.moveBackIntoTrash(dstAbs, it.abs); back != nil {
-			// It stays in place, read-only but outside the baseline. The
-			// journal stays too, so the next start locks it again.
-			refuse(http.StatusInternalServerError, "", "版本已回到原位，但更新封版记录失败（"+err.Error()+"），请重启服务后再封版")
+	if err := moveOutFn(s, it, dstAbs); err != nil {
+		if derr := dropLockedFn(s.seals, layer, d.Name, it.Session, op); derr != nil {
+			s.holdUnfinished(j)
+			refuse(http.StatusInternalServerError, "", "恢复失败，版本仍在回收区（"+err.Error()+"）；封版记录也没能改回（"+derr.Error()+"），该层已停用，请重启服务后再试")
 			return
 		}
 		undo()
-		refuse(http.StatusInternalServerError, "", "更新封版记录失败，版本仍在回收区："+err.Error())
+		refuse(http.StatusInternalServerError, "", "恢复失败，版本仍在回收区："+err.Error())
 		return
 	}
 	s.afterTrashRestored(it.Session, it.Rel, dstAbs, it.Size)
@@ -241,16 +252,10 @@ func (s *Server) restoreIntoWindow(w http.ResponseWriter, op users.Operator, it 
 	writeJSON(w, http.StatusOK, map[string]any{"restored": it.Rel, "kind": it.Kind, "relocked": true})
 }
 
-func (s *Server) moveBackIntoTrash(from, to string) error {
-	s.trashMu.Lock()
-	defer s.trashMu.Unlock()
-	return os.Rename(from, to)
-}
-
 // recoverWindowJournal finishes a window delete or restore that a kill
 // interrupted. Only the window's baseline and the read-only attributes
 // are brought in line with where the folder is; nothing is resealed.
-func (s *Server) recoverWindowJournal(path string, j *featureCleanupJournal) {
+func (s *Server) recoverWindowJournal(j *featureCleanupJournal) {
 	verRel := j.Layer + "/" + j.Folder
 	action := j.auditAction()
 	if j.Window == windowRestore {
@@ -273,7 +278,35 @@ func (s *Server) recoverWindowJournal(path string, j *featureCleanupJournal) {
 			_ = os.RemoveAll(sessDir)
 		}
 	}
+	// The window this journal belongs to, or nil once it has ended.
+	var window *seal.UnsealGuard
+	if lr := s.seals.LayerRecordOf(j.Layer); lr != nil && lr.State == seal.StateUnsealed && lr.Guard != nil && lr.Guard.At.Equal(j.WindowAt) {
+		window = lr.Guard
+	}
+	_, booked := s.trashIdx.lookup(j.Session)
+	_, dropped := window.DroppedBySession(j.Session)
 	switch {
+	case window == nil:
+		// Settled since: the layer's own state holds. Only the trash
+		// bookkeeping may still be missing.
+		switch {
+		case inTrash && inPlace && !booked:
+			s.trashIdx.recordReplace(j.Session, verRel, trashNoteMoveRollbackFailed, j.Op)
+		case inTrash && !booked && j.Kind == journalKindDelete:
+			s.afterVersionTrashed(j.Session, verRel, j.Size, j.Op)
+		case inTrash && !booked:
+			s.afterFeatureTrashed(j.Session, verRel, j.Size, j.Op)
+		case inPlace && booked && !inTrash:
+			s.afterTrashRestored(j.Session, verRel, abs, j.Size)
+		}
+		if inTrash {
+			s.seals.SetFolderReadOnly(trashAbs, verRel, false)
+		}
+		audit("那次解封窗口已经结束，类型层保持现在的状态")
+	case inTrash && j.Window == windowDrop && dropped:
+		// Only removing the journal was left. A folder in place is a
+		// new upload under the same name.
+		audit("版本已在回收区 " + j.Session + "，删除已完成")
 	case inPlace && inTrash:
 		// A cross-volume move stopped half way: files are on both sides.
 		werr := s.windowStuck(j, trashNoteMoveRollbackFailed, "移动中途断电，原位和回收区各有一部分文件", errors.New("需要人工核对"))
@@ -281,7 +314,7 @@ func (s *Server) recoverWindowJournal(path string, j *featureCleanupJournal) {
 		return
 	case inTrash && j.Window == windowDrop:
 		detail := "版本在回收区 " + j.Session
-		if _, ok := s.trashIdx.lookup(j.Session); !ok {
+		if !booked {
 			if j.Kind == journalKindDelete {
 				s.afterVersionTrashed(j.Session, verRel, j.Size, j.Op)
 			} else {
@@ -290,21 +323,27 @@ func (s *Server) recoverWindowJournal(path string, j *featureCleanupJournal) {
 			detail += "（已补记回收区、空间占用）"
 		}
 		if err := dropLockedFn(s.seals, j.Layer, j.Folder, j.Session, j.Op); err != nil {
-			// Keep the journal: the next start tries again.
-			audit(detail + "；更新封版记录失败：" + err.Error())
+			s.recoverFailed(j, err)
+			audit(detail + "；更新封版记录失败，该层已停用：" + err.Error())
 			return
 		}
 		audit(detail + "；" + s.windowTailText(j.Layer, system))
-	case inTrash: // restore, not moved yet
+	case inTrash: // restore, not moved yet: take it out of the baseline again
+		if err := dropLockedFn(s.seals, j.Layer, j.Folder, j.Session, j.Op); err != nil {
+			s.recoverFailed(j, err)
+			audit("恢复没有完成，版本仍在回收区 " + j.Session + "；改回封版记录失败，该层已停用：" + err.Error())
+			return
+		}
 		s.seals.SetFolderReadOnly(trashAbs, verRel, false)
 		audit("恢复没有开始，版本仍在回收区 " + j.Session)
 	case inPlace && j.Window == windowRestore:
-		if _, ok := s.trashIdx.lookup(j.Session); ok {
+		if booked {
 			s.afterTrashRestored(j.Session, verRel, abs, j.Size)
 		}
 		s.seals.SetFolderReadOnly(abs, verRel, true)
 		if err := relockFn(s.seals, j.Layer, j.Folder, j.Session, j.Op); err != nil {
-			audit("版本已在原位；重新锁定失败：" + err.Error())
+			s.recoverFailed(j, err)
+			audit("版本已在原位；重新锁定失败，该层已停用：" + err.Error())
 			return
 		}
 		audit("版本已回到原位并重新锁定")
@@ -314,5 +353,16 @@ func (s *Server) recoverWindowJournal(path string, j *featureCleanupJournal) {
 	default:
 		audit("原位和回收区都没有找到该版本，请核对")
 	}
-	_ = os.Remove(path)
+	s.dropCleanupJournal(j.Layer)
+}
+
+// recoverFailed stops a layer the start could not settle. A record that
+// cannot be written is tried again at the next start; one that does not
+// fit the journal never will, so an admin has to look at it.
+func (s *Server) recoverFailed(j *featureCleanupJournal, err error) {
+	if errors.Is(err, seal.ErrNotLockedFolder) {
+		s.windowStuck(j, trashNoteMoveRollbackFailed, "封版记录和没收尾的删除或恢复对不上", err)
+		return
+	}
+	s.holdUnfinished(j)
 }

@@ -555,3 +555,188 @@ func TestLayerStatusReportsUnsealMode(t *testing.T) {
 		t.Fatalf("layer-status state %v mode %v", body["state"], body["unseal_mode"])
 	}
 }
+
+// failRecord makes one of the record writes fail until
+// the returned function (or the end of the test).
+func failRecord(t *testing.T, fn *func(*seal.Store, string, string, string, users.Operator) error) func() {
+	t.Helper()
+	orig := *fn
+	undo := func() { *fn = orig }
+	*fn = func(*seal.Store, string, string, string, users.Operator) error {
+		return errors.New("DEMO 磁盘写满")
+	}
+	t.Cleanup(undo)
+	return undo
+}
+
+// held asserts that nothing can change the layer and that a changed old
+// version can therefore not end up in a seal.
+func (w *winEnv) held() {
+	w.t.Helper()
+	if err := w.reseal(); !errors.Is(err, seal.ErrLayerHeld) {
+		w.t.Fatalf("reseal of an unfinished layer = %v", err)
+	}
+	for _, rel := range []string{w.v1, w.v2, w.v3, p1aLayer + "/DEMO-G-APP_V01.1Y_B10.09"} {
+		if w.srv.Seals().WindowRefusal(rel) == "" || !w.srv.Seals().FrozenForPath(rel) {
+			w.t.Fatalf("%s can still be written", rel)
+		}
+	}
+	js, _ := filepath.Glob(filepath.Join(w.srv.cleanupJournalDir(), "*.json"))
+	if len(js) != 1 {
+		w.t.Fatalf("journals = %v", js)
+	}
+	before, _ := os.ReadFile(js[0])
+	if rec := doAuthPOST(w.t, w.srv, "/api/delete/prepare", fmt.Sprintf(`{"path":%q}`, w.v2), w.ck, w.csrf); decodeJSON(w.t, rec)["token"] != nil {
+		if rec := w.del(w.v2); rec.Code == http.StatusOK {
+			w.t.Fatal("another version was deleted from an unfinished layer")
+		}
+	}
+	if after, _ := os.ReadFile(js[0]); string(after) != string(before) {
+		w.t.Fatal("the unfinished journal was overwritten")
+	}
+}
+
+// Review of PR 56, P1: the kill came after the move back, and the start
+// cannot write the record either. The version is in place but not in
+// the baseline: the layer must stand still until it is.
+func TestWindowRestoreRecoveryFailureHoldsLayer(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	w.del(w.v1)
+	sess, folder := w.sessionOf(w.v1), filepath.Base(w.v1)
+	j := &featureCleanupJournal{Window: windowRestore, Layer: p1aLayer, Folder: folder, Session: sess, Op: w.adminOp(), Size: 7, At: time.Now()}
+	if err := w.srv.saveCleanupJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(w.srv.trashDir, sess, filepath.FromSlash(w.v1)), w.abs(w.v1)); err != nil {
+		t.Fatal(err)
+	}
+	works := failRecord(t, &relockFn)
+	w.srv.recoverFeatureCleanups()
+	works()
+	w.held()
+	w.srv.recoverFeatureCleanups() // the next start
+	w.noJournal()
+	if !w.guard().LocksFolder(folder) {
+		t.Fatal("the restored version is not locked")
+	}
+	if err := w.reseal(); err != nil {
+		t.Fatalf("reseal after recovery: %v", err)
+	}
+}
+
+// Locking comes before the move, so a failed move leaves nothing
+// unlocked in the layer; when even the record cannot be put back, the
+// layer is held until the next start.
+func TestWindowRestoreMoveFailure(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	w.del(w.v1)
+	sess, folder := w.sessionOf(w.v1), filepath.Base(w.v1)
+	orig := moveOutFn
+	t.Cleanup(func() { moveOutFn = orig })
+	moveOutFn = func(s *Server, it trashItem, dst string) error {
+		if !w.guard().LocksFolder(folder) {
+			t.Error("moved before it was locked")
+		}
+		return errors.New("DEMO 文件被占用")
+	}
+	if rec := w.restore(sess); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("restore = %d", rec.Code)
+	}
+	w.noJournal()
+	if w.onDisk(w.v1) || w.guard().LocksFolder(folder) {
+		t.Fatal("a failed restore changed the layer")
+	}
+	works := failRecord(t, &dropLockedFn)
+	if rec := w.restore(sess); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("restore = %d", rec.Code)
+	}
+	works()
+	moveOutFn = orig
+	w.held()
+	if rec := w.restore(sess); rec.Code == http.StatusOK {
+		t.Fatal("restored into an unfinished layer")
+	}
+	w.srv.recoverFeatureCleanups()
+	w.noJournal()
+	if rec := w.restore(sess); rec.Code != http.StatusOK {
+		t.Fatalf("restore after recovery = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := w.reseal(); err != nil {
+		t.Fatalf("reseal: %v", err)
+	}
+}
+
+// Neither the delete nor 需要处理 could be recorded.
+func TestWindowStuckWithoutRecordHoldsLayer(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	j := &featureCleanupJournal{Kind: journalKindDelete, Window: windowDrop, Layer: p1aLayer, Folder: filepath.Base(w.v1), Op: w.adminOp(), At: time.Now(), Size: 7}
+	if _, _, err := w.srv.trashMoveJournaled(w.abs(w.v1), w.v1, func(s string) error { j.Session = s; return w.srv.saveCleanupJournal(j) }); err != nil {
+		t.Fatal(err)
+	}
+	works := failRecord(t, &dropLockedFn)
+	w.srv.recoverFeatureCleanups()
+	works()
+	w.held()
+	w.srv.recoverFeatureCleanups()
+	w.noJournal()
+	if err := w.reseal(); err != nil {
+		t.Fatalf("reseal after recovery: %v", err)
+	}
+}
+
+// Review P2: a journal left over from a window that has ended must not
+// touch the layer sealed since.
+func TestWindowJournalOfEndedWindow(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	w.del(w.v1)
+	j := &featureCleanupJournal{Kind: journalKindDelete, Window: windowDrop, Layer: p1aLayer, Folder: filepath.Base(w.v1), Session: w.sessionOf(w.v1), Op: w.adminOp(), At: time.Now(), Size: 7}
+	if err := w.srv.saveCleanupJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	w.ingest(w.tok, w.v1, "a.jar", "DEMO-NEW")
+	if err := w.reseal(); err != nil {
+		t.Fatal(err)
+	}
+	w.srv.recoverFeatureCleanups()
+	w.noJournal()
+	if lr := w.srv.Seals().LayerRecordOf(p1aLayer); lr.State != seal.StateSealed {
+		t.Fatalf("a properly sealed layer became %s: %s", lr.State, lr.AbnormalReason)
+	}
+	if !fileReadOnly(t, w.abs(w.v1+"/a.jar")) {
+		t.Fatal("a sealed file lost its read-only attribute")
+	}
+}
+
+// Same leftover while the window is still open: the folder in place is
+// a new upload, not half a move.
+func TestWindowJournalOfFinishedDelete(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	w.del(w.v1)
+	j := &featureCleanupJournal{Kind: journalKindDelete, Window: windowDrop, Layer: p1aLayer, Folder: filepath.Base(w.v1), Session: w.sessionOf(w.v1), Op: w.adminOp(), At: time.Now(), Size: 7}
+	if err := w.srv.saveCleanupJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	w.ingest(w.tok, w.v1, "a.jar", "DEMO-NEW")
+	w.srv.recoverFeatureCleanups()
+	w.noJournal()
+	if err := w.reseal(); err != nil {
+		t.Fatalf("reseal: %v", err)
+	}
+}
+
+// Review P2: the window also ends when its target is the last to go.
+func TestDeleteWindowEndsWithTargetLast(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealDelete)
+	for _, rel := range []string{w.v1, w.v2} {
+		if rec := w.del(rel); rec.Code != http.StatusOK {
+			t.Fatalf("delete %s = %d %s", rel, rec.Code, rec.Body.String())
+		}
+	}
+	if lr := w.srv.Seals().LayerRecordOf(p1aLayer); lr.State != seal.StateUnsealed || lr.Guard != nil {
+		t.Fatalf("an empty delete window must end: %+v", lr)
+	}
+	w.ingest(w.tok, w.v3, "c.jar", "DEMO-V3")
+	if err := w.reseal(); err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+}

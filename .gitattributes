@@ -29,3 +29,9 @@ acceptance/** text eol=lf
 # esbuild's LF output, and go:embed must ship the same bytes on Windows.
 web/src/** text eol=lf
 web/static/dist/** text eol=lf
+# Everything else that go:embed puts into the exe: the same commit must
+# give the same exe on every checkout.
+web/static/** text eol=lf
+web/templates/** text eol=lf
+internal/helpdoc/** text eol=lf
+docs/manual/*.md text eol=lf

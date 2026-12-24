@@ -6,10 +6,13 @@ package pkgview
 //
 //   - laneNormal (2 at a time): index builds and reading single files.
 //   - laneBig (1 at a time): only unpacking one nested archive above 64 MB
-//     into a temp file. Work waiting for this lane holds no normal slot.
+//     (or one file that big out of an archive) into a temp file. Work
+//     waiting for this lane holds no normal slot.
 //
 // Within a lane the person served longest ago goes first, so clicking
-// many times does not get anyone ahead of the others. Background work
+// many times does not get anyone ahead of the others, and one person
+// never holds more than one slot of a lane, so nobody can fill it alone.
+// Background work
 // (indexes after sealing) runs only when nobody else is waiting and takes
 // at most one normal slot.
 
@@ -54,6 +57,7 @@ type lane struct {
 	slots     int
 	running   int
 	runningBG int
+	byKey     map[string]int // foreground slots held, by person
 	waiting   []*waiter
 	last      map[string]uint64
 }
@@ -67,13 +71,25 @@ type queue struct {
 
 func newQueue() *queue {
 	q := &queue{waiting: map[string]int{}}
-	q.lanes[laneNormal] = lane{slots: normalSlots, last: map[string]uint64{}}
-	q.lanes[laneBig] = lane{slots: bigSlots, last: map[string]uint64{}}
+	q.lanes[laneNormal] = lane{slots: normalSlots, byKey: map[string]int{}, last: map[string]uint64{}}
+	q.lanes[laneBig] = lane{slots: bigSlots, byKey: map[string]int{}, last: map[string]uint64{}}
 	return q
 }
 
 func (l *lane) admits(t *ticket) bool {
-	return l.running < l.slots && !(t.bg && l.runningBG > 0)
+	if l.running >= l.slots {
+		return false
+	}
+	if t.bg {
+		return l.runningBG == 0
+	}
+	return l.byKey[t.key] == 0
+}
+
+func (l *lane) count(key string, n int) {
+	if l.byKey[key] += n; l.byKey[key] == 0 {
+		delete(l.byKey, key)
+	}
 }
 
 // grantLocked hands free slots to the waiters whose turn it is.
@@ -113,6 +129,8 @@ func (q *queue) takeLocked(l *lane, which int, t *ticket) {
 	l.running++
 	if t.bg {
 		l.runningBG++
+	} else {
+		l.count(t.key, 1)
 	}
 	t.holding[which]++
 	q.seq++
@@ -221,6 +239,8 @@ func (q *queue) releaser(which int, t *ticket) func() {
 			l.running--
 			if t.bg {
 				l.runningBG--
+			} else {
+				l.count(t.key, -1)
 			}
 			t.holding[which]--
 			q.grantLocked(l, which)
@@ -241,6 +261,9 @@ func (q *queue) promote(t *ticket, key string) {
 	for i := range q.lanes {
 		l := &q.lanes[i]
 		l.runningBG -= t.holding[i]
+		if t.holding[i] > 0 {
+			l.count(key, t.holding[i])
+		}
 		for _, w := range l.waiting {
 			if w.t == t {
 				q.waiting[key]++
@@ -256,8 +279,9 @@ func (q *queue) promote(t *ticket, key string) {
 func (q *queue) shouldGiveWay(t *ticket) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for _, w := range q.lanes[laneNormal].waiting {
-		if !w.t.bg && (t.bg || w.t.key != t.key) {
+	l := &q.lanes[laneNormal]
+	for _, w := range l.waiting {
+		if !w.t.bg && (t.bg || w.t.key != t.key) && l.byKey[w.t.key] == 0 {
 			return true
 		}
 	}

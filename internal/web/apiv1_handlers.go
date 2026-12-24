@@ -813,7 +813,7 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, seal.ErrAlreadySealed) {
 				alreadySealed = true
-			} else if errors.Is(err, seal.ErrResealMismatch) || errors.Is(err, seal.ErrSealAbnormal) {
+			} else if errors.Is(err, seal.ErrResealMismatch) || errors.Is(err, seal.ErrSealAbnormal) || errors.Is(err, seal.ErrLayerHeld) {
 				s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
 				writeV1Error(w, http.StatusConflict, "layer_needs_attention", s.sanitizePublic(err.Error()))
 				return

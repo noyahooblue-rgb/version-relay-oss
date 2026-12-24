@@ -300,7 +300,7 @@ func sealErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, seal.ErrAlreadySealed), errors.Is(err, seal.ErrNotSealed),
 		errors.Is(err, seal.ErrManifestTampered), errors.Is(err, seal.ErrAlreadySealing),
-		errors.Is(err, seal.ErrSealAbnormal), errors.Is(err, seal.ErrHasLegacySeals),
+		errors.Is(err, seal.ErrSealAbnormal), errors.Is(err, seal.ErrLayerHeld), errors.Is(err, seal.ErrHasLegacySeals),
 		errors.Is(err, seal.ErrNoVersionFolders), errors.Is(err, seal.ErrUnsealWindow),
 		errors.Is(err, seal.ErrResealMismatch), errors.Is(err, seal.ErrNotAbnormal):
 		return http.StatusConflict
@@ -716,6 +716,9 @@ func (s *Server) handleClearAbnormal(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, sealErrorStatus(err), err.Error())
 		return
 	}
+	if s.seals.Held(rel) != "" { // the admin has settled it by hand
+		s.dropCleanupJournal(rel)
+	}
 	s.auditOp(ac.User, clientIP(r), "清除需要处理", rel, "成功；原状态原因："+before+"；清除原因："+strings.TrimSpace(req.Reason))
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": rel, "state": seal.StateUnsealed})
 }
@@ -1069,6 +1072,29 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		s.deleteLockedInWindow(w, r, ac, layerRel, folder, reason)
 		return
 	}
+	inDeleteWindow := layerRel != "" && s.seals.UnsealModeOf(layerRel) == seal.UnsealDelete
+	if inDeleteWindow {
+		// The target of a delete window. If it is the last version the
+		// window closes, which changes the layer's record: layer op.
+		verOpHeld = false
+		releaseVerOp()
+		releaseLayerOp, ok := s.beginLayerOp(w, layerRel, "删除版本")
+		if !ok {
+			return
+		}
+		defer releaseLayerOp()
+		guard, _ := s.deleteGuardBlockers(rel)
+		blockers := append(s.versionBaseBlockers(rel), guard...)
+		if len(blockers) == 0 && (s.seals.UnsealModeOf(layerRel) != seal.UnsealDelete || s.seals.LockedInWindow(rel)) {
+			blockers = []deleteBlocker{{Code: blockerDeleteBlock, Text: "类型层状态已变化（" + layerStateText(s.seals.LayerRecordOf(layerRel)) + "），请刷新后重试"}}
+		}
+		if len(blockers) > 0 {
+			b := blockers[0]
+			s.auditOp(ac.User, clientIP(r), "删除拒绝", rel, b.Text+"；原因："+reason)
+			writeCodedError(w, blockerStatus(b.Code), b.Code, b.Text, "")
+			return
+		}
+	}
 	abs, _, _, err := s.resolveRel(rel)
 	if err != nil {
 		writeStoreErrJSON(w, err)
@@ -1096,6 +1122,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_ = s.seals.Forget(rel)
 		s.space.AddUsage(rel, -deletedSize)
+	}
+	if inDeleteWindow {
+		remoteNote = s.windowTailText(layerRel, ac.Operator(clientIP(r))) + "；" + remoteNote
 	}
 	superseded := s.supersedeV1SessionsFor(rel)
 	s.auditOp(ac.User, clientIP(r), "删除版本", rel, fmt.Sprintf(

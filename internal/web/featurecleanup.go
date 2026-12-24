@@ -75,6 +75,7 @@ type featureCleanupJournal struct {
 	// unseal window. The action only changes the window's baseline
 	// (seal.DropLocked / seal.Relock) and its recovery never reseals.
 	Window    string         `json:"window,omitempty"`
+	WindowAt  time.Time      `json:"window_at,omitzero"` // when that window was opened: tells it from a later one
 	Layer     string         `json:"layer"`
 	Folder    string         `json:"folder"`
 	WasSealed bool           `json:"was_sealed"`
@@ -95,6 +96,15 @@ func (s *Server) cleanupJournalPath(layer string) string {
 }
 
 func (s *Server) saveCleanupJournal(j *featureCleanupJournal) error {
+	// One journal per layer: never write over one still to be finished.
+	if why := s.seals.Held(j.Layer); why != "" {
+		return fmt.Errorf("%w：%s", seal.ErrLayerHeld, why)
+	}
+	if j.Window != "" && j.WindowAt.IsZero() {
+		if lr := s.seals.LayerRecordOf(j.Layer); lr != nil && lr.Guard != nil {
+			j.WindowAt = lr.Guard.At
+		}
+	}
 	if err := os.MkdirAll(s.cleanupJournalDir(), 0o755); err != nil {
 		return err
 	}
@@ -112,6 +122,7 @@ func (s *Server) saveCleanupJournal(j *featureCleanupJournal) error {
 
 func (s *Server) dropCleanupJournal(layer string) {
 	_ = os.Remove(s.cleanupJournalPath(layer))
+	s.seals.Unhold(layer)
 }
 
 // featureFoldersOnDisk lists the version folders of a layer.
@@ -452,6 +463,10 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	others := "其余版本摘要不变（重封校验通过）"
 	if !wasSealed {
 		others = "类型层未封版，无需重封"
+		if s.seals.UnsealModeOf(layer) == seal.UnsealDelete {
+			others = s.windowTailText(layer, op)
+			after = layerStateText(s.seals.LayerRecordOf(layer))
+		}
 	}
 	s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, fmt.Sprintf(
 		"成功（只删中转站，移入回收区 %s，保留 %d 天）；大小 %s；原因：%s；清理前层状态：%s；清理后层状态：%s；装箱单摘要：%s；%s；%s；作废入库会话 %d 个",
@@ -572,7 +587,7 @@ func (s *Server) recoverFeatureCleanups() {
 		}
 		verRel := j.Layer + "/" + j.Folder
 		if j.Window != "" {
-			s.recoverWindowJournal(p, &j)
+			s.recoverWindowJournal(&j)
 			continue
 		}
 		where := "原位"

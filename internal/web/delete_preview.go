@@ -251,7 +251,10 @@ func (s *Server) versionBaseBlockers(rel string) []deleteBlocker {
 	if s.seals.Status(rel).Sealed {
 		out = append(out, deleteBlocker{Code: blockerSealed, Text: "该版本已封版，禁止删除；如确需删除请先解封"})
 	}
-	if s.seals.LockedInWindow(rel) {
+	layer, _ := seal.GoverningLayer(rel)
+	if why := s.seals.Held(layer); why != "" {
+		out = append(out, deleteBlocker{Code: blockerDeleteBlock, Text: why})
+	} else if s.seals.LockedInWindow(rel) {
 		// 0.9.1: a version an open unseal window keeps locked is no
 		// blocker either — the delete takes just this folder out of
 		// the window's baseline (window_delete.go).

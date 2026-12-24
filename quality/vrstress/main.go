@@ -750,8 +750,11 @@ func concurrent(args []string) error {
 			fail("rename %s while serving: %v", baks[0], err)
 		}
 	}
-	// The kill below is not what this test is about (killloop covers it):
-	// let the comparisons started by the last seals finish first.
+	// Let the comparisons started by the last seals finish first: this
+	// test is about concurrent use, not about a kill while a report is
+	// written. No scenario covers that kill (killloop kills during the
+	// migration, gckill during retention); the start-up sweep of half
+	// written reports has unit tests only.
 	if err := waitReportsSettled(data, 60*time.Second); err != nil {
 		fail("%v", err)
 	}

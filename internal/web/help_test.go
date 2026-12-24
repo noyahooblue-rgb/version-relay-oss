@@ -3,6 +3,7 @@ package web
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"html"
 	"net/http"
 	"os"
 	"regexp"
@@ -34,8 +35,14 @@ var (
 	reManualHead = regexp.MustCompile(`(?m)^#{2,3} (.+)$`)
 	reManualImg  = regexp.MustCompile(`(?m)^!\[.+\]\((.+)\)$`)
 	rePublicPart = regexp.MustCompile(`(?s)<!-- 公开 -->.*?<!-- /公开 -->`)
+	reHelpBlock  = regexp.MustCompile(`(?s)<(p|li|td|th|h1|h2|h3|figcaption)[^>]*>(.*?)</(?:p|li|td|th|h1|h2|h3|figcaption)>`)
+	reTag        = regexp.MustCompile(`<[^>]*>`)
+	reNotText    = regexp.MustCompile("[\\s*`|]+|\\]\\([^)]*\\)|[\\[\\]]")
 	reHelpLink   = regexp.MustCompile(`/help/(public|member)/([^"]+)`)
 )
+
+// manualPlain drops Markdown marks and white space, for comparing.
+func manualPlain(s string) string { return reNotText.ReplaceAllString(s, "") }
 
 // Everything not marked public in the source stays out of the public
 // edition: headings, pictures, files.
@@ -65,6 +72,17 @@ func TestPublicHelpHoldsNothingForMembers(t *testing.T) {
 		}
 		if !helpdoc.Listed("member/" + m[1] + ".webp") {
 			t.Errorf("登录版缺图 %s", m[1])
+		}
+	}
+	// Every piece of text on the public page comes from a public part.
+	source := manualPlain(readManual(t, "介绍.md") + strings.Join(rePublicPart.FindAllString(readManual(t, "使用手册.md"), -1), "\n"))
+	blocks := reHelpBlock.FindAllStringSubmatch(public, -1)
+	if len(blocks) < 40 {
+		t.Fatalf("只找到 %d 段文字，核对方法可能失效", len(blocks))
+	}
+	for _, b := range blocks {
+		if text := manualPlain(html.UnescapeString(reTag.ReplaceAllString(b[2], ""))); !strings.Contains(source, text) {
+			t.Errorf("公开版里有一段不在公开部分的文字: %s", b[2])
 		}
 	}
 	if strings.Contains(public, "/help/member/") {

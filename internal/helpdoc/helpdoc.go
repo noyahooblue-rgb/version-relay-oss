@@ -77,11 +77,21 @@ func listed() map[string]string {
 }
 
 // CheckAssets reports whether this build carries every picture and PDF,
-// unchanged. The release build must; see docs/manual/README.md.
-func CheckAssets() error {
+// unchanged, and nothing else. The release build must; see
+// docs/manual/README.md.
+func CheckAssets() error { return checkAssets(files, listed()) }
+
+func checkAssets(files fs.FS, listed map[string]string) error {
 	var errs []error
-	for name, want := range listed() {
-		b, err := files.ReadFile("assets/" + name)
+	_ = fs.WalkDir(files, "assets", func(p string, d fs.DirEntry, err error) error {
+		name := strings.TrimPrefix(p, "assets/")
+		if err == nil && !d.IsDir() && name != ".gitignore" && listed[name] == "" {
+			errs = append(errs, fmt.Errorf("多出清单里没有的 %s", name))
+		}
+		return err
+	})
+	for name, want := range listed {
+		b, err := fs.ReadFile(files, "assets/"+name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("缺 %s", name))
 			continue

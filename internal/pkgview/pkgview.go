@@ -1039,10 +1039,7 @@ func (m *Manager) extract(o *op, f *os.File, size int64, segments []string, key 
 		err := o.copyEntry(zf, func(p []byte) error { data = append(data, p...); return nil })
 		return &extracted{ent: ent, data: data}, err
 	}
-	if sp := m.spool.get(key); sp != nil {
-		return &extracted{ent: ent, sp: sp}, nil
-	}
-	sp, err := o.toSpool(zf, key, true, o.check)
+	sp, err := o.unpackAs(zf, key, true)
 	if err != nil {
 		return nil, err
 	}

@@ -297,13 +297,18 @@ var errBadNested = fmt.Errorf("%w: 内层压缩包已损坏", ErrUnsafeArchive)
 // recent request left there. Big archives go through the big lane, one
 // at a time, and hold no normal slot meanwhile.
 func (o *op) unpack(f *zip.File, prefix string) (*spoolFile, error) {
-	key := o.disk + "\x00" + prefix
+	return o.unpackAs(f, o.disk+"\x00"+prefix, false)
+}
+
+// unpackAs does it under a given name; out marks a file that is sent to
+// the browser rather than read here.
+func (o *op) unpackAs(f *zip.File, key string, out bool) (*spoolFile, error) {
 	if sp := o.m.spool.get(key); sp != nil {
 		return sp, nil
 	}
 	big := f.UncompressedSize64 > o.m.limits.MaxInMemArchiveBytes
 	if !big {
-		return o.toSpool(f, key, false, o.check)
+		return o.toSpool(f, key, out, o.check)
 	}
 	if o.noBig {
 		return nil, ErrQueueTimeout
@@ -327,7 +332,7 @@ func (o *op) unpack(f *zip.File, prefix string) (*spoolFile, error) {
 			}
 			defer rel()
 			start := time.Now()
-			return o.toSpool(f, key, false, func() error {
+			return o.toSpool(f, key, out, func() error {
 				if err := context.Cause(o.ctx); err != nil {
 					return err
 				}

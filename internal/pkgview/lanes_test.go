@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand"
 	"os"
@@ -680,5 +681,99 @@ func TestOnePersonCannotHoldEveryoneUp(t *testing.T) {
 	}
 	if at > 1 {
 		t.Fatalf("别人最多多等一个包，实际排在第 %d: %v", at+1, order)
+	}
+}
+
+// Review of PR 56: a full personal cap must not cost others their cache.
+func TestSpoolOwnCapSparesOthers(t *testing.T) {
+	s, _ := newSpool(t.TempDir(), 1, nil)
+	defer s.close()
+	s.perKey, s.total = 10, 40
+	for i := range 3 {
+		f, err := s.create(fmt.Sprint("b", i), "乙", 3, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.finish(f, true)
+		s.unref(f)
+	}
+	a, _ := s.create("a", "甲", 9, true) // 甲正在慢慢下载
+	s.finish(a, true)
+	_, err := s.create("a2", "甲", 5, true)
+	left := 0
+	for i := range 3 {
+		if s.get(fmt.Sprint("b", i)) != nil {
+			left++
+		}
+	}
+	t.Logf("甲: %v，乙的缓存还剩 %d/3", err, left)
+	if left != 3 {
+		t.Error("乙的缓存被白白清掉")
+	}
+}
+
+// Review of PR 56: one person taking two large files used to fill both
+// normal slots, and other people's small files timed out in the queue.
+func TestOnePersonNeverHoldsBothNormalSlots(t *testing.T) {
+	f := newFixture(t, Options{MaxNested: 100 * mib, QueueWait: 500 * time.Millisecond, ProcessTimeout: 2 * time.Second, ShouldYield: func() bool { return true }})
+	f.limits.MaxInMemArchiveBytes = 64 * mib
+	var ds []string
+	for i := range 2 {
+		ds = append(ds, f.write(t, fmt.Sprintf("g%d.zip", i), map[string][]byte{"in.jar": makeTestZip(t, map[string][]byte{"big.bin": noise(30*mib, int64(i))})}))
+	}
+	small := f.write(t, "s.zip", map[string][]byte{"in.jar": makeTestZip(t, map[string][]byte{"a.txt": []byte("a")})})
+	var wg sync.WaitGroup
+	for _, d := range ds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st := time.Now()
+			rc, _, err := f.OpenEntry(context.Background(), Request{Client: who("greedy"), DiskPath: d, Inner: "in.jar!/big.bin"})
+			t.Logf("greedy %v %v", time.Since(st), err)
+			if err == nil {
+				rc.Close()
+			}
+		}()
+	}
+	waitFor(t, "one running, one waiting", func() bool {
+		f.queue.mu.Lock()
+		defer f.queue.mu.Unlock()
+		l := &f.queue.lanes[laneNormal]
+		return l.running == 1 && len(l.waiting) == 1
+	})
+	st := time.Now()
+	_, _, err := f.PreviewEntry(context.Background(), Request{Client: who("other"), DiskPath: small, Inner: "in.jar!/a.txt"})
+	t.Logf("other %v %v", time.Since(st), err)
+	if err != nil {
+		t.Errorf("小文件预览被一个人的两个大文件拖住: %v", err)
+	}
+	wg.Wait()
+}
+
+// A file above the big-archive size is taken out in the big lane.
+func TestBigFileUsesBigLane(t *testing.T) {
+	f := newFixture(t, Options{MaxNested: 100 * mib})
+	f.limits.MaxInMemArchiveBytes = 2 * mib
+	d := f.write(t, "g.zip", map[string][]byte{"in.jar": makeTestZip(t, map[string][]byte{"big.bin": noise(5*mib, 1)})})
+	hold, _, err := f.queue.acquire(context.Background(), laneBig, &ticket{key: "someone"}, time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		rc, _, err := f.OpenEntry(context.Background(), Request{Client: who("a"), DiskPath: d, Inner: "in.jar!/big.bin"})
+		if err == nil {
+			rc.Close()
+		}
+		done <- err
+	}()
+	waitFor(t, "waiting for the big lane without a normal slot", func() bool {
+		f.queue.mu.Lock()
+		defer f.queue.mu.Unlock()
+		return len(f.queue.lanes[laneBig].waiting) == 1 && f.queue.lanes[laneNormal].running == 0
+	})
+	hold()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

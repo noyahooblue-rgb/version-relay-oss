@@ -193,6 +193,9 @@ func (s *Store) WindowRefusal(pathRel string) string {
 	if !ok {
 		return ""
 	}
+	if why := s.Held(layer); why != "" {
+		return why
+	}
 	rec, err := s.loadLayerRecord(layer)
 	if err != nil {
 		return "类型层 " + layer + " 的" + reasonUnreadable

@@ -1,9 +1,12 @@
 package helpdoc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // A build either has all pictures and PDFs or none; the release build
@@ -21,5 +24,23 @@ func TestAssets(t *testing.T) {
 	}
 	if strings.Contains(Public.Page+Member.Page, "<img") {
 		t.Fatal("没有图片时页面不应留下坏图")
+	}
+}
+
+func TestCheckAssetsFindsMissingChangedAndExtra(t *testing.T) {
+	sum := sha256.Sum256([]byte("a"))
+	list := map[string]string{"public/a.webp": hex.EncodeToString(sum[:])}
+	good := fstest.MapFS{"assets/.gitignore": {}, "assets/public/a.webp": {Data: []byte("a")}}
+	if err := checkAssets(good, list); err != nil {
+		t.Fatal(err)
+	}
+	for want, fsys := range map[string]fstest.MapFS{
+		"缺 public/a.webp":   {"assets/.gitignore": {}},
+		"不一致":               {"assets/public/a.webp": {Data: []byte("b")}},
+		"多出清单里没有的 public/b": {"assets/public/a.webp": {Data: []byte("a")}, "assets/public/b": {}},
+	} {
+		if err := checkAssets(fsys, list); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
 	}
 }

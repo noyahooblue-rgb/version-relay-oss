@@ -117,7 +117,28 @@ func (s *spool) create(key, owner string, size int64, out bool) (*spoolFile, err
 		}
 		return mine+size <= s.perKey && all+size <= s.total && (!out || outs+size <= s.total/2)
 	}
-	ok := !s.closed
+	// Files in use cannot make room. When they alone are too much, give
+	// up before throwing away what other people have cached.
+	possible := func() bool {
+		var mine, all, outs int64
+		for f := range s.all {
+			if f.refs == 0 && f.ready {
+				continue
+			}
+			all += f.size
+			if f.owner == owner {
+				mine += f.size
+			}
+			if f.out {
+				outs += f.size
+			}
+		}
+		for _, f := range s.stuck {
+			all += f.size
+		}
+		return mine+size <= s.perKey && all+size <= s.total && (!out || outs+size <= s.total/2)
+	}
+	ok := !s.closed && possible()
 	for ok && !fits() {
 		// This person's own unused files first, then anyone's.
 		v := s.oldestUnusedLocked(owner)
