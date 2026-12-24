@@ -70,7 +70,12 @@ jobs:
         run: SMOKE_OUT=shots/smoke node quality/browser-smoke.mjs
       - name: UI consistency
         if: always()
-        run: node quality/ui-consistency.mjs
+        run: |
+          python quality/real-names-seed.py "$(cygpath -m "$RUNNER_TEMP")/new-srv/root"
+          node quality/ui-consistency.mjs
+      - name: Package names
+        if: always()
+        run: node quality/pkgview-names.mjs
       - name: upload resume
         if: always()
         run: node quality/upload-resume.mjs
