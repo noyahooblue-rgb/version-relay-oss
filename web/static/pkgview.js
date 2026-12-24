@@ -22,7 +22,7 @@
     return ("0" + b.toString(16)).slice(-2);
   }).join("");
 
-  function get(path, signal) {
+  function getJSON(path, signal) {
     return C.request(path + "&cid=" + cid, { method: "GET", headers: { "Accept": "application/json" }, credentials: "same-origin", signal: signal });
   }
   function startList() {
@@ -260,7 +260,7 @@
   function pollStatus(rel, signal) {
     clearInterval(statusTimer);
     statusTimer = setInterval(function () {
-      get("/api/pkg/status?path=" + encodeURIComponent(rel), signal).then(function (st) {
+      getJSON("/api/pkg/status?path=" + encodeURIComponent(rel), signal).then(function (st) {
         if (signal.aborted) return;
         if (!st || st.state !== "building") {
           progressEl.hidden = true;
@@ -286,7 +286,7 @@
     var signal = startList();
     pollStatus(rel, signal);
 
-    get("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir), signal).then(function (resp) {
+    getJSON("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir), signal).then(function (resp) {
       if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
@@ -309,7 +309,7 @@
     listEl.innerHTML = '<div class="pkg-note">正在跨层搜索…</div>';
     var signal = startList();
     pollStatus(curRel, signal);
-    get("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q), signal).then(function (resp) {
+    getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q), signal).then(function (resp) {
       if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
@@ -330,12 +330,12 @@
     var rel = curRel;
     // Shown only when it takes long enough to be noticed.
     previewTimer = setInterval(function () {
-      get("/api/pkg/status?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (st) {
+      getJSON("/api/pkg/status?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (st) {
         var el = document.getElementById("pkg-preview-wait");
         if (el && !signal.aborted && st && st.state === "building" && st.message) el.textContent = st.message;
       }, function () { /* the preview request itself reports errors */ });
     }, 700);
-    get("/api/pkg/preview?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (pv) {
+    getJSON("/api/pkg/preview?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (pv) {
       if (signal.aborted) return;
       clearInterval(previewTimer);
       var actions = '';
