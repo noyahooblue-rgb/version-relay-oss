@@ -1,0 +1,174 @@
+<nav class="help-toc" aria-label="目录"><a href="#s1">版本中转站是什么</a><a href="#s5">先认识一下</a><a href="#s9">下载版本（不用登录）</a><a href="#s15">登录和密码</a><a href="#s16">上传版本</a><a href="#s22">封版</a><a href="#s24">推送到 JFrog</a><a href="#s27">封版之后要改、要删</a><a href="#s32">版本比对和共享区</a><a href="#s35">系统管理员的设置</a><a href="#s42">常见问题</a></nav>
+<article class="help-doc">
+<h2 id="s1">版本中转站是什么</h2>
+<p>版本中转站是团队存放和交付版本的地方。打包好的版本先传到这里，核对后锁定，再由系统传到 JFrog。要用版本的人直接打开网页下载，不需要账号。</p>
+<h3 id="s2">它能省掉什么</h3>
+<ul><li><strong>不用到处问“哪个是最新版”。</strong> 首页列出每条版本线最新的一个，也可以把“最新版”存成书签。</li><li><strong>不用担心下载的文件不对。</strong> 已封版的内容有校验清单，之后有任何改动都能查出来。</li><li><strong>不用为看一个文件下载整个包。</strong> zip 和 jar 可以直接在网页里翻，单独下载里面的一个文件。</li><li><strong>不用守着上传。</strong> 推送在服务器上跑，关掉网页也会继续，传完自动核对。</li><li><strong>不用手工比对两个版本。</strong> 正式版本封版后，自动列出和上一次相比改了哪些文件、哪些 SQL。</li></ul>
+<h3 id="s3">一个版本怎么走</h3>
+<ol><li><strong>上传</strong>：版本管理员把版本文件夹传上来。</li><li><strong>封版</strong>：系统给每个文件算校验值，生成清单并锁住内容。</li><li><strong>推送</strong>：传到 JFrog，逐个核对。</li><li><strong>下载</strong>：任何人打开网页就能下载。</li></ol>
+<h3 id="s4">三件要记住的事</h3>
+<ul><li>下载正式用的版本，先看是不是“已封版”。“未封版”的内容还可能变。</li><li>本站从不删除 JFrog 上的内容。在本站删掉一个版本，JFrog 上的那份还在。</li><li>本站删掉的版本先进回收区，保留期内系统管理员可以找回。</li></ul>
+<p>图中的项目、版本、账号全部是虚构的示例。图上的红圈数字和正文步骤的数字对应。</p>
+<h2 id="s5">先认识一下</h2>
+<h3 id="s6">版本放在哪里</h3>
+<p>版本按四层文件夹存放，从外到内是：</p>
+<div class="help-table"><table><thead><tr><th>层</th><th>例子</th><th>说明</th></tr></thead><tbody><tr><td>项目</td><td>示例网银</td><td>一个系统一个项目</td></tr><tr><td>批次</td><td>P2701</td><td>一次投产一个批次</td></tr><tr><td>类型</td><td>正式版本、功能版本</td><td>名称只能是这两个，封版以这一层为单位</td></tr><tr><td>版本文件夹</td><td>DEMO-G-IFS_V01.1Y_B53</td><td>真正要交付的文件在这里面</td></tr></tbody></table></div>
+<p>类型这一层的页面叫<strong>发布页</strong>。</p>
+<h3 id="s7">谁能做什么</h3>
+<div class="help-table"><table><thead><tr><th>身份</th><th>能做的事</th></tr></thead><tbody><tr><td>不登录</td><td>浏览、搜索、下载版本，下载共享区文件</td></tr><tr><td>版本管理员</td><td>上面全部，加上传、封版、解封追加、推送 JFrog、清理旧功能版、管理共享区文件</td></tr><tr><td>系统管理员</td><td>上面全部，加删除和恢复版本、管理账号、设置路径与开放范围、查看审计日志</td></tr></tbody></table></div>
+<h3 id="s8">页面上的状态是什么意思</h3>
+<div class="help-table"><table><thead><tr><th>状态</th><th>意思</th><th>你该做什么</th></tr></thead><tbody><tr><td>未封版</td><td>内容还可能变</td><td>下载前先问一下上传的人</td></tr><tr><td>追加解封中</td><td>原有版本仍锁着，正在补充新版本</td><td>原有版本可以下载，新加的先问一下上传的人</td></tr><tr><td>封版中</td><td>正在计算校验值</td><td>等它完成，页面可以照常浏览</td></tr><tr><td>已封版</td><td>内容已锁定，和清单一致</td><td>可以放心下载</td></tr><tr><td>封版异常</td><td>有文件和清单对不上</td><td>先别用，联系系统管理员</td></tr></tbody></table></div>
+<h2 id="s9">下载版本（不用登录）</h2>
+<h3 id="s10">从首页找到版本</h3>
+<figure><img src="/help/public/anon-home.webp" alt="首页" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>首页</figcaption></figure>
+<ol><li>从“全部项目”进入，按 项目、批次、类型 一层层点进去。想回上一层，点左上角的路径。</li><li>“最新发布”列出每条版本线最新的一个版本，点版本名直接打开。右边的“最新版书签”是固定网址，存下来以后点它总是最新版。</li></ol>
+<h3 id="s11">用搜索更快</h3>
+<figure><img src="/help/public/anon-search.webp" alt="搜索" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>搜索</figcaption></figure>
+<ol><li>点顶部搜索框，或者按键盘上的 <code>/</code>。输入版本号、文件名或类名的一部分，结果会直接列出来，点一下就打开。</li></ol>
+<h3 id="s12">在发布页下载</h3>
+<figure><img src="/help/public/anon-layer.webp" alt="未登录看到的发布页" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>未登录看到的发布页</figcaption></figure>
+<ol><li>先看这里是不是“已封版”。</li><li>点“打包下载”，把这一层的全部版本下载成一个 zip。</li><li>只要其中一个版本，就点那张卡片上的“打包下载”。卡片上的大号数字是 build 号（例如 B53.07 的 07），每个子版本的最新版放在最上面，旧版本在下面的列表里。</li></ol>
+<h3 id="s13">只下载一个文件</h3>
+<figure><img src="/help/public/anon-version.webp" alt="版本文件夹" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>版本文件夹</figcaption></figure>
+<ol><li>打开版本文件夹后，点文件右边的“下载”。</li><li>点“复制链接”，可以把这一页发给同事，对方不用登录就能打开。</li></ol>
+<aside>下载中断了，用浏览器自带的“继续下载”接着下即可，不用从头开始。打包下载的 zip 不支持续传，中断后要重新下载。</aside>
+<h3 id="s14">不下载，直接看包里有什么</h3>
+<p>zip 和 jar 文件右边有“包内浏览”。</p>
+<figure><img src="/help/public/anon-pkg.webp" alt="包内浏览" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>包内浏览</figcaption></figure>
+<ol><li>左边逐层点开目录，点文件可以预览文字、PDF 和图片，也可以单独下载这一个文件。</li><li>右上角可以按文件名或类名搜索整个包。</li></ol>
+<p>包里的压缩包也能继续点开，最多 5 层。很大的内层包要先在服务器上解开，同一时间只解一个，所以可能看到“正在排队”，等几秒就好。小文件不用排队。</p>
+<p>看到“这里没展开”时，右边会写明原因，例如内层包太大或者排队超时。这时下载整包到自己电脑上看。</p>
+<h2 id="s15">登录和密码</h2>
+<p>点右上角“登录系统”，输入登录名和密码。账号由系统管理员创建，一人一个，不要共用，因为封版和删除记录会写上你的名字。</p>
+<figure><img src="/help/member/login.webp" alt="登录页" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>登录页</figcaption></figure>
+<p>第一次登录后请马上改密码：</p>
+<figure><img src="/help/member/user-menu.webp" alt="用户菜单" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>用户菜单</figcaption></figure>
+<ol><li>点右上角自己的名字。</li><li>点“修改密码”，填当前密码和新密码。</li></ol>
+<figure><img src="/help/member/password.webp" alt="修改密码" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>修改密码</figcaption></figure>
+<aside>连续输错密码会被临时锁定。等 15 分钟，或者请系统管理员解锁。</aside>
+<h2 id="s16">上传版本</h2>
+<h3 id="s17">第一步：准备好文件夹</h3>
+<p>如果批次还不存在，先进入项目页建一个。</p>
+<figure><img src="/help/member/mkdir.webp" alt="新建文件夹" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>新建文件夹</figcaption></figure>
+<ol><li>点“新建文件夹”。</li><li>输入批次号，点“创建”。</li></ol>
+<p>进入批次后，用同样的办法新建类型层，名称只能选“正式版本”或“功能版本”。</p>
+<h3 id="s18">第二步：上传</h3>
+<figure><img src="/help/member/upload-menu.webp" alt="上传菜单" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>上传菜单</figcaption></figure>
+<ol><li>打开类型层（发布页），点“上传”。</li><li>选“上传文件夹”，再选你电脑上的版本文件夹。文件夹里的结构会原样保留。</li></ol>
+<p>也可以把一个或多个文件夹直接拖到页面上。</p>
+<h3 id="s19">第三步：看上传队列</h3>
+<figure><img src="/help/member/upload-running.webp" alt="正在上传" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>正在上传</figcaption></figure>
+<ol><li>右下角的队列显示每个文件传了多少。收起它不影响上传，但<strong>不要关闭或刷新页面</strong>，否则会中断。</li><li>需要让出网络时点“全部暂停”，再点“继续上传”就会接着传。</li></ol>
+<p>服务器上已经有的内容不会重复传，所以新版包往往比第一次快。传完后每个文件都会核对校验值，不一致不会入库。</p>
+<figure><img src="/help/member/upload-queue.webp" alt="上传完成" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>上传完成</figcaption></figure>
+<ol><li>全部传完后会问你要不要封版。内容还没齐就点“稍后再说”，齐了再点“封版”。</li></ol>
+<h3 id="s20">遇到同名文件</h3>
+<figure><img src="/help/member/upload-conflict.webp" alt="同名文件" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>同名文件</figcaption></figure>
+<ol><li>系统默认不替换。确实要换，勾选“替换这些文件”，再点“开始替换上传”。旧文件会进回收区，可以恢复。</li><li>不想换就点“不替换，跳过这些”，其余文件照常上传。</li></ol>
+<h3 id="s21">上传到一半断了</h3>
+<p>网络短暂中断会自动接上，不用管。断得久了，文件会标成“失败”。已传的部分默认只保留 10 分钟，恢复后尽快点“重试”，就从断开的地方继续。把失败的文件移出列表，等于放弃已传的部分。</p>
+<p>如果是磁盘空间不够导致的失败，已传的部分不会保留，请先让系统管理员清理空间，再点“重试”从头传。</p>
+<p>如果页面被关掉或刷新了，请在 10 分钟内重新打开，右下角会出现“有 N 个文件未传完”，点开它：</p>
+<figure><img src="/help/member/upload-resume.webp" alt="续传" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>续传</figcaption></figure>
+<ol><li>点“续传”，再选一次<strong>同一个</strong>文件，就会从断点继续。选错了或文件改过，系统会提示不符，原来的记录不受影响。</li><li>不想传了就点“放弃”。</li></ol>
+<h2 id="s22">封版</h2>
+<p>封版会给这一层的全部文件生成一份校验清单，并锁住内容。封版后才能推送 JFrog。</p>
+<figure><img src="/help/member/layer-unsealed.webp" alt="未封版的发布页" width="1600" height="1348" loading="lazy" decoding="async"><figcaption>未封版的发布页</figcaption></figure>
+<ol><li>上传完成后，核对版本文件夹的数量、文件数和总大小。</li><li>点深色条里的“封版”。</li></ol>
+<figure><img src="/help/member/seal-confirm.webp" alt="封版确认" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>封版确认</figcaption></figure>
+<ol><li>看清楚封的是哪一层，点“封版”确认。</li></ol>
+<p>封版完成后，页面变成“已封版”，深色条里的主按钮换成“上传到 JFrog”：</p>
+<figure><img src="/help/member/layer-sealed.webp" alt="已封版的发布页" width="1600" height="1536" loading="lazy" decoding="async"><figcaption>已封版的发布页</figcaption></figure>
+<aside>封版锁的是整个类型层，不是单个版本文件夹。封版后要加内容，得先解封，见“封版之后要改、要删”。</aside>
+<h3 id="s23">封版和推送一次做完</h3>
+<p>内容已经核对好，不需要中间停下来验证时，用“完成并发布”：</p>
+<figure><img src="/help/member/one-click.webp" alt="完成并发布" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>完成并发布</figcaption></figure>
+<ol><li>点深色条里的“完成并发布”。弹框会写明要上传几个版本，点“查看版本名单”核对，再确认。系统会依次封版、检查、上传 JFrog、核对，中途不用再点，做完页面自动更新。</li></ol>
+<aside>还没封版时，会推送这一层的<strong>全部</strong>版本，包括旧版本。已经封版时，只推送勾选的版本。空文件夹和名字里含 JFrog 不允许字符的版本不会推，弹框的“不上传”一栏会列出是哪些、为什么。</aside>
+<p>需要开发先验证的版本，不要用这个按钮。先单独封版，验证通过后再按“推送到 JFrog”一章推送。</p>
+<h2 id="s24">推送到 JFrog</h2>
+<figure><img src="/help/member/jfrog-pick.webp" alt="选择要推送的版本" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>选择要推送的版本</figcaption></figure>
+<ol><li>在已封版的发布页点“上传到 JFrog”，系统会先检查 JFrog 上的现状。上次没有传完时，这个按钮叫“继续上传”。能传的已经帮你勾好，不想传的可以取消勾选。</li><li>标着“需先清理远端”的传不了，因为 JFrog 上这个位置已经有不同的内容。</li><li>点“确认上传”。</li></ol>
+<figure><img src="/help/member/jfrog-running.webp" alt="推送进行中" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>推送进行中</figcaption></figure>
+<p>关掉面板或关掉浏览器都不影响，任务在服务器上继续跑。发布页的深色条里也有总进度，点“查看上传进度”可以再打开面板。传完后系统会逐个核对文件。</p>
+<figure><img src="/help/member/jfrog-done.webp" alt="推送结果" width="1600" height="1658" loading="lazy" decoding="async"><figcaption>推送结果</figcaption></figure>
+<ol><li>卡片显示“已上传”，说明 JFrog 上的内容和封版清单一致，这个版本就发布完成了。</li></ol>
+<h3 id="s25">显示“需先清理远端”怎么办</h3>
+<figure><img src="/help/member/jfrog-blocked.webp" alt="需先清理远端" width="1600" height="2001" loading="lazy" decoding="async"><figcaption>需先清理远端</figcaption></figure>
+<ol><li>说明 JFrog 上这个位置已经有不同的内容。点“展开明细”可以看到是哪些文件不一致。</li><li>点“复制路径”，发给 JFrog 版本管理员，请对方核实后清理。</li></ol>
+<p>本站<strong>永远不会删除或覆盖</strong> JFrog 上的文件，所以只能请人处理：</p>
+<ul><li>清理后页面会自动重新检查，也可以点“重新检查”。</li><li>状态变了以后，再点深色条里的“上传到 JFrog”或“继续上传”推送。</li></ul>
+<p>更稳妥的做法是不清理，把版本换一个新的 build 号重新上传。</p>
+<h3 id="s26">推送失败或中断</h3>
+<p>点深色条里的“继续上传”。已经传好的文件不会重传，只补缺的部分。</p>
+<h2 id="s27">封版之后要改、要删</h2>
+<h3 id="s28">看看内容有没有被动过</h3>
+<figure><img src="/help/member/layer-more.webp" alt="更多操作" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>更多操作</figcaption></figure>
+<ol><li>点“更多操作”。</li><li>点“校验完整性”，系统会重新读一遍全部文件，和封版清单逐个比对。</li><li>“历史封版记录”可以看到谁在什么时候封过版。</li></ol>
+<figure><img src="/help/member/verify.webp" alt="校验通过" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>校验通过</figcaption></figure>
+<h3 id="s29">解封，补充内容</h3>
+<figure><img src="/help/member/unseal.webp" alt="解封" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>解封</figcaption></figure>
+<ol><li>在“更多操作”里点“解封”，照提示输入确认文字。</li><li>点“解封”。</li></ol>
+<p>解封后只能<strong>追加</strong>新版本，原来已封版的版本还是锁着的，页面显示“追加解封中”。补完后要重新封版。</p>
+<h3 id="s30">清理旧的功能版</h3>
+<p>功能版本反复出，旧的可以一次清掉，每个子版本只留最新的一个。</p>
+<figure><img src="/help/member/clean-old.webp" alt="清理旧功能版" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>清理旧功能版</figcaption></figure>
+<p>已封版和追加解封中都可以清理。</p>
+<ol><li>在功能版本的发布页，点“旧版本”标题右边的“清理 N 个旧版”，在弹框里点“看是哪 N 个”展开核对。</li><li>填写原因和确认文字，再点“清理”。</li></ol>
+<p>清理掉的版本在回收区保留 7 天，系统管理员可以恢复。</p>
+<h3 id="s31">删除一个版本（仅系统管理员）</h3>
+<p>不管是未封版、已封版还是追加解封中，步骤都一样，每次只删一个版本，其他版本不受影响。</p>
+<figure><img src="/help/member/delete-version.webp" alt="删除版本文件夹" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>删除版本文件夹</figcaption></figure>
+<ol><li>在版本卡片上点垃圾桶图标，填写删除原因。原因会写进审计日志。</li><li>照提示输入版本名，点“删除本版本”。</li></ol>
+<p>删完以后，这一层回到原来的状态：</p>
+<ul><li>已封版的，系统自动重新封版，还是“已封版”。</li><li>追加解封中的，仍是“追加解封中”，其他旧版本继续锁定，可以接着上传新版本。</li></ul>
+<p>删掉的版本先进“空间管理”的回收区，保留期内可以恢复。追加解封中删掉的旧版本，在同一次解封里恢复后会重新锁定。这一层已经重新封版的，要先追加解封再恢复。</p>
+<p>正在封版、正在推送 JFrog，或者封版异常时不能删，弹框会写明原因。</p>
+<aside>在本站删除任何东西，都不会影响 JFrog 上已有的内容。</aside>
+<h2 id="s32">版本比对和共享区</h2>
+<h3 id="s33">看这个版本改了什么</h3>
+<p>正式版本封版后，会自动和上一批次的正式版本比对，结论写在版本卡片上。点结论打开报告：</p>
+<figure><img src="/help/member/diff-report.webp" alt="比对报告" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>比对报告</figcaption></figure>
+<ol><li>顶部是新增、修改、删除的文件数量和 SQL 变化数量。</li><li>用标签页切换文件差异、第三方 JAR 和 SQL 变更清单。</li></ol>
+<figure><img src="/help/member/diff-sql.webp" alt="SQL 变更清单" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>SQL 变更清单</figcaption></figure>
+<p>SQL 清单只包含 mapper 文件里的语句。写在 Java 代码或注解里的 SQL 不在清单里，要到文件差异里看。</p>
+<p>想比较任意两个版本，点顶部“版本比对”：</p>
+<figure><img src="/help/member/diff-home.webp" alt="手动比对" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>手动比对</figcaption></figure>
+<ol><li>选旧版本和新版本，点“开始比对”。</li></ol>
+<h3 id="s34">共享区</h3>
+<p>共享区用来放工具、文档这类不属于某个版本的文件，任何人不登录就能下载。</p>
+<figure><img src="/help/member/share-user.webp" alt="共享区" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>共享区</figcaption></figure>
+<ol><li>登录后点“上传文件”，或直接把文件拖进来。</li><li>不要的文件点垃圾桶图标，删除后先进共享区自己的回收区，可以恢复。</li></ol>
+<aside>共享区谁都能打开，不要放密码、密钥和客户资料。</aside>
+<h2 id="s35">系统管理员的设置</h2>
+<p>下面的页面都从右上角自己的名字进入。</p>
+<h3 id="s36">管理账号</h3>
+<figure><img src="/help/member/admin-users.webp" alt="账号列表" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>账号列表</figcaption></figure>
+<ol><li>点“新增版本管理员”创建账号。</li><li>点“编辑”改姓名和角色；点“更多”可以重置密码、禁用或删除账号。</li></ol>
+<figure><img src="/help/member/admin-user-new.webp" alt="新增账号" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>新增账号</figcaption></figure>
+<p>姓名会显示在封版记录和审计日志里。初始密码请单独发给本人，并提醒对方首次登录后修改。</p>
+<h3 id="s37">给脚本用的 API 令牌</h3>
+<figure><img src="/help/member/admin-token.webp" alt="API 令牌" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>API 令牌</figcaption></figure>
+<ol><li>填写用途和有效期，只勾选需要的权限。</li><li>点“创建 API 令牌”。令牌<strong>只显示这一次</strong>，请马上复制保存。</li></ol>
+<p>令牌不用了，或者怀疑泄露了，就在列表里点“吊销”，立即失效。</p>
+<h3 id="s38">设置 JFrog 仓库路径</h3>
+<figure><img src="/help/member/admin-jfrog-path.webp" alt="JFrog 仓库路径" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>JFrog 仓库路径</figcaption></figure>
+<ol><li>填写默认路径。版本文件夹名会自动接在后面，不用写。</li><li>先看下面的展开预览对不对，再保存。</li></ol>
+<p>改动只影响之后的推送，不会移动 JFrog 上已有的文件。</p>
+<h3 id="s39">清理空间</h3>
+<figure><img src="/help/member/admin-space-select.webp" alt="空间管理" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>空间管理</figcaption></figure>
+<ol><li>勾选要清理的批次，底部会显示能释放多少空间。</li><li>点“删除所选”，照提示确认。</li></ol>
+<p>删掉的内容先进本页下方的回收区，默认保留 30 天，到期自动清除。要找回，在回收区点“恢复”；要马上腾出磁盘，点“清空回收区”，清空后就找不回来了。</p>
+<h3 id="s40">开放范围与功能开关</h3>
+<figure><img src="/help/member/admin-access.webp" alt="开放范围与功能开关" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>开放范围与功能开关</figcaption></figure>
+<ol><li>每项只读功能都可以单独开关。</li><li>选择这项功能是免登录，还是要登录才能用。改完记得点“保存配置”。</li></ol>
+<p>上传、封版、删除始终要登录，不受这里影响。</p>
+<h3 id="s41">查审计日志</h3>
+<figure><img src="/help/member/admin-audit.webp" alt="审计日志" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>审计日志</figcaption></figure>
+<ol><li>按操作人、动作或对象路径筛选，再点“查询”。</li></ol>
+<h2 id="s42">常见问题</h2>
+<p>下面没有写到的，请把页面地址、出现的时间和提示文字发给系统管理员。</p>
+<div class="help-table"><table><thead><tr><th>现象</th><th>原因和办法</th></tr></thead><tbody><tr><td>打开下载提示“并发已达上限”</td><td>同时下载的人太多，等几秒后刷新重试</td></tr><tr><td>包内浏览显示“这里没展开”</td><td>内层包太大、排队超时或服务器临时空间不够，点那一行可以看原因。先下载整包，或者过 1 分钟重新打开</td></tr><tr><td>显示“封版异常”</td><td>有文件和清单对不上，先不要用，联系系统管理员</td></tr><tr><td>看不到比对或 SQL 清单</td><td>这项功能要登录，或者被系统管理员关了</td></tr></tbody></table></div>
+<h3 id="s43">上传、封版和推送时</h3>
+<div class="help-table"><table><thead><tr><th>现象</th><th>原因和办法</th></tr></thead><tbody><tr><td>看不到“上传”按钮</td><td>没有登录，或者这一层已经封版。封版了要先解封</td></tr><tr><td>提示名称只能是正式版本或功能版本</td><td>批次下面这一层只允许这两个名字</td></tr><tr><td>提示空间不足，上传没有开始</td><td>请系统管理员清理旧批次，并清空回收区</td></tr><tr><td>显示“封版异常”</td><td>联系系统管理员核查，不要自己改文件</td></tr><tr><td>误删了版本</td><td>联系系统管理员，在保留期内可以从回收区恢复</td></tr><tr><td>推送显示“需先清理远端”</td><td>见“推送到 JFrog”一章</td></tr><tr><td>操作时提示登录已过期</td><td>重新登录就行，后台的推送任务不会中断</td></tr></tbody></table></div>
+</article>

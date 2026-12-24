@@ -46,10 +46,10 @@ const featureCleanupRetentionDays = 7
 const featureCleanupTag = "fclean"
 
 var (
-	errNotFeatureLayer  = errors.New("清理旧功能版只能用于“功能版本”类型层")
-	errNotCleanable     = errors.New("只能清理已有更新 build 的旧功能版本；每个子版本最新的一个不能清理")
-	errLayerInWindow    = errors.New("类型层处于解封窗口、正在封版或“需要处理”，请先处理后再清理")
-	errCleanupPublising = errors.New("类型层正在发布，发布结束前不能清理")
+	errNotFeatureLayer   = errors.New("清理旧功能版只能用于“功能版本”类型层")
+	errNotCleanable      = errors.New("只能清理已有更新 build 的旧功能版本；每个子版本最新的一个不能清理")
+	errLayerNotCleanable = errors.New("类型层正在封版或处于“需要处理”，请先处理后再清理")
+	errCleanupPublising  = errors.New("类型层正在发布，发布结束前不能清理")
 )
 
 type featureCleanupReq struct {
@@ -70,7 +70,12 @@ type featureCleanupJournal struct {
 	// Kind: "" for 清理旧功能版, journalKindDelete for a one-step
 	// version delete in a sealed layer (redesign v2 D7). Both share
 	// this journal and its start-up recovery.
-	Kind      string         `json:"kind,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	// Window (0.9.1): the folder is a locked version inside an open
+	// unseal window. The action only changes the window's baseline
+	// (seal.DropLocked / seal.Relock) and its recovery never reseals.
+	Window    string         `json:"window,omitempty"`
+	WindowAt  time.Time      `json:"window_at,omitzero"` // when that window was opened: tells it from a later one
 	Layer     string         `json:"layer"`
 	Folder    string         `json:"folder"`
 	WasSealed bool           `json:"was_sealed"`
@@ -91,6 +96,15 @@ func (s *Server) cleanupJournalPath(layer string) string {
 }
 
 func (s *Server) saveCleanupJournal(j *featureCleanupJournal) error {
+	// One journal per layer: never write over one still to be finished.
+	if why := s.seals.Held(j.Layer); why != "" {
+		return fmt.Errorf("%w：%s", seal.ErrLayerHeld, why)
+	}
+	if j.Window != "" && j.WindowAt.IsZero() {
+		if lr := s.seals.LayerRecordOf(j.Layer); lr != nil && lr.Guard != nil {
+			j.WindowAt = lr.Guard.At
+		}
+	}
 	if err := os.MkdirAll(s.cleanupJournalDir(), 0o755); err != nil {
 		return err
 	}
@@ -108,6 +122,7 @@ func (s *Server) saveCleanupJournal(j *featureCleanupJournal) error {
 
 func (s *Server) dropCleanupJournal(layer string) {
 	_ = os.Remove(s.cleanupJournalPath(layer))
+	s.seals.Unhold(layer)
 }
 
 // featureFoldersOnDisk lists the version folders of a layer.
@@ -256,8 +271,8 @@ func (s *Server) handleFeatureCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lr := s.seals.LayerRecordOf(layer)
-	if lr != nil && (lr.State == seal.StateSealing || lr.State == seal.StateAbnormal || lr.Guard != nil) {
-		refuse(http.StatusConflict, "cleanup_blocked", errLayerInWindow.Error())
+	if lr != nil && (lr.State == seal.StateSealing || lr.State == seal.StateAbnormal) {
+		refuse(http.StatusConflict, "cleanup_blocked", errLayerNotCleanable.Error())
 		return
 	}
 	releaseOp, ok := s.beginLayerOp(w, layer, "清理旧功能版")
@@ -341,8 +356,8 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	} else if _, ok := cur[folder]; !ok {
 		return errNotCleanable
 	}
-	if lr := s.seals.LayerRecordOf(layer); lr != nil && (lr.State == seal.StateSealing || lr.State == seal.StateAbnormal || lr.Guard != nil) {
-		return errLayerInWindow
+	if lr := s.seals.LayerRecordOf(layer); lr != nil && (lr.State == seal.StateSealing || lr.State == seal.StateAbnormal) {
+		return errLayerNotCleanable
 	}
 	remote, err := s.remoteNoteReadOnly(ctx, layer, folder)
 	if err != nil {
@@ -357,6 +372,24 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	wasSealed := lr != nil && lr.State == seal.StateSealed
 	before := layerStateText(lr)
 	digest := s.packingDigestOf(layer, folder)
+	if s.seals.LockedInWindow(verRel) {
+		// 0.9.1: an old version locked by an open unseal window goes
+		// without closing the window.
+		j := &featureCleanupJournal{Window: windowDrop, Layer: layer, Folder: folder, Reason: reason, Op: op, At: time.Now(), Size: size}
+		session, werr := s.dropFromWindow(j, abs, func(before func(string) error) (string, string, error) {
+			return s.moveFeatureToTrash(abs, verRel, before)
+		}, s.afterFeatureTrashed)
+		if werr != nil {
+			s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, s.sanitizePublic("失败（"+werr.detail+"）："+werr.Error()))
+			return errors.New(s.sanitizePublic(werr.Error()))
+		}
+		tail := s.windowTailText(layer, op)
+		superseded := s.supersedeV1SessionsFor(verRel)
+		s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, fmt.Sprintf(
+			"成功（只删中转站，移入回收区 %s，保留 %d 天）；大小 %s；原因：%s；清理前层状态：%s；清理后层状态：%s；装箱单摘要：%s；%s；%s；作废入库会话 %d 个",
+			session, featureCleanupRetentionDays, itoaBytes(size), reason, before, layerStateText(s.seals.LayerRecordOf(layer)), digest, tail, remote, superseded))
+		return nil
+	}
 	j := &featureCleanupJournal{Layer: layer, Folder: folder, WasSealed: wasSealed, Reason: reason, Op: op, At: time.Now(), Size: size}
 	if err := s.saveCleanupJournal(j); err != nil {
 		return fmt.Errorf("写清理日志失败：%w", err)
@@ -430,6 +463,10 @@ func (s *Server) cleanOneFeature(ctx context.Context, layer, folder, reason stri
 	others := "其余版本摘要不变（重封校验通过）"
 	if !wasSealed {
 		others = "类型层未封版，无需重封"
+		if s.seals.UnsealModeOf(layer) == seal.UnsealDelete {
+			others = s.windowTailText(layer, op)
+			after = layerStateText(s.seals.LayerRecordOf(layer))
+		}
 	}
 	s.auditOp(op.Login, op.IP, "清理旧功能版", verRel, fmt.Sprintf(
 		"成功（只删中转站，移入回收区 %s，保留 %d 天）；大小 %s；原因：%s；清理前层状态：%s；清理后层状态：%s；装箱单摘要：%s；%s；%s；作废入库会话 %d 个",
@@ -549,6 +586,10 @@ func (s *Server) recoverFeatureCleanups() {
 			continue
 		}
 		verRel := j.Layer + "/" + j.Folder
+		if j.Window != "" {
+			s.recoverWindowJournal(&j)
+			continue
+		}
 		where := "原位"
 		if j.Session != "" {
 			sessDir := filepath.Join(s.trashDir, j.Session)

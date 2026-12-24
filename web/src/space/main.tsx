@@ -16,7 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, errorCode, errorMessage, isAuthError, postJSON } from "../lib/api";
 import { fmtBytes } from "../lib/format";
 import { Icon } from "../lib/icons";
-import { toast } from "../lib/vr";
+import { sealInfo, toast } from "../lib/vr";
 import type {
   BatchBlockedItem,
   Blocker,
@@ -45,8 +45,6 @@ const win = window as unknown as { VRC?: VRCBridge };
 const vrc = (): VRCBridge => win.VRC ?? ({} as VRCBridge);
 
 const GIB = 1073741824;
-const SEAL_TEXT: Record<string, string> = { sealed: "已封版", unsealed: "未封版", sealing: "封版中", abnormal: "封版异常" };
-const SEAL_TONE: Record<string, string> = { sealed: "sealed", unsealed: "pending", sealing: "progress", abnormal: "danger" };
 
 function baseName(rel: string): string {
   const parts = String(rel).split("/");
@@ -1098,7 +1096,7 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
 
                       {blocked && (
                         <div class="blockers" id={blkId}>
-                          <p class="blk-title">{blockers.some((x) => x.code === "sealed") ? "已封版，不能删除：" : "现在不能删除这个批次："}</p>
+                          <p class="blk-title">{blockers.some((x) => x.code === "sealed") ? "内容已锁定，不能删除：" : "现在不能删除这个批次："}</p>
                           <ul>
                             {blockers.map((blk, bi) => (
                               <li key={bi} data-code={blk.code || ""} data-tone={blk.code === "sealed" ? "sealed" : blk.code === "bad_request" ? "danger" : "pending"}>
@@ -1112,13 +1110,13 @@ function SpaceApp({ cfg }: { cfg: SpaceConfig }) {
 
                       <div class="sp-layers">
                         {sortLayers(b.layers).map((l) => {
-                          const st = l.seal_state || "unsealed";
+                          const info = sealInfo(l.seal_state || "unsealed", l.unseal_mode);
                           return (
                             <div class="sp-layer-row" data-tone={l.name === "正式版本" ? "formal" : "feature"} key={l.rel}>
                               <span class="sp-layer-bar" aria-hidden="true" />
                               <div class="sp-layer-info">
                                 <span class="sp-layer-name">{l.name}</span>
-                                <span class="cap" data-tone={SEAL_TONE[st] || "idle"}>{SEAL_TEXT[st] || st}</span>
+                                <span class="cap" data-tone={info.tone}>{info.text}</span>
                                 {l.jfrog_summary && <span class="sp-layer-jf">JFrog：{l.jfrog_summary}</span>}
                               </div>
                               {cfg.isAdmin && (

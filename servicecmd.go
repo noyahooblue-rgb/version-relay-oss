@@ -44,6 +44,12 @@ func serviceToRemove(o svcOptions) (string, error) {
 	return in.ServiceName, nil
 }
 
+// serviceBinPath is the command line a service is registered with. Windows
+// takes backslashes in it literally: Go's %q would double them.
+func serviceBinPath(exe, cfg string) string {
+	return `"` + exe + `" serve -config "` + cfg + `"`
+}
+
 // registeredExe takes the program out of a service's registered command line.
 func registeredExe(cmdline string) string {
 	cmdline = strings.TrimSpace(cmdline)

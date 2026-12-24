@@ -1,0 +1,35 @@
+/* 帮助页：左边目录，右边正文。正文由 docs/manual/tools/build.mjs 生成。 */
+.help-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-10); align-items: start; }
+.help-toc { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-13); }
+.help-toc a { padding: 7px 12px; border-radius: var(--r-ctl); color: var(--text-2); text-decoration: none; transition: background var(--dur-micro) var(--ease-enter); }
+.help-toc a:hover { background: var(--bg-hover); color: var(--text-1); }
+
+.help-doc { font-size: var(--fs-15); line-height: 1.75; color: var(--text-1); }
+.help-doc > :first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.help-doc h2 { margin: var(--sp-10) 0 var(--sp-3); padding-top: var(--sp-8); border-top: 1px solid var(--line); font-size: var(--fs-22); font-weight: var(--fw-semibold); }
+.help-doc h3 { margin: var(--sp-8) 0 var(--sp-2); font-size: var(--fs-17); font-weight: var(--fw-semibold); }
+.help-doc h2, .help-doc h3 { scroll-margin-top: 84px; line-height: 1.35; }
+.help-doc p, .help-doc ul { margin: 0 0 var(--sp-3); }
+.help-doc ul { padding-left: 22px; }
+.help-doc li { margin-bottom: 6px; }
+.help-doc strong { font-weight: var(--fw-semibold); }
+.help-doc code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint); font-size: .92em; }
+/* 步骤号和截图上的红圈是同一个样子 */
+.help-doc ol { margin: 0 0 var(--sp-3); padding: 0; list-style: none; counter-reset: step; }
+.help-doc ol li { position: relative; padding-left: 34px; counter-increment: step; }
+.help-doc ol li::before { content: counter(step); position: absolute; left: 0; top: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--btn-danger-bg); color: var(--on-accent); font-size: var(--fs-12); font-weight: var(--fw-semibold); line-height: 22px; text-align: center; }
+.help-doc figure { margin: var(--sp-5) 0; }
+.help-doc img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+.help-doc figcaption { margin-top: 6px; font-size: var(--fs-13); color: var(--text-2); }
+.help-doc aside { margin: 0 0 var(--sp-5); padding: 12px 16px; border-radius: 14px; background: var(--bg-tint); }
+.help-table { margin: 0 0 var(--sp-5); overflow-x: auto; }
+.help-table table { width: 100%; border-collapse: collapse; }
+.help-table th, .help-table td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.help-table th { font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--text-2); white-space: nowrap; }
+.help-table td:first-child { min-width: 9em; font-weight: var(--fw-semibold); }
+.help-more { margin: var(--sp-10) 0 0; color: var(--text-2); text-align: center; }
+
+@media (max-width: 820px) {
+  .help-body { grid-template-columns: minmax(0, 1fr); }
+  .help-toc { position: static; }
+}

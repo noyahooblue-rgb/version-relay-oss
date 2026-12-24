@@ -14,6 +14,7 @@ export type SpaceLayer = {
   rel: string;
   name: string;
   seal_state?: string;
+  unseal_mode?: string;
   jfrog_summary?: string;
 };
 

@@ -11,7 +11,8 @@
 <body>
 {{/* 0.8.2 §2.1 V2/F9：只读态。类型层 sealed / sealing / abnormal 均为冻结；带 0.7.0 旧封版的版本文件夹同样冻结。
      冻结时上传 / 新建 / 删除入口一律不渲染（隐藏，不置灰）。 */}}
-{{$frozen := or (and .LayerState (ne .LayerState "unsealed")) .LegacySealed}}
+{{$frozen := or (and .LayerState (ne .LayerState "unsealed")) .LegacySealed .WindowLocked}}
+{{/* 0.9.1：追加 / 删除解封窗口内，解封前就有的版本仍然锁定，和冻结一样不给写入入口。 */}}
 {{/* 0.8.3 第二批 #4：类型层发布页的文件表只列层根散落文件，版本文件夹只以卡片呈现。 */}}
 {{$layerPage := and .IsLayerDir .TypeNameValid}}
 {{template "topbar" .}}
@@ -31,6 +32,8 @@
           {{if .Sealed}}<span class="cap" id="seal-cap" data-tone="sealed" tabindex="0" data-tip-title="已封版" data-tip="内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>
           {{else if eq .LayerState "sealing"}}<span class="cap" id="seal-cap" data-tone="progress" tabindex="0" data-tip-title="封版中" data-tip="正在计算校验值，期间不能修改；页面可以照常浏览。"><span class="spin-dot"></span>封版中</span>
           {{else if eq .LayerState "abnormal"}}<span class="cap" id="seal-cap" data-tone="danger" tabindex="0" data-tip-title="封版异常" data-tip="有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」；若属复封不一致等需要处理状态，由系统管理员核查后点「清除需要处理」。"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>封版异常</span>
+          {{else if eq .UnsealMode "append"}}<span class="cap" id="seal-cap" data-tone="pending" tabindex="0" data-tip-title="追加解封中" data-tip="旧版本已锁定，只能加新版本；系统管理员可以删除单个版本。加完重新封版，才能上传 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>追加解封中</span>
+          {{else if eq .UnsealMode "delete"}}<span class="cap" id="seal-cap" data-tone="pending" tabindex="0" data-tip-title="删除解封中" data-tip="只放开了一个版本，其他版本已锁定；系统管理员可以删除单个版本。处理完重新封版，才能上传 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>删除解封中</span>
           {{else}}<span class="cap" id="seal-cap" data-tone="pending" tabindex="0" data-tip-title="未封版" data-tip="内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>未封版</span>{{end}}
           {{if .LoggedIn}}<span class="cap" id="sum-cap" data-tone="idle" hidden></span>{{end}}
       </div>
@@ -104,7 +107,7 @@
       <p class="meta">
         {{if .TypeNameValid}}<span class="kind" data-tone="{{if eq .LayerName "正式版本"}}formal{{else}}feature{{end}}">{{.LayerName}}</span>{{end}}
         <span><span data-count-of="#entries .frow[data-name]:not([data-dir])">0</span> 个文件 · <span data-count-of="#entries .frow[data-dir]">0</span> 个文件夹</span>
-        {{if $frozen}}<span class="cap" id="ro-cap" data-tone="{{if .LegacySealed}}legacy{{else if eq .LayerState "abnormal"}}danger{{else if eq .LayerState "sealing"}}progress{{else}}sealed{{end}}" tabindex="0" data-tip="{{if .LegacySealed}}本版本带旧版封版（0.7.0），内容保持冻结{{else}}所属类型层已冻结，文件只能浏览和下载{{end}}"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>只读</span>{{end}}
+        {{if $frozen}}<span class="cap" id="ro-cap" data-tone="{{if .LegacySealed}}legacy{{else if eq .LayerState "abnormal"}}danger{{else if eq .LayerState "sealing"}}progress{{else}}sealed{{end}}" tabindex="0" data-tip="{{if .LegacySealed}}本版本带旧版封版（0.7.0），内容保持冻结{{else if .WindowLocked}}所属类型层正在解封，这个旧版本保持锁定，文件只能浏览和下载{{else}}所属类型层已冻结，文件只能浏览和下载{{end}}"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>只读</span>{{end}}
         {{if .LoggedIn}}<span class="cap" id="vf-jfrog-cap" data-tone="idle" hidden></span>{{end}}
       </p>
     </div>
@@ -125,6 +128,8 @@
     <p class="grow">所属类型层「{{.LayerName}}」<b>封版中</b>：期间不能上传、新建或删除；文件仍可浏览和下载。</p>
     {{else if eq .LayerState "abnormal"}}<svg class="i" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.4zM12 10v4.5m0 3v.01"/></svg>
     <p class="grow">所属类型层「{{.LayerName}}」<b>封版异常</b>：内容与封版清单不一致，本层保持锁定（只读）。请到发布页用「校验完整性」核查。</p>
+    {{else if .WindowLocked}}<svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>
+    <p class="grow">所属类型层「{{.LayerName}}」<b>{{if eq .UnsealMode "append"}}追加解封中{{else}}删除解封中{{end}}</b>：这个旧版本保持锁定，只能浏览和下载；系统管理员可以在发布页删除它。</p>
     {{else}}<svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-2"/></svg>
     <p class="grow">所属类型层「{{.LayerName}}」<b>未封版</b>：内容还可以修改。改完到发布页封版，封版后才能上传 JFrog。</p>
     {{end}}
@@ -214,8 +219,8 @@
         <div class="strip-main">
           <span class="strip-mark" id="strip-mark" aria-hidden="true"></span>
           <div class="grow" aria-live="polite">
-            <h2 id="strip-title" tabindex="-1">{{if .Sealed}}已封版{{else if eq .LayerState "sealing"}}正在封版{{else if eq .LayerState "abnormal"}}封版异常{{else}}还没有封版{{end}}</h2>
-            <p id="strip-sub">{{if .Sealed}}正在读取 JFrog 状态…{{else if eq .LayerState "sealing"}}封版期间不能修改，页面可以照常浏览。{{else if eq .LayerState "abnormal"}}文件和封版清单对不上，先校验完整性。{{else}}内容还可以修改。改完封版，才能上传到 JFrog。{{end}}</p>
+            <h2 id="strip-title" tabindex="-1">{{if .Sealed}}已封版{{else if eq .LayerState "sealing"}}正在封版{{else if eq .LayerState "abnormal"}}封版异常{{else if eq .UnsealMode "append"}}追加解封中{{else if eq .UnsealMode "delete"}}删除解封中{{else}}还没有封版{{end}}</h2>
+            <p id="strip-sub">{{if .Sealed}}正在读取 JFrog 状态…{{else if eq .LayerState "sealing"}}封版期间不能修改，页面可以照常浏览。{{else if eq .LayerState "abnormal"}}文件和封版清单对不上，先校验完整性。{{else if eq .UnsealMode "append"}}旧版本已锁定，可以加新版本。加完封版，才能上传到 JFrog。{{else if .UnsealMode}}只放开了一个版本，其他版本已锁定。处理完封版。{{else}}内容还可以修改。改完封版，才能上传到 JFrog。{{end}}</p>
           </div>
           <div class="strip-acts">
         {{if eq .LayerState "unsealed"}}

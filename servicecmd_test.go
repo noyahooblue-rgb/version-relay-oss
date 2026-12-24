@@ -101,3 +101,13 @@ func TestUninstallGate(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceBinPath(t *testing.T) {
+	got := serviceBinPath(`D:\VersionRelay\version-relay.exe`, `D:\VersionRelay\my conf.yaml`)
+	if got != `"D:\VersionRelay\version-relay.exe" serve -config "D:\VersionRelay\my conf.yaml"` {
+		t.Fatalf("登记的命令行 = %s", got)
+	}
+	if registeredExe(got) != `D:\VersionRelay\version-relay.exe` {
+		t.Fatalf("读回 = %s", registeredExe(got))
+	}
+}

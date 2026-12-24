@@ -1,3 +1,4 @@
+import type { SealInfo } from "../lib/vr";
 // Shared TypeScript definitions for the browse page (web/src/browse).
 
 export type BrowseConfig = {
@@ -51,6 +52,7 @@ export type SpaceLayerStatus = {
   rel: string;
   name: string;
   seal_state?: string;
+  unseal_mode?: string;
   legacy_seal_count?: number;
   jfrog_summary?: string;
 };
@@ -68,6 +70,7 @@ export type SpaceStatusResp = {
 
 export type LayerStatusResp = {
   state?: string;
+  unseal_mode?: string;
   frozen?: boolean;
   folders?: unknown[];
   total_size?: number;
@@ -95,6 +98,7 @@ export type BatchBlockedItem = {
 };
 
 export type VRCHelpers = {
+  sealInfo: (state: string, mode?: string) => SealInfo;
   esc: (s: unknown) => string;
   fmtSize: (n: number) => string;
   icon: (name: string, cls?: string) => string;

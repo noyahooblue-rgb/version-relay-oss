@@ -82,3 +82,14 @@ test("versions of different length sort the same as on the server", () => {
     assert.deepEqual([g!.latest.name, ...g!.older.map((x) => x.name)], [...o.names].reverse());
   }
 });
+
+test("a suffix that repeats the build number does not move the build", () => {
+  const vr = load("^(?P<app>[A-Z-]+)_V(?P<ver>[\\d.]+)_B(?P<build>\\d+)(?:_R\\d+)?$");
+  const p = vr.verParts("DEMO-APP_V2.3_B7_R7") as Parts & { full: string; nums: number[][] };
+  assert.equal(p.build, "B7");
+  assert.equal(p.full, "2.3 B7");
+  // 2.3.7 where the build follows the version directly, with the same number in the suffix
+  const q = load("^(?P<app>[A-Z-]+)_V(?P<ver>\\d+\\.\\d+)\\.(?P<build>\\d+)(?:-r\\d+)?$");
+  assert.deepEqual(q.verGroups(["DEMO_V2.3.7-r7", "DEMO_V2.4.1", "DEMO_V2.3.9-r9"]).map((g) => [g.latest.name, ...g.older.map((o) => o.name)]),
+    [["DEMO_V2.4.1", "DEMO_V2.3.9-r9", "DEMO_V2.3.7-r7"]]);
+});

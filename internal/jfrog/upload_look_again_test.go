@@ -74,7 +74,10 @@ func TestForeignFileWhileWaitingIsKept(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; started() < 2; i++ {
-				if i > 1000 {
+				if tk, ok := fx.mgr.Get(task.ID); ok && terminal(tk.State) {
+					t.Fatalf("the task ended before two files started: %s %+v", tk.State, tk.Folders)
+				}
+				if i > 3000 {
 					t.Fatal("the first two files never started")
 				}
 				time.Sleep(10 * time.Millisecond)

@@ -3,6 +3,7 @@ package pkgview
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -35,7 +36,7 @@ func makeTestZip(t *testing.T, entries map[string][]byte) []byte {
 
 func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	dir := t.TempDir()
-	mgr, err := NewManager(filepath.Join(dir, "idx"), nil)
+	mgr, err := NewManager(filepath.Join(dir, "idx"), Options{TempDir: filepath.Join(dir, "tmp")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	idx, err := mgr.GetOrBuild("outer.zip", zipPath, true)
+	idx, err := mgr.GetOrBuild(context.Background(), Client{Key: "demo"}, "outer.zip", zipPath, true)
 	if err != nil {
 		t.Fatalf("GetOrBuild: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	if len(hits) != 1 {
 		t.Fatalf("Search DeepClass.class = %d hits, want 1", len(hits))
 	}
-	rc, ent, err := mgr.OpenEntry(zipPath, hits[0].Path)
+	rc, ent, err := mgr.OpenEntry(context.Background(), Request{DiskPath: zipPath, Inner: hits[0].Path})
 	if err != nil {
 		t.Fatalf("OpenEntry level-5 class: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	if len(bombHits) != 1 || !bombHits[0].Blocked || !strings.Contains(bombHits[0].NotExpandedReason, "这里没展开") {
 		t.Fatalf("expected bomb.bin to be blocked, got %+v", bombHits)
 	}
-	if _, _, err := mgr.OpenEntry(zipPath, "bomb.bin"); err == nil {
+	if _, _, err := mgr.OpenEntry(context.Background(), Request{DiskPath: zipPath, Inner: "bomb.bin"}); err == nil {
 		t.Fatal("expected OpenEntry on bomb.bin to fail")
 	}
 
@@ -125,12 +126,12 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	if escHits := Search(idx, "escape.txt", 10); len(escHits) != 0 {
 		t.Fatalf("../escape.txt must not be indexed, got %+v", escHits)
 	}
-	if _, _, err := mgr.OpenEntry(zipPath, "../escape.txt"); err == nil {
+	if _, _, err := mgr.OpenEntry(context.Background(), Request{DiskPath: zipPath, Inner: "../escape.txt"}); err == nil {
 		t.Fatal("expected OpenEntry with ../ to be rejected")
 	}
 
 	// 5. GBK preview must decode cleanly without mojibake.
-	pv, _, err := mgr.PreviewEntry(zipPath, "config/说明.txt")
+	pv, _, err := mgr.PreviewEntry(context.Background(), Request{DiskPath: zipPath, Inner: "config/说明.txt"})
 	if err != nil {
 		t.Fatalf("PreviewEntry GBK: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	}
 
 	// 6. 3MB text must truncate to 2MB.
-	pvBig, _, err := mgr.PreviewEntry(zipPath, "big.log")
+	pvBig, _, err := mgr.PreviewEntry(context.Background(), Request{DiskPath: zipPath, Inner: "big.log"})
 	if err != nil {
 		t.Fatalf("PreviewEntry big.log: %v", err)
 	}
@@ -148,7 +149,7 @@ func TestNestedDepthLimitAndBombAndTraversal(t *testing.T) {
 	}
 
 	// 7. docx must be unsupported.
-	pvDocx, _, err := mgr.PreviewEntry(zipPath, "doc.docx")
+	pvDocx, _, err := mgr.PreviewEntry(context.Background(), Request{DiskPath: zipPath, Inner: "doc.docx"})
 	if err != nil {
 		t.Fatalf("PreviewEntry doc.docx: %v", err)
 	}

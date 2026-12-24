@@ -24,7 +24,10 @@ export type ConfirmOptions = {
   onConfirm?: (modal: HTMLElement) => unknown;
 };
 
+export type SealInfo = { tone: string; text: string; icon: string; tip: string };
+
 type VRC = {
+  sealInfo?: (state: string, mode?: string) => SealInfo;
   toast?: (text: string, opts?: ToastOptions) => (() => void) | undefined;
   confirm?: (opts: ConfirmOptions) => Promise<unknown>;
 };
@@ -52,4 +55,9 @@ export async function confirmValue<T = boolean>(opts: ConfirmOptions): Promise<T
   if (!c) return false;
   const v = await c(opts);
   return v ? (v as T) : false;
+}
+
+/** Words and tone for a type layer's seal state; mode is the open unseal window. */
+export function sealInfo(state: string, mode?: string): SealInfo {
+  return vrc().sealInfo?.(state, mode) ?? { tone: "idle", text: state, icon: "", tip: "" };
 }

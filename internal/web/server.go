@@ -313,7 +313,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		// app.js groups the version cards with the same rule.
 		"versionRule":        func() string { return versionRule() },
 		"versionRuleDefault": func() bool { return versionRule() == diffstore.DefaultVersionPattern },
-	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html", "templates/settings-naming.html")
+	}).ParseFS(webassets.FS, "templates/partials.html", "templates/browse.html", "templates/login.html", "templates/settings-jfrog.html", "templates/admin.html", "templates/space.html", "templates/audit.html", "templates/settings-access.html", "templates/diff.html", "templates/share.html", "templates/settings-naming.html", "templates/help.html")
 	if err != nil {
 		return nil, fmt.Errorf("解析内嵌模板失败: %w", err)
 	}
@@ -336,8 +336,14 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		return nil, err
 	}
 	sem := make(chan struct{}, cfg.Download.MaxStreams)
-	pkgMgr, err := pkgview.NewManager(filepath.Join(cfg.Storage.DataDir, "pkgindex"), func() bool {
-		return len(sem) >= 20
+	pkgTmp := filepath.Join(cfg.Storage.DataDir, "pkgtmp")
+	pkgMgr, err := pkgview.NewManager(filepath.Join(cfg.Storage.DataDir, "pkgindex"), pkgview.Options{
+		TempDir:        pkgTmp,
+		MaxNested:      uint64(cfg.PkgView.MaxNestedMB) << 20,
+		QueueWait:      time.Duration(cfg.PkgView.QueueWaitSeconds) * time.Second,
+		ProcessTimeout: time.Duration(cfg.PkgView.ProcessTimeoutSeconds) * time.Second,
+		DiskOK:         func(need int64) error { return pkgTmpDiskOK(sp, pkgTmp, cfg.Storage.Root, need) },
+		ShouldYield:    func() bool { return len(sem) >= 20 },
 	})
 	if err != nil {
 		return nil, err
@@ -544,6 +550,7 @@ func (s *Server) HashCache() *hashcache.Cache { return s.cache }
 // flushes sessions, releases the upload sessions' temp-file handles
 // and closes the logs.
 func (s *Server) Close() {
+	s.pkgIdx.Close()     // first: background index builds below may wait for a turn
 	close(s.stopCleanup) // also ends the snapshots after a seal at the next version
 	<-s.cleanupDone
 	<-s.searchDone
@@ -1059,6 +1066,8 @@ type browseData struct {
 	LayerRel        string
 	LayerName       string
 	LayerState      string // unsealed | sealing | sealed | abnormal
+	UnsealMode      string // "" | append | delete: the open unseal window (0.9.1)
+	WindowLocked    bool   // this page is inside a version the window keeps locked
 	TypeNameValid   bool
 	LegacySealed    bool // this level-4 folder carries a 0.7.0 seal
 	Sealed          bool
@@ -1131,6 +1140,8 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		data.TypeNameValid = seal.IsTypeName(data.LayerName)
 		linfo := s.seals.LayerStatus(layer)
 		data.LayerState = linfo.State
+		data.UnsealMode = s.seals.UnsealModeOf(layer)
+		data.WindowLocked = len(segs) >= 4 && s.seals.LockedInWindow(strings.Join(segs[:4], "/"))
 		data.Sealed = linfo.State == seal.StateSealed
 		data.SealStale = linfo.ManifestStale
 		data.SealStaleReason = linfo.StaleReason

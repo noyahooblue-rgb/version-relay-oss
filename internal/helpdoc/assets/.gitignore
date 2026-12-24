@@ -1,0 +1,4 @@
+# 帮助页的图片和 PDF 不进仓库（门禁不允许二进制文件）。
+# 打包时按 docs/manual/README.md 放进来，../assets.sha256 核对内容。
+*
+!.gitignore

@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -38,14 +39,25 @@ const (
 	DefaultMaxDepth = 5
 	// DefaultMaxFiles caps indexed entries per package to prevent zip-flooding.
 	DefaultMaxFiles = 50000
-	// DefaultMaxTotalUncompressed caps cumulative declared uncompressed bytes (2 GiB).
-	DefaultMaxTotalUncompressed uint64 = 2 << 30
+	// DefaultMaxTotalUncompressed caps cumulative declared uncompressed bytes (4 GiB).
+	// Every nesting level counts again, so a 384 MB archive two levels
+	// down already adds more than twice its size.
+	DefaultMaxTotalUncompressed uint64 = 4 << 30
 	// DefaultMaxCompressionRatio flags zip bombs above 100:1 (when size >= RatioCheckMinBytes).
 	DefaultMaxCompressionRatio uint64 = 200
 	// DefaultRatioCheckMinBytes avoids false positives on tiny text files (< 1 MiB).
 	DefaultRatioCheckMinBytes uint64 = 4 << 20
-	// DefaultMaxInMemArchiveBytes caps in-memory decompression of deflated nested archives (64 MiB).
+	// DefaultMaxInMemArchiveBytes caps the memory one operation uses for
+	// deflated nested archives, all levels together (64 MiB). What does
+	// not fit goes to a temp file.
 	DefaultMaxInMemArchiveBytes uint64 = 64 << 20
+	// DefaultMaxNested caps what one operation unpacks from deflated
+	// nested archives, all levels together (384 MiB).
+	DefaultMaxNested uint64 = 384 << 20
+	// DefaultQueueWait and DefaultProcessTimeout bound waiting for a turn
+	// and one unpacking step.
+	DefaultQueueWait      = 15 * time.Second
+	DefaultProcessTimeout = 60 * time.Second
 	// MaxPreviewBytes is the 2 MiB text preview limit (N9-04).
 	MaxPreviewBytes = 2 << 20
 	// MaxTempCacheEntries caps in-memory temporary indexes for unsealed archives.
@@ -68,6 +80,7 @@ type Limits struct {
 	MaxCompressionRatio  uint64
 	RatioCheckMinBytes   uint64
 	MaxInMemArchiveBytes uint64
+	MaxNested            uint64
 }
 
 // DefaultLimits returns N9-04 default safety limits.
@@ -79,6 +92,7 @@ func DefaultLimits() Limits {
 		MaxCompressionRatio:  DefaultMaxCompressionRatio,
 		RatioCheckMinBytes:   DefaultRatioCheckMinBytes,
 		MaxInMemArchiveBytes: DefaultMaxInMemArchiveBytes,
+		MaxNested:            DefaultMaxNested,
 	}
 }
 
@@ -111,11 +125,35 @@ type Index struct {
 	Warnings   []string `json:"warnings,omitempty"`
 	TotalFiles int      `json:"total_files"`
 	Entries    []Entry  `json:"entries"`
+	// MaxNested is the preview limit the index was built with (Version 2).
+	MaxNested uint64 `json:"max_nested,omitempty"`
+	// retryAt is set when something was left out for a passing reason:
+	// the index is not stored and is built again after this time.
+	retryAt time.Time
+}
+
+// indexVersion 2 records the limit the index was built with.
+const indexVersion = 2
+
+// outdated reports whether an index left something closed under limits
+// other than today's. Everything else stays valid, so changing the limit
+// does not rebuild every package.
+func (idx *Index) outdated(lim Limits) bool {
+	if idx.Version >= indexVersion && idx.MaxNested == lim.MaxNested {
+		return false
+	}
+	for i := range idx.Entries {
+		if idx.Entries[i].NotExpanded {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildStatus reports live indexing progress for unsealed packages.
 type BuildStatus struct {
 	State           string `json:"state"` // "idle" | "building" | "ready" | "error"
+	Queued          bool   `json:"queued,omitempty"`
 	FilesScanned    int    `json:"files_scanned"`
 	ArchivesScanned int    `json:"archives_scanned"`
 	Percent         int    `json:"percent"`
@@ -152,10 +190,16 @@ type YieldStats struct {
 
 // Manager coordinates archive indexing, caching, progress tracking, and G5 yielding.
 type Manager struct {
-	indexDir    string
-	limits      Limits
-	shouldYield func() bool
-	buildSem    chan struct{}
+	indexDir       string
+	limits         Limits
+	shouldYield    func() bool
+	queueWait      time.Duration
+	processTimeout time.Duration
+	queue          *queue
+	flights        *flight
+	spool          *spool
+	base           context.Context // background work ends with it
+	stop           context.CancelFunc
 
 	indexYields   atomic.Int64
 	previewYields atomic.Int64
@@ -165,10 +209,13 @@ type Manager struct {
 	memCache map[string]*Index
 	memOrder []string
 	status   map[string]*BuildStatus
-	inflight map[string]*inflightBuild
+	opening  map[string]*BuildStatus // previews in progress, by package and inner path
+	preview  map[string]*previewSlot // the current preview of each browser page
 }
 
-// YieldStats returns cumulative G5 yield and buildSem queue counters.
+type previewSlot struct{ cancel context.CancelCauseFunc }
+
+// YieldStats returns cumulative G5 yield and queue counters.
 func (m *Manager) YieldStats() YieldStats {
 	return YieldStats{
 		IndexYields:   m.indexYields.Load(),
@@ -177,41 +224,79 @@ func (m *Manager) YieldStats() YieldStats {
 	}
 }
 
-func (m *Manager) acquireWorkSlot() func() {
-	select {
-	case m.buildSem <- struct{}{}:
-	default:
-		m.semWaits.Add(1)
-		m.buildSem <- struct{}{}
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() { <-m.buildSem })
-	}
-}
-
-type inflightBuild struct {
-	done chan struct{}
-	idx  *Index
-	err  error
+// Options are the settings of a Manager; zero values mean the defaults.
+type Options struct {
+	// TempDir holds unpacked nested archives. It belongs to the Manager
+	// alone and is emptied at startup. Empty = nothing above 64 MB opens.
+	TempDir        string
+	MaxNested      uint64
+	QueueWait      time.Duration
+	ProcessTimeout time.Duration
+	// DiskOK refuses when the disk cannot take need more bytes.
+	DiskOK      func(need int64) error
+	ShouldYield func() bool
 }
 
 // NewManager creates a package view manager storing persisted indexes in indexDir.
-func NewManager(indexDir string, shouldYield func() bool) (*Manager, error) {
+func NewManager(indexDir string, opt Options) (*Manager, error) {
 	if indexDir != "" {
 		if err := os.MkdirAll(indexDir, 0o755); err != nil {
 			return nil, fmt.Errorf("创建包索引目录失败: %w", err)
 		}
 	}
-	return &Manager{
-		indexDir:    indexDir,
-		limits:      DefaultLimits(),
-		shouldYield: shouldYield,
-		buildSem:    make(chan struct{}, 2),
-		memCache:    make(map[string]*Index),
-		status:      make(map[string]*BuildStatus),
-		inflight:    make(map[string]*inflightBuild),
-	}, nil
+	lim := DefaultLimits()
+	if opt.MaxNested > 0 {
+		lim.MaxNested = opt.MaxNested
+	}
+	if opt.QueueWait <= 0 {
+		opt.QueueWait = DefaultQueueWait
+	}
+	if opt.ProcessTimeout <= 0 {
+		opt.ProcessTimeout = DefaultProcessTimeout
+	}
+	sp, err := newSpool(opt.TempDir, lim.MaxNested, opt.DiskOK)
+	if err != nil {
+		return nil, fmt.Errorf("创建预览临时目录失败: %w", err)
+	}
+	m := &Manager{
+		indexDir:       indexDir,
+		limits:         lim,
+		shouldYield:    opt.ShouldYield,
+		queueWait:      opt.QueueWait,
+		processTimeout: opt.ProcessTimeout,
+		queue:          newQueue(),
+		flights:        &flight{calls: map[string]*flightCall{}},
+		spool:          sp,
+		memCache:       make(map[string]*Index),
+		status:         make(map[string]*BuildStatus),
+		opening:        make(map[string]*BuildStatus),
+		preview:        make(map[string]*previewSlot),
+	}
+	m.base, m.stop = context.WithCancel(context.Background())
+	return m, nil
+}
+
+// Close stops background work and deletes unused temp files. Files still
+// being sent are deleted when their transfer ends, or at the next start.
+func (m *Manager) Close() {
+	m.stop()
+	m.spool.close()
+}
+
+// Explain words an error for the page, naming the way out.
+func (m *Manager) Explain(err error) string {
+	switch {
+	case errors.Is(err, ErrQueueTimeout):
+		return "现在打开大包的人较多，排队超过了等待时间，请稍后再试，也可以下载整包"
+	case errors.Is(err, ErrProcessTimeout):
+		return fmt.Sprintf("解开这个包超过了 %d 秒，已停止，请稍后再试，也可以下载整包", int(m.processTimeout/time.Second))
+	case errors.Is(err, ErrTooLarge):
+		return fmt.Sprintf("内层包解开后超过预览上限（%d MB），可以下载整包", m.limits.MaxNested>>20)
+	case errors.Is(err, ErrTempSpace):
+		return "服务器上预览用的临时空间不够，请稍后再试，也可以下载整包"
+	default:
+		return err.Error()
+	}
 }
 
 // Limits returns a copy of the configured safety limits.
@@ -258,11 +343,10 @@ func (m *Manager) Status(relPath, diskPath string, sealed bool) BuildStatus {
 		m.mu.Unlock()
 		return cp
 	}
-	if cached, ok := m.memCache[relPath]; ok && cached.FileSize == fi.Size() && cached.ModTime == fi.ModTime().UnixNano() {
-		m.mu.Unlock()
-		return BuildStatus{State: "ready", FilesScanned: cached.TotalFiles, Percent: 100}
-	}
 	m.mu.Unlock()
+	if c := m.cached(relPath, fi); c != nil {
+		return BuildStatus{State: "ready", FilesScanned: c.TotalFiles, Percent: 100}
+	}
 
 	if m.hasValidDiskIndex(relPath, fi) {
 		return BuildStatus{State: "ready", Percent: 100}
@@ -270,9 +354,35 @@ func (m *Manager) Status(relPath, diskPath string, sealed bool) BuildStatus {
 	return BuildStatus{State: "idle", Percent: 0}
 }
 
+// EntryStatus reports whether the preview of one inner file is being
+// prepared or still waits for its turn.
+func (m *Manager) EntryStatus(relPath, innerPath string) BuildStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.opening[openingKey(normalizeRel(relPath), innerPath)]; ok {
+		return *st
+	}
+	return BuildStatus{State: "idle"}
+}
+
+func openingKey(rel, inner string) string { return rel + "\x00" + inner }
+
+func (m *Manager) cached(relPath string, fi os.FileInfo) *Index {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.memCache[relPath]
+	if !ok || c.FileSize != fi.Size() || c.ModTime != fi.ModTime().UnixNano() {
+		return nil
+	}
+	if !c.retryAt.IsZero() && time.Now().After(c.retryAt) {
+		return nil
+	}
+	return c
+}
+
 // GetOrBuild returns an up-to-date Index for diskPath, loading from disk/memory
 // cache when valid, or building on demand (deduplicating concurrent builds).
-func (m *Manager) GetOrBuild(relPath, diskPath string, sealed bool) (*Index, error) {
+func (m *Manager) GetOrBuild(ctx context.Context, who Client, relPath, diskPath string, sealed bool) (*Index, error) {
 	relPath = normalizeRel(relPath)
 	fi, err := os.Stat(diskPath)
 	if err != nil {
@@ -281,63 +391,71 @@ func (m *Manager) GetOrBuild(relPath, diskPath string, sealed bool) (*Index, err
 	if fi.IsDir() {
 		return nil, ErrNotArchive
 	}
-
-	// 1. Check in-memory cache first.
-	m.mu.Lock()
-	if cached, ok := m.memCache[relPath]; ok && cached.FileSize == fi.Size() && cached.ModTime == fi.ModTime().UnixNano() {
-		m.mu.Unlock()
-		return cached, nil
-	}
-	m.mu.Unlock()
-
-	// 2. Check persisted disk index (sealed packages or previously built).
-	if idx, ok := m.loadDiskIndex(relPath, fi); ok {
-		m.putMemCache(relPath, idx)
+	t := who.ticket()
+	key := fmt.Sprintf("index\x00%s\x00%d\x00%d", relPath, fi.Size(), fi.ModTime().UnixNano())
+	// 1. In-memory cache, 2. persisted index (sealed packages).
+	if idx := m.cached(relPath, fi); idx != nil {
 		return idx, nil
 	}
-
-	// 3. Deduplicate concurrent builds for the same relPath.
-	m.mu.Lock()
-	if in, ok := m.inflight[relPath]; ok {
-		m.mu.Unlock()
-		<-in.done
-		return in.idx, in.err
+	old, ok := m.loadDiskIndex(relPath, fi)
+	if ok && !old.outdated(m.limits) {
+		m.putMemCache(relPath, old)
+		return old, nil
 	}
-	in := &inflightBuild{done: make(chan struct{})}
-	m.inflight[relPath] = in
+	// 3. Build, sharing one build between everyone who asks.
+	v, err := m.flights.do(ctx, m.queue, key, t, gaveUp, func() (any, error) {
+		if idx := m.cached(relPath, fi); idx != nil {
+			return idx, nil
+		}
+		idx, err := m.buildAndStore(ctx, t, relPath, diskPath, fi, sealed)
+		if err != nil && ok && Temporary(err) && !gaveUp(err) {
+			// An index made under the old limit is still correct,
+			// only less complete: show it and try again later.
+			old.retryAt = time.Now().Add(tempReasonRetry)
+			m.putMemCache(relPath, old)
+			return old, nil
+		}
+		return idx, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*Index), nil
+}
+
+func (m *Manager) buildAndStore(ctx context.Context, t *ticket, relPath, diskPath string, fi os.FileInfo, sealed bool) (*Index, error) {
+	m.mu.Lock()
 	m.status[relPath] = &BuildStatus{State: "building", Percent: 5, Message: "正在建立包内索引…"}
 	m.mu.Unlock()
 
-	// Limit concurrent index builds so downloads stay prioritized (G5).
-	releaseSlot := m.acquireWorkSlot()
-	idx, buildErr := m.buildIndex(relPath, diskPath, fi, sealed)
-	releaseSlot()
+	idx, err := m.buildIndex(ctx, t, relPath, diskPath, fi, sealed)
 
 	m.mu.Lock()
-	if buildErr == nil {
-		in.idx = idx
+	if err == nil {
 		m.status[relPath] = &BuildStatus{State: "ready", FilesScanned: idx.TotalFiles, Percent: 100}
 	} else {
-		in.err = buildErr
-		m.status[relPath] = &BuildStatus{State: "error", Error: buildErr.Error()}
+		m.status[relPath] = &BuildStatus{State: "error", Error: m.Explain(err)}
 	}
-	delete(m.inflight, relPath)
-	close(in.done)
 	m.mu.Unlock()
-
-	if buildErr == nil {
-		m.putMemCache(relPath, idx)
-		if sealed && m.indexDir != "" {
-			_ = m.saveDiskIndex(relPath, idx)
-		}
+	if err != nil {
+		return nil, err
 	}
-	return idx, buildErr
+	m.putMemCache(relPath, idx)
+	if sealed && idx.retryAt.IsZero() {
+		_ = m.saveDiskIndex(relPath, idx)
+	}
+	return idx, nil
 }
 
 // BuildForSealed builds and persists the index for a sealed archive file.
 func (m *Manager) BuildForSealed(relPath, diskPath string) error {
-	_, err := m.GetOrBuild(relPath, diskPath, true)
+	_, err := m.GetForSearch(relPath, diskPath)
 	return err
+}
+
+// GetForSearch is GetOrBuild for the background search index.
+func (m *Manager) GetForSearch(relPath, diskPath string) (*Index, error) {
+	return m.GetOrBuild(m.base, Client{Background: true}, relPath, diskPath, true)
 }
 
 func (m *Manager) indexFilePath(relPath string) string {
@@ -347,7 +465,7 @@ func (m *Manager) indexFilePath(relPath string) string {
 
 func (m *Manager) hasValidDiskIndex(relPath string, fi os.FileInfo) bool {
 	idx, ok := m.loadDiskIndex(relPath, fi)
-	return ok && idx != nil
+	return ok && !idx.outdated(m.limits)
 }
 
 func (m *Manager) loadDiskIndex(relPath string, fi os.FileInfo) (*Index, bool) {
@@ -424,6 +542,7 @@ func (m *Manager) updateProgress(relPath string, files, archives int) {
 			pct = 95
 		}
 		st.Percent = pct
+		st.Queued = false
 		st.Message = fmt.Sprintf("正在扫描包内结构：已扫描 %d 个条目（%d 个嵌套包）", files, archives)
 	}
 	m.mu.Unlock()
@@ -438,7 +557,19 @@ func (m *Manager) maybeYield(counter *atomic.Int64) {
 	}
 }
 
+// setQueued shows on the page that a build waits for its turn.
+func setQueued(st *BuildStatus, waiting bool) {
+	st.Queued = waiting
+	if waiting {
+		st.Message = "前面还有人在打开大包，正在排队…"
+	} else {
+		st.Message = "轮到了，正在读取…"
+	}
+}
+
 type indexBuilder struct {
+	op              *op
+	tempSkip        bool
 	mgr             *Manager
 	relPath         string
 	limits          Limits
@@ -501,7 +632,7 @@ func (b *indexBuilder) ensureDirs(prefix, innerDir string, depth int) {
 func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth int) error {
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrNotArchive, err)
 	}
 	b.archivesScanned++
 	b.mgr.maybeYield(&b.mgr.indexYields)
@@ -510,6 +641,9 @@ func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth 
 		if i&63 == 0 {
 			b.mgr.maybeYield(&b.mgr.indexYields)
 			b.mgr.updateProgress(b.relPath, b.totalFiles, b.archivesScanned)
+			if err := b.op.check(); err != nil {
+				return err
+			}
 		}
 		if b.totalFiles >= b.limits.MaxFiles {
 			b.truncated = true
@@ -596,25 +730,35 @@ func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth 
 				continue
 			}
 
-			childRA, childSize, notExpReason := openNestedZipReader(ra, f, b.limits)
-			if notExpReason != "" {
+			child, err := b.op.open(ra, f, fullPath)
+			var skip *skipError
+			if errors.As(err, &skip) {
 				entry.IsArchive = true
 				entry.NotExpanded = true
-				entry.NotExpandedReason = notExpReason
-				b.addWarn(notExpReason)
+				entry.NotExpandedReason = skip.reason
+				b.tempSkip = b.tempSkip || skip.temp
+				b.addWarn(skip.reason)
 				b.entries = append(b.entries, entry)
 				continue
 			}
-			if childRA != nil {
-				// Probe whether child is actually a valid zip (e.g. non-zip .exe is treated as normal file).
-				if _, probeErr := zip.NewReader(childRA, childSize); probeErr == nil {
-					entry.IsArchive = true
-					entry.Expanded = true
-					b.entries = append(b.entries, entry)
-					_ = b.walkZip(childRA, childSize, fullPath, depth+1)
-					continue
-				}
+			if err != nil {
+				return err
 			}
+			// Probe whether child is actually a valid zip (e.g. non-zip .exe is treated as normal file).
+			if _, probeErr := zip.NewReader(child, child.size); probeErr == nil {
+				entry.IsArchive = true
+				entry.Expanded = true
+				b.entries = append(b.entries, entry)
+				if err := b.walkZip(child, child.size, fullPath, depth+1); err != nil {
+					return err
+				}
+				b.op.pop()
+				if err := b.op.giveWay(); err != nil {
+					return err
+				}
+				continue
+			}
+			b.op.pop()
 		}
 
 		b.entries = append(b.entries, entry)
@@ -622,14 +766,30 @@ func (b *indexBuilder) walkZip(ra io.ReaderAt, size int64, prefix string, depth 
 	return nil
 }
 
-func (m *Manager) buildIndex(relPath, diskPath string, fi os.FileInfo, sealed bool) (*Index, error) {
+func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath string, fi os.FileInfo, sealed bool) (*Index, error) {
 	f, err := fsopen.Open(diskPath)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
+	o := m.newOp(ctx, t, diskPath, fi)
+	defer o.close()
+	o.limit = indexTimeFactor * m.processTimeout
+	o.yields = &m.indexYields
+	o.onQueue = func(waiting bool) {
+		m.mu.Lock()
+		if st, ok := m.status[relPath]; ok && st.State == "building" {
+			setQueued(st, waiting)
+		}
+		m.mu.Unlock()
+	}
+	if err := o.enter(o.wait); err != nil {
+		return nil, err
+	}
+
 	b := &indexBuilder{
+		op:       o,
 		mgr:      m,
 		relPath:  relPath,
 		limits:   m.limits,
@@ -637,7 +797,7 @@ func (m *Manager) buildIndex(relPath, diskPath string, fi os.FileInfo, sealed bo
 		warnSeen: make(map[string]bool),
 	}
 	if err := b.walkZip(f, fi.Size(), "", 1); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotArchive, err)
+		return nil, err
 	}
 
 	sort.Slice(b.entries, func(i, j int) bool {
@@ -652,8 +812,9 @@ func (m *Manager) buildIndex(relPath, diskPath string, fi os.FileInfo, sealed bo
 		return strings.ToLower(b.entries[i].Name) < strings.ToLower(b.entries[j].Name)
 	})
 
-	return &Index{
-		Version:    1,
+	idx := &Index{
+		Version:    indexVersion,
+		MaxNested:  m.limits.MaxNested,
 		RelPath:    relPath,
 		FileSize:   fi.Size(),
 		ModTime:    fi.ModTime().UnixNano(),
@@ -663,7 +824,11 @@ func (m *Manager) buildIndex(relPath, diskPath string, fi os.FileInfo, sealed bo
 		Warnings:   b.warnings,
 		TotalFiles: b.totalFiles,
 		Entries:    b.entries,
-	}, nil
+	}
+	if b.tempSkip {
+		idx.retryAt = time.Now().Add(tempReasonRetry)
+	}
+	return idx, nil
 }
 
 // ListDir returns direct children of dirPath ("" for root of archive) in idx.
@@ -710,35 +875,67 @@ func Search(idx *Index, query string, limit int) []SearchHit {
 	return hits
 }
 
-// OpenEntry locates an inner file across nested archives and returns a streaming
-// ReadCloser (zero disk extraction) along with its metadata.
-func (m *Manager) OpenEntry(diskPath, innerPath string) (io.ReadCloser, Entry, error) {
-	return m.openEntry(diskPath, innerPath, nil)
+// Request names one inner file and who asks for it.
+type Request struct {
+	Client
+	RelPath  string
+	DiskPath string
+	Inner    string
+	// Wait bounds the time in the queue; zero = the configured time.
+	Wait time.Duration
 }
 
-// OpenPreviewEntry opens an inner file for inline preview (e.g. PDF/image) under
-// the same G5 buildSem + shouldYield throttling as index building and text preview.
-func (m *Manager) OpenPreviewEntry(diskPath, innerPath string) (io.ReadCloser, Entry, error) {
-	release := m.acquireWorkSlot()
+// OpenEntry locates an inner file across nested archives and returns a
+// stream of its bytes along with its metadata. A file that needs a nested
+// archive unpacked first waits for its turn and is taken out completely
+// before OpenEntry returns, so a slow browser never holds a slot.
+func (m *Manager) OpenEntry(ctx context.Context, req Request) (io.ReadCloser, Entry, error) {
+	return m.openEntry(ctx, req, nil)
+}
+
+// OpenPreviewEntry opens an inner file for inline preview (e.g. PDF/image),
+// yielding to downloads (G5). It replaces the previous preview of the same
+// browser page.
+func (m *Manager) OpenPreviewEntry(ctx context.Context, req Request) (io.ReadCloser, Entry, error) {
+	pctx, done := m.startPreview(ctx, req)
+	defer done()
 	m.maybeYield(&m.previewYields)
-	rc, ent, err := m.openEntry(diskPath, innerPath, &m.previewYields)
+	rc, ent, err := m.openEntry(pctx, req, &m.previewYields)
 	if err != nil {
-		release()
 		return nil, Entry{}, err
 	}
-	return &yieldingReadCloser{
-		rc:      rc,
-		mgr:     m,
-		counter: &m.previewYields,
-		release: release,
-	}, ent, nil
+	return &yieldingReadCloser{rc: rc, mgr: m, counter: &m.previewYields}, ent, nil
+}
+
+// startPreview cancels the preview this browser page asked for before.
+func (m *Manager) startPreview(ctx context.Context, req Request) (context.Context, func()) {
+	pctx, cancel := context.WithCancelCause(ctx)
+	if req.ID == "" {
+		return pctx, func() { cancel(nil) }
+	}
+	key := req.Key + "\x00" + req.ID
+	slot := &previewSlot{cancel: cancel}
+	m.mu.Lock()
+	old := m.preview[key]
+	m.preview[key] = slot
+	m.mu.Unlock()
+	if old != nil {
+		old.cancel(ErrSuperseded)
+	}
+	return pctx, func() {
+		m.mu.Lock()
+		if m.preview[key] == slot {
+			delete(m.preview, key)
+		}
+		m.mu.Unlock()
+		cancel(nil)
+	}
 }
 
 type yieldingReadCloser struct {
 	rc      io.ReadCloser
 	mgr     *Manager
 	counter *atomic.Int64
-	release func()
 	readAcc int
 }
 
@@ -754,108 +951,131 @@ func (y *yieldingReadCloser) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (y *yieldingReadCloser) Close() error {
-	err := y.rc.Close()
-	if y.release != nil {
-		y.release()
-	}
-	return err
+func (y *yieldingReadCloser) Close() error { return y.rc.Close() }
+
+// extracted is an inner file taken out of its nested archives.
+type extracted struct {
+	ent  Entry
+	data []byte
+	sp   *spoolFile
 }
 
-func (m *Manager) openEntry(diskPath, innerPath string, yieldCounter *atomic.Int64) (io.ReadCloser, Entry, error) {
-	segments, err := parseInnerPath(innerPath, m.limits.MaxDepth)
+func (m *Manager) openEntry(ctx context.Context, req Request, yieldCounter *atomic.Int64) (io.ReadCloser, Entry, error) {
+	segments, err := parseInnerPath(req.Inner, m.limits.MaxDepth)
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	f, err := fsopen.Open(diskPath)
+	f, fi, err := openPackage(req.DiskPath)
 	if err != nil {
 		return nil, Entry{}, err
 	}
-	fi, err := f.Stat()
-	if err != nil || fi.IsDir() {
-		_ = f.Close()
-		return nil, Entry{}, ErrNotArchive
-	}
-
-	var curRA io.ReaderAt = f
-	curSize := fi.Size()
-
-	for i, seg := range segments {
-		zr, err := zip.NewReader(curRA, curSize)
-		if err != nil {
-			_ = f.Close()
-			return nil, Entry{}, ErrNotArchive
-		}
-		var target *zip.File
-		for _, zf := range zr.File {
-			clean, ok := sanitizeZipEntryName(zf.Name)
-			if ok && clean == seg {
-				target = zf
-				break
-			}
-		}
-		if target == nil {
-			_ = f.Close()
-			return nil, Entry{}, ErrEntryNotFound
-		}
-
-		// Always check bomb / ratio limits before touching bytes.
-		if reason := checkEntrySafety(target.CompressedSize64, target.UncompressedSize64, 0, m.limits); reason != "" {
-			_ = f.Close()
-			return nil, Entry{}, fmt.Errorf("%w: %s", ErrUnsafeArchive, reason)
-		}
-
-		isLast := i == len(segments)-1
-		if isLast {
-			if target.FileInfo().IsDir() || strings.HasSuffix(target.Name, "/") {
-				_ = f.Close()
-				return nil, Entry{}, ErrInvalidInner
-			}
-			rc, err := target.Open()
-			if err != nil {
-				_ = f.Close()
-				return nil, Entry{}, err
-			}
-			// Guard against lying zip headers: never stream beyond declared size + 1 MiB.
-			maxRead := int64(target.UncompressedSize64)
-			if maxRead < 0 {
-				maxRead = 0
-			}
-			ent := Entry{
-				Path:           strings.Join(segments, ArchiveSep),
-				Name:           path.Base(seg),
-				Depth:          i + 1,
-				Size:           target.UncompressedSize64,
-				CompressedSize: target.CompressedSize64,
-				ModTime:        target.Modified.Unix(),
-			}
+	target, ent, direct, err := openDirect(f, fi.Size(), segments, m.limits)
+	if err == nil && direct {
+		rc, oerr := target.Open()
+		if oerr == nil {
+			// Guard against lying zip headers: never stream beyond the declared size.
 			return &chainedReadCloser{
-				Reader: io.LimitReader(rc, maxRead),
-				closers: []io.Closer{
-					rc,
-					f,
-				},
+				Reader:  io.LimitReader(rc, max(0, int64(target.UncompressedSize64))),
+				closers: []io.Closer{rc, f},
 			}, ent, nil
 		}
-
-		// Intermediate nested archive segment.
-		if yieldCounter != nil {
-			m.maybeYield(yieldCounter)
-		}
-		childRA, childSize, notExpReason := openNestedZipReader(curRA, target, m.limits)
-		if notExpReason != "" || childRA == nil {
-			_ = f.Close()
-			if notExpReason != "" {
-				return nil, Entry{}, fmt.Errorf("%w: %s", ErrUnsafeArchive, notExpReason)
-			}
-			return nil, Entry{}, ErrNotArchive
-		}
-		curRA = childRA
-		curSize = childSize
+		err = oerr
 	}
+	if err != nil {
+		_ = f.Close()
+		return nil, Entry{}, err
+	}
+	defer f.Close()
 
-	_ = f.Close()
-	return nil, Entry{}, ErrEntryNotFound
+	t := req.ticket()
+	o := m.newOp(ctx, t, req.DiskPath, fi)
+	if req.Wait > 0 {
+		o.wait = req.Wait
+	}
+	if yieldCounter != nil {
+		o.yields = yieldCounter
+	}
+	defer m.trackOpening(o, req)()
+	key := "out\x00" + o.disk + "\x00" + strings.Join(segments, ArchiveSep)
+	for {
+		mine := false
+		v, err := m.flights.do(ctx, m.queue, key, t, func(err error) bool {
+			return gaveUp(err) || errors.Is(err, ErrQueueTimeout)
+		}, func() (any, error) {
+			mine = true
+			return m.extract(o, f, fi.Size(), segments, key)
+		})
+		if err != nil {
+			return nil, Entry{}, err
+		}
+		x := v.(*extracted)
+		if x.sp == nil {
+			return io.NopCloser(bytes.NewReader(x.data)), x.ent, nil
+		}
+		if mine || m.spool.ref(x.sp) {
+			return &spoolReader{
+				Reader: io.NewSectionReader(x.sp.f, 0, x.sp.size),
+				done:   func() { m.spool.unref(x.sp) },
+			}, x.ent, nil
+		}
+	}
+}
+
+// extract takes one file out of its nested archives while holding a slot.
+func (m *Manager) extract(o *op, f *os.File, size int64, segments []string, key string) (*extracted, error) {
+	defer o.close()
+	if err := o.enter(o.wait); err != nil {
+		return nil, err
+	}
+	zf, ent, err := o.locate(f, size, segments)
+	if err != nil {
+		return nil, err
+	}
+	if zf.UncompressedSize64 > m.limits.MaxNested {
+		return nil, ErrTooLarge
+	}
+	if zf.UncompressedSize64 <= smallEntryBytes {
+		data := make([]byte, 0, zf.UncompressedSize64)
+		err := o.copyEntry(zf, func(p []byte) error { data = append(data, p...); return nil })
+		return &extracted{ent: ent, data: data}, err
+	}
+	sp, err := o.unpackAs(zf, key, true)
+	if err != nil {
+		return nil, err
+	}
+	return &extracted{ent: ent, sp: sp}, nil
+}
+
+// trackOpening lets the page show "正在排队" while a file is prepared.
+func (m *Manager) trackOpening(o *op, req Request) func() {
+	key := openingKey(normalizeRel(req.RelPath), req.Inner)
+	st := &BuildStatus{State: "building", Message: "正在读取…"}
+	m.mu.Lock()
+	m.opening[key] = st
+	m.mu.Unlock()
+	o.onQueue = func(waiting bool) {
+		m.mu.Lock()
+		setQueued(st, waiting)
+		m.mu.Unlock()
+	}
+	return func() {
+		m.mu.Lock()
+		if m.opening[key] == st {
+			delete(m.opening, key)
+		}
+		m.mu.Unlock()
+	}
+}
+
+type spoolReader struct {
+	io.Reader
+	once sync.Once
+	done func()
+}
+
+func (r *spoolReader) Close() error {
+	r.once.Do(r.done)
+	return nil
 }
 
 type chainedReadCloser struct {
@@ -871,6 +1091,32 @@ func (c *chainedReadCloser) Close() error {
 		}
 	}
 	return firstErr
+}
+
+// entryFromIndex looks an inner file up in the index already in memory.
+func (m *Manager) entryFromIndex(relPath string, fi os.FileInfo, inner string) (Entry, bool) {
+	idx := m.cached(relPath, fi)
+	if idx == nil {
+		return Entry{}, false
+	}
+	for _, e := range idx.Entries {
+		if e.Path == inner && !e.IsDir && !e.Blocked {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// describe answers a preview request that needs no content.
+func describe(cls PreviewClass, ent Entry) PreviewResult {
+	if cls.Kind == "pdf" || cls.Kind == "image" {
+		return PreviewResult{Kind: cls.Kind, MIMEType: cls.MIMEType, Previewable: true, TotalBytes: ent.Size}
+	}
+	return PreviewResult{
+		Kind:       "unsupported",
+		TotalBytes: ent.Size,
+		Reason:     "暂不支持此文件类型预览，请下载完整文件查看",
+	}
 }
 
 // PreviewClass classifies how a filename should be previewed.
@@ -918,41 +1164,56 @@ func ClassifyPreview(name string) PreviewClass {
 
 // PreviewEntry reads up to 2 MiB of a text entry (auto-detecting UTF-8 / GBK),
 // or returns native preview metadata for PDF/image, or unsupported for binaries/docx/xlsx/class.
-// Per G5, preview extraction shares buildSem throttling and yields when downloads >= 20.
-func (m *Manager) PreviewEntry(diskPath, innerPath string) (PreviewResult, Entry, error) {
-	releaseSlot := m.acquireWorkSlot()
-	defer releaseSlot()
-	m.maybeYield(&m.previewYields)
+// Per G5, text extraction takes a normal slot and yields when downloads >= 20.
+func (m *Manager) PreviewEntry(ctx context.Context, req Request) (PreviewResult, Entry, error) {
+	segments, err := parseInnerPath(req.Inner, m.limits.MaxDepth)
+	if err != nil {
+		return PreviewResult{}, Entry{}, err
+	}
+	pctx, done := m.startPreview(ctx, req)
+	defer done()
+	f, fi, err := openPackage(req.DiskPath)
+	if err != nil {
+		return PreviewResult{}, Entry{}, err
+	}
+	defer f.Close()
 
-	rc, ent, err := m.openEntry(diskPath, innerPath, &m.previewYields)
+	cls := ClassifyPreview(path.Base(segments[len(segments)-1]))
+	if cls.Kind != "text" {
+		// Only the metadata is needed: the index usually has it.
+		if ent, ok := m.entryFromIndex(normalizeRel(req.RelPath), fi, strings.Join(segments, ArchiveSep)); ok {
+			return describe(cls, ent), ent, nil
+		}
+	}
+
+	o := m.newOp(pctx, req.ticket(), req.DiskPath, fi)
+	defer o.close()
+	defer m.trackOpening(o, req)()
+	if err := o.enter(o.wait); err != nil {
+		return PreviewResult{}, Entry{}, err
+	}
+	m.maybeYield(&m.previewYields)
+	zf, ent, err := o.locate(f, fi.Size(), segments)
+	if err != nil {
+		return PreviewResult{}, Entry{}, err
+	}
+	if cls.Kind != "text" {
+		return describe(cls, ent), ent, nil
+	}
+	rc, err := zf.Open()
 	if err != nil {
 		return PreviewResult{}, Entry{}, err
 	}
 	defer rc.Close()
 
-	cls := ClassifyPreview(ent.Name)
-	switch cls.Kind {
-	case "pdf", "image":
-		return PreviewResult{
-			Kind:        cls.Kind,
-			MIMEType:    cls.MIMEType,
-			Previewable: true,
-			TotalBytes:  ent.Size,
-		}, ent, nil
-	case "unsupported":
-		return PreviewResult{
-			Kind:        "unsupported",
-			Previewable: false,
-			TotalBytes:  ent.Size,
-			Reason:      "暂不支持此文件类型预览，请下载完整文件查看",
-		}, ent, nil
-	}
-
 	// Text preview: read up to MaxPreviewBytes + 1 byte in 64 KiB chunks, yielding per G5.
 	var buf bytes.Buffer
 	chunk := make([]byte, 64<<10)
-	limR := io.LimitReader(rc, MaxPreviewBytes+1)
+	limR := io.LimitReader(rc, min(MaxPreviewBytes+1, int64(min(ent.Size, 1<<40))))
 	for {
+		if err := o.check(); err != nil {
+			return PreviewResult{}, ent, err
+		}
 		m.maybeYield(&m.previewYields)
 		n, rerr := limR.Read(chunk)
 		if n > 0 {
@@ -1020,36 +1281,6 @@ func checkEntrySafety(comp, uncomp, accumUncomp uint64, lim Limits) string {
 		return "这里没展开：累计解压总量超过安全上限，已拦截"
 	}
 	return ""
-}
-
-func openNestedZipReader(parentRA io.ReaderAt, f *zip.File, lim Limits) (io.ReaderAt, int64, string) {
-	// Fast path: stored uncompressed inside parent -> zero-copy SectionReader!
-	if f.Method == zip.Store {
-		off, err := f.DataOffset()
-		if err == nil && off >= 0 {
-			return io.NewSectionReader(parentRA, off, int64(f.CompressedSize64)), int64(f.CompressedSize64), ""
-		}
-	}
-	// Deflated nested archive: enforce strict in-memory cap & ratio check.
-	if f.UncompressedSize64 > lim.MaxInMemArchiveBytes {
-		return nil, 0, fmt.Sprintf("这里没展开：嵌套压缩包体积超过内存安全上限（%d MB）", lim.MaxInMemArchiveBytes>>20)
-	}
-	if reason := checkEntrySafety(f.CompressedSize64, f.UncompressedSize64, 0, lim); reason != "" {
-		return nil, 0, reason
-	}
-	rc, err := f.Open()
-	if err != nil {
-		return nil, 0, "这里没展开：无法读取嵌套压缩包"
-	}
-	defer rc.Close()
-	buf, err := io.ReadAll(io.LimitReader(rc, int64(lim.MaxInMemArchiveBytes)+1))
-	if err != nil {
-		return nil, 0, "这里没展开：读取嵌套压缩包失败"
-	}
-	if uint64(len(buf)) > lim.MaxInMemArchiveBytes {
-		return nil, 0, fmt.Sprintf("这里没展开：嵌套压缩包实际解压体积超过上限（%d MB）", lim.MaxInMemArchiveBytes>>20)
-	}
-	return bytes.NewReader(buf), int64(len(buf)), ""
 }
 
 // sanitizeZipEntryName normalizes an entry name and rejects path traversal or absolute paths.

@@ -23,7 +23,7 @@ var stopInitiator = users.Operator{UserID: "u-init", Login: "initiator", Name: "
 
 func waitTaskTerminal(t *testing.T, mgr *Manager, id string) *Task {
 	t.Helper()
-	for i := 0; i < 600; i++ {
+	for i := 0; i < 2400; i++ { // up to a minute: slow CI disks
 		task, ok := mgr.Get(id)
 		if ok && terminal(task.State) {
 			return task

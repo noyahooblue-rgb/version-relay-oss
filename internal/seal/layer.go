@@ -892,6 +892,9 @@ func (s *Store) SealLayerBy(rel string, op users.Operator, progress func(done, t
 	unlock := s.locks.Lock(rel)
 	defer unlock()
 
+	if why := s.Held(rel); why != "" {
+		return nil, nil, fmt.Errorf("%w：%s", ErrLayerHeld, why)
+	}
 	abs, err := s.resolveLayerDir(rel)
 	if err != nil {
 		return nil, nil, err

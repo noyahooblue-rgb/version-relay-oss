@@ -122,8 +122,13 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 				if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
 					t.Errorf("session GET %s anonymous = %d Location %q, want redirect to login", key, rec.Code, rec.Header().Get("Location"))
 				}
-				if rec := do(e.Method, path, mgrCk, ""); rec.Code != http.StatusOK {
-					t.Errorf("session GET %s with a session = %d, want 200", key, rec.Code)
+				// The sample {name} is no real help file: past the login it is a plain 404.
+				want := http.StatusOK
+				if e.Pattern == "/help/member/{name}" {
+					want = http.StatusNotFound
+				}
+				if rec := do(e.Method, path, mgrCk, ""); rec.Code != want {
+					t.Errorf("session GET %s with a session = %d, want %d", key, rec.Code, want)
 				}
 			case permAPIToken:
 				nAPIToken++
@@ -190,6 +195,7 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 		"GET /api/search": true, "GET /api/home/chains": true,
 		"GET /share": true, "GET /share/{path...}": true,
 		"GET /share-raw/{path...}": true, "GET /api/share/list": true,
+		"GET /help": true, "GET /help/public/{name}": true,
 	}
 	var exceptions []string
 	for _, e := range entries {
@@ -206,7 +212,8 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 	// nSessionGET is pinned exactly: it was 1 (the JFrog settings
 	// page) until M5 added the 版本管理员 and 空间管理 page shells;
 	// 0.8.2 F5 added the 审计日志 page shell (4); 0.9.0 added the
-	// 版本命名规则 page shell (6). Any change to
+	// 版本命名规则 page shell (6); 0.9.1 added the files of the
+	// signed-in help edition (7). Any change to
 	// the count must be a deliberate page addition or removal,
 	// never a silent registry edit.
 	// N9-13 ③: assert /api/v1/* has ZERO DELETE method and ZERO delete/unseal/overwrite routes.
@@ -227,7 +234,7 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 		}
 	}
 	// nAPIToken: 6 open-API routes + GET /api/v1/status + POST .../claim (phase 1).
-	if nUser < 20 || nAdmin < 9 || nSessionGET != 6 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
+	if nUser < 20 || nAdmin < 9 || nSessionGET != 7 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
 		t.Fatalf("guard coverage shrank: user=%d admin=%d sessionGET=%d selfGuarded=%d publicGET=%d",
 			nUser, nAdmin, nSessionGET, nSelfGuarded, nPublic)
 	}

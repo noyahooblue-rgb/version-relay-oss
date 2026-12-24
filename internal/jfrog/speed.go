@@ -463,7 +463,12 @@ func judgeSpeed(d *SpeedDiag) {
 	// full: all connections together carried what the network can.
 	full := d.QuadMBps > 0 && d.UploadMBps >= 0.7*d.QuadMBps && d.UploadMBps <= 1.05*d.QuadMBps
 	switch {
-	case d.Uncertain && d.Ratio > 1 && !full || d.ConnMBps == 0 && d.UploadMBps > 1.05*max(d.SingleMBps, d.QuadMBps):
+	case d.Uncertain && (full || d.Ratio >= 0.7 && !d.Retried):
+		// Counted files JFrog may have taken by checksum: the real
+		// transfer was slower than this, so it cannot prove a limit.
+		d.Verdict = DiagUncertain
+		d.Conclusion = head + "。结论：有文件可能是秒传（没有实际传输），这次的速度不能用来判断瓶颈；换一次全新内容的发版再看"
+	case d.ConnMBps == 0 && d.UploadMBps > 1.05*max(d.SingleMBps, d.QuadMBps):
 		// Faster than the network can carry one connection: bytes were
 		// not all sent, i.e. checksum deploys were counted.
 		d.Verdict = DiagUncertain

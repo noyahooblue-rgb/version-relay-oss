@@ -750,6 +750,14 @@ func concurrent(args []string) error {
 			fail("rename %s while serving: %v", baks[0], err)
 		}
 	}
+	// Let the comparisons started by the last seals finish first: this
+	// test is about concurrent use, not about a kill while a report is
+	// written. No scenario covers that kill (killloop kills during the
+	// migration, gckill during retention); the start-up sweep of half
+	// written reports has unit tests only.
+	if err := waitReportsSettled(data, 60*time.Second); err != nil {
+		fail("%v", err)
+	}
 	kill(srv)
 	if logb, _ := os.ReadFile(logPath); bytes.Contains(bytes.ToLower(logb), []byte("database is locked")) {
 		fail("server log mentions 'database is locked'")
@@ -770,6 +778,32 @@ func concurrent(args []string) error {
 	}
 	fmt.Println("CONCURRENT PASS")
 	return nil
+}
+
+// waitReportsSettled waits until the comparison reports have not changed
+// for two seconds and none is half written.
+func waitReportsSettled(data string, limit time.Duration) error {
+	dir := filepath.Join(data, "diff", "reports")
+	state := func() string {
+		var b strings.Builder
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if fi, err := e.Info(); err == nil {
+				fmt.Fprintf(&b, "%s %d %d\n", e.Name(), fi.Size(), fi.ModTime().UnixNano())
+			}
+		}
+		return b.String()
+	}
+	last, since := state(), time.Now()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if now := state(); now != last {
+			last, since = now, time.Now()
+		}
+		if time.Since(since) >= 2*time.Second && !strings.Contains(last, ".tmp ") {
+			return nil
+		}
+	}
+	return fmt.Errorf("comparison reports still changing after %s", limit)
 }
 
 // ---------- gckill ----------

@@ -550,6 +550,22 @@
       icon + VR.esc(text) + "</span>";
   };
 
+  // ---------- type-layer seal state ----------
+  // One table for every page. An open unseal window is not plain
+  // 「未封版」: the versions that existed before stay locked
+  // (mode = layer-status / space/status `unseal_mode`).
+  var SEAL_INFO = {
+    sealed: { tone: "sealed", text: "已封版", icon: "lock", tip: "内容已锁定，文件与封版清单一致，可以放心下载。管理员下一步：上传到 JFrog。" },
+    unsealed: { tone: "pending", text: "未封版", icon: "unlock", tip: "内容还可以修改。改完在发布页点「封版」，封版后才能上传 JFrog。" },
+    "unsealed/append": { tone: "pending", text: "追加解封中", icon: "unlock", tip: "旧版本已锁定，只能加新版本；系统管理员可以删除单个版本。加完重新封版，才能上传 JFrog。" },
+    "unsealed/delete": { tone: "pending", text: "删除解封中", icon: "unlock", tip: "只放开了一个版本，其他版本已锁定；系统管理员可以删除单个版本。处理完重新封版，才能上传 JFrog。" },
+    sealing: { tone: "progress", text: "封版中", icon: "", tip: "正在计算校验值，期间不能修改；页面可以照常浏览。" },
+    abnormal: { tone: "danger", text: "封版异常", icon: "lock-alert", tip: "有文件和封版清单对不上，内容按锁定处理，暂停上传 JFrog。恢复原文件后点「校验完整性」，或整层解封。" }
+  };
+  VR.sealInfo = function (state, mode) {
+    return SEAL_INFO[mode ? state + "/" + mode : state] || SEAL_INFO[state] || { tone: "idle", text: state, icon: "", tip: "" };
+  };
+
   // ---------- check box (.check) ----------
   // <input type=checkbox> draws the box; the overlaid SVG carries
   // the fill and the stroke-drawn tick (components.md §5).
@@ -955,6 +971,7 @@
       el.appendChild(b);
     }
     toastsEl.appendChild(el);
+    placeToasts();
     // Reduced motion (M5 post-review C3): opacity only.
     el.animate(
       reduced
@@ -976,6 +993,32 @@
     }
     return dismiss;
   };
+  // While a dialog is open the toasts leave the top of the page: they
+  // would cover its title and close button. They go below the dialog,
+  // or, when it fills the window, just above its button row
+  // (docs/design-system.md §4 提示条).
+  var TOP_LAYER = '.modal, .pkg-modal, .sheet[aria-modal="true"], .sheet.is-open';
+  function placeToasts() {
+    if (!toastsEl) return;
+    var open = Array.prototype.filter.call(document.querySelectorAll(TOP_LAYER), function (m) { return m.getClientRects().length > 0; });
+    var dlg = open[open.length - 1];
+    toastsEl.classList.toggle("is-low", !!dlg);
+    if (!dlg) { toastsEl.style.removeProperty("--toast-bottom"); return; }
+    var box = dlg.getBoundingClientRect(), acts = dlg.querySelector(".acts, .sheet-foot");
+    var need = (toastsEl.offsetHeight || 40) + 24;
+    var room = window.innerHeight - box.bottom;
+    var bottom = 12;
+    if (room < need && acts && acts.getClientRects().length) bottom = window.innerHeight - acts.getBoundingClientRect().top + 8;
+    toastsEl.style.setProperty("--toast-bottom", bottom + "px");
+  }
+  // Dialogs open and close while a toast is showing.
+  if (toastsEl && window.MutationObserver) {
+    new MutationObserver(function () {
+      if (!toastsEl.firstChild) return;
+      requestAnimationFrame(placeToasts);
+      setTimeout(placeToasts, 480); // the sheet slides in: measure again at rest
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-modal", "class", "hidden"] });
+  }
 
   // ---------- confirm dialogs (three grades) ----------
   // opts: {title, lead, cons:[], level:1|2|3, confirmText, danger,
@@ -1436,7 +1479,11 @@
     var m = document.querySelector('meta[name="vr-version-rule"]');
     if (!m) return;
     verRuleDefault = m.getAttribute("data-default") !== "0";
-    try { verRule = new RegExp(m.getAttribute("content").trim().replace(/\(\?P</g, "(?<")); } catch (e) { verRule = null; }
+    var src = m.getAttribute("content").trim().replace(/\(\?P</g, "(?<");
+    // d：记下每一段在名字里的位置，后缀里又出现同样的数字时不会找错
+    try { verRule = new RegExp(src, "d"); } catch (e) {
+      try { verRule = new RegExp(src); } catch (e2) { verRule = null; }
+    }
   })();
   function numsIn(s) { return (s.match(/\d+/g) || []).map(Number); }
   // 2.3 和 2.3.0 是同一个版本：末尾的 0 不参与比较
@@ -1455,9 +1502,10 @@
       if (!verRuleDefault || !sub) {
         if (!build) return alone;
         // 构建号前紧挨着的单个字母一起显示（_B43.1 显示 B43.1）
-        var at = name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
+        var pos = (r.indices && r.indices.groups) || {}, lead = name.length - name.trimStart().length;
+        var at = pos.build ? lead + pos.build[0] : name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
         // 大卡上连版本一起写（2.3.18 B7.10）：没有子版本标签，只写构建号看不出是哪一版
-        var from = ver ? name.lastIndexOf(ver, at - ver.length) : at;
+        var from = !ver ? at : pos.ver ? lead + pos.ver[0] : name.lastIndexOf(ver, at - ver.length);
         var app = (g.region ? g.region + "-" : "") + (g.app || "");
         return {
           key: app + "|" + sub, sub: sub, build: (pre ? pre[1] : "") + build, num: /[^.]*$/.exec(build)[0],

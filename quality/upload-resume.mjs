@@ -87,12 +87,25 @@ check(chunks.length > 0 && !chunks.includes(0), "第 0 块没有重传，只补�
 await same("a.bin", "断网重试");
 
 // 2 暂停时断网失败，再重试不能卡住。
+// 点暂停时一定要有一块正在发，否则没有东西会失败，文件只是停在“已暂停”。所以先扣住一块。
+let passed = 0, holding = null;
+const held = new Promise((ok) => { holding = ok; });
+let down = false;
+await page.route("**/api/upload/chunk?*", (r) => {
+  if (down) return r.abort("internetdisconnected");
+  if (passed++ < 1) return r.continue();
+  holding();
+  return new Promise((ok) => { const w = setInterval(() => { if (down) { clearInterval(w); ok(r.abort("internetdisconnected")); } }, 20); });
+});
 await add("b.bin", 32);
 await until("b.bin", /已传 [1-9]/);
-await slow(true); // 正在发的那块会一直重试到放弃，暂停只管还没发的块
+await held;
 await page.click("#ud-pause");
+down = true; // 正在发的那块会一直重试到放弃，暂停只管还没发的块
+await slow(true);
 await until("b.bin", /失败/);
 check(/失败/.test(await row("b.bin")), "暂停期间断网，标为失败");
+await page.unroute("**/api/upload/chunk?*");
 await slow(false);
 await act("b.bin", "retry");
 check(/已完成/.test(await until("b.bin", /已完成/)), "暂停后失败的文件，重试能传完");

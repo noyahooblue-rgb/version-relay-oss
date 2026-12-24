@@ -9,6 +9,33 @@
   var curEntries = [];
   var searchTimer = null;
   var statusTimer = null;
+  var previewTimer = null;
+
+  // One request at a time for the list and one for the preview: a newer
+  // click cancels the older one, so a late answer never overwrites what
+  // the reader asked for last, and the server stops working on it.
+  var listReq = null;
+  var previewReq = null;
+  // A random number for this page. The server uses it only to replace
+  // this page's previous preview.
+  var cid = Array.prototype.map.call(window.crypto.getRandomValues(new Uint8Array(16)), function (b) {
+    return ("0" + b.toString(16)).slice(-2);
+  }).join("");
+
+  function getJSON(path, signal) {
+    return C.request(path + "&cid=" + cid, { method: "GET", headers: { "Accept": "application/json" }, credentials: "same-origin", signal: signal });
+  }
+  function startList() {
+    if (listReq) listReq.abort();
+    listReq = new AbortController();
+    return listReq.signal;
+  }
+  function startPreview() {
+    clearInterval(previewTimer);
+    if (previewReq) previewReq.abort();
+    previewReq = new AbortController();
+    return previewReq.signal;
+  }
 
   var backdrop = null;
   var titleEl = null;
@@ -127,6 +154,9 @@
 
   function closeModal() {
     clearInterval(statusTimer);
+    clearTimeout(searchTimer);
+    startList();
+    resetPreview();
     if (backdrop) backdrop.hidden = true;
   }
 
@@ -209,6 +239,7 @@
           return;
         }
         if (item.not_expanded || item.blocked) {
+          startPreview();
           previewHeadEl.innerHTML = '<span class="semibold">' + C.esc(item.name) + '</span><span class="pkg-badge pkg-badge-warn">这里没展开</span>';
           previewBodyEl.innerHTML = '<div class="banner" data-tone="pending"><p>' + C.esc(item.not_expanded_reason || "这里没展开：触发安全或嵌套层数限制") + '</p></div>';
           return;
@@ -218,10 +249,19 @@
     });
   }
 
-  function pollStatus(rel) {
+  // resetPreview empties the right side and stops a frame still loading.
+  function resetPreview() {
+    startPreview();
+    if (!previewBodyEl) return;
+    previewHeadEl.innerHTML = '<span class="muted t13">选择左侧文件查看预览或下载</span>';
+    previewBodyEl.innerHTML = '<div class="pkg-note">文本、PDF 和图片可以直接预览，其他文件可以单独下载。</div>';
+  }
+
+  function pollStatus(rel, signal) {
     clearInterval(statusTimer);
     statusTimer = setInterval(function () {
-      C.getJSON("/api/pkg/status?path=" + encodeURIComponent(rel)).then(function (st) {
+      getJSON("/api/pkg/status?path=" + encodeURIComponent(rel), signal).then(function (st) {
+        if (signal.aborted) return;
         if (!st || st.state !== "building") {
           progressEl.hidden = true;
           clearInterval(statusTimer);
@@ -231,7 +271,7 @@
         progressTxt.textContent = st.message || "正在建立包内索引…";
         progressFill.style.width = (st.percent || 15) + "%";
       }, function () {
-        clearInterval(statusTimer);
+        if (!signal.aborted) clearInterval(statusTimer);
       });
     }, 350);
   }
@@ -243,9 +283,11 @@
     titleEl.title = rel;
     renderCrumbs(curDir);
     listEl.innerHTML = '<div class="pkg-note">正在读取包内目录…</div>';
-    pollStatus(rel);
+    var signal = startList();
+    pollStatus(rel, signal);
 
-    C.getJSON("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir)).then(function (resp) {
+    getJSON("/api/pkg/tree?path=" + encodeURIComponent(rel) + "&dir=" + encodeURIComponent(curDir), signal).then(function (resp) {
+      if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
       if (resp.warnings && resp.warnings.length) {
@@ -256,6 +298,7 @@
       }
       renderRows(resp.entries || [], false);
     }, function (err) {
+      if (signal.aborted) return;
       clearInterval(statusTimer);
       progressEl.hidden = true;
       listEl.innerHTML = '<div class="pkg-note is-err">' + C.esc((err && err.message) ? err.message : "读取包内目录失败") + '</div>';
@@ -264,18 +307,37 @@
 
   function runSearch(q) {
     listEl.innerHTML = '<div class="pkg-note">正在跨层搜索…</div>';
-    C.getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q)).then(function (resp) {
+    var signal = startList();
+    pollStatus(curRel, signal);
+    getJSON("/api/pkg/search?path=" + encodeURIComponent(curRel) + "&q=" + encodeURIComponent(q), signal).then(function (resp) {
+      if (signal.aborted) return;
+      clearInterval(statusTimer);
+      progressEl.hidden = true;
       renderRows(resp.hits || [], true);
     }, function (err) {
+      if (signal.aborted) return;
+      clearInterval(statusTimer);
+      progressEl.hidden = true;
       listEl.innerHTML = '<div class="pkg-note is-err">' + C.esc((err && err.message) ? err.message : "搜索失败") + '</div>';
     });
   }
 
   function loadPreview(item) {
     previewHeadEl.innerHTML = '<span class="semibold mono">' + C.esc(item.path) + '</span>';
-    previewBodyEl.innerHTML = '<div class="muted t13">正在加载预览…</div>';
+    previewBodyEl.innerHTML = '<div class="muted t13" id="pkg-preview-wait" role="status">正在加载预览…</div>';
 
-    C.getJSON("/api/pkg/preview?path=" + encodeURIComponent(curRel) + "&inner=" + encodeURIComponent(item.path)).then(function (pv) {
+    var signal = startPreview();
+    var rel = curRel;
+    // Shown only when it takes long enough to be noticed.
+    previewTimer = setInterval(function () {
+      getJSON("/api/pkg/status?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (st) {
+        var el = document.getElementById("pkg-preview-wait");
+        if (el && !signal.aborted && st && st.state === "building" && st.message) el.textContent = st.message;
+      }, function () { /* the preview request itself reports errors */ });
+    }, 700);
+    getJSON("/api/pkg/preview?path=" + encodeURIComponent(rel) + "&inner=" + encodeURIComponent(item.path), signal).then(function (pv) {
+      if (signal.aborted) return;
+      clearInterval(previewTimer);
       var actions = '';
       if (pv.download_url) {
         actions += '<a class="btn btn-sm btn-primary" href="' + C.esc(pv.download_url) + '">下载完整文件</a>';
@@ -307,11 +369,11 @@
         return;
       }
       if (pv.kind === "pdf") {
-        previewBodyEl.innerHTML = '<iframe class="pkg-media-frame" src="' + C.esc(pv.inline_url) + '" title="' + C.esc(pv.name) + '"></iframe>';
+        previewBodyEl.innerHTML = '<iframe class="pkg-media-frame" src="' + C.esc(pv.inline_url + "&cid=" + cid) + '" title="' + C.esc(pv.name) + '"></iframe>';
         return;
       }
       if (pv.kind === "image") {
-        previewBodyEl.innerHTML = '<img class="pkg-media-img" src="' + C.esc(pv.inline_url) + '" alt="' + C.esc(pv.name) + '">';
+        previewBodyEl.innerHTML = '<img class="pkg-media-img" src="' + C.esc(pv.inline_url + "&cid=" + cid) + '" alt="' + C.esc(pv.name) + '">';
         return;
       }
       var banner = pv.truncated
@@ -319,6 +381,8 @@
         : '';
       previewBodyEl.innerHTML = banner + '<pre class="pkg-code">' + highlightText(pv.content || "", pv.language) + '</pre>';
     }, function (err) {
+      if (signal.aborted) return;
+      clearInterval(previewTimer);
       previewBodyEl.innerHTML = '<div class="banner" data-tone="danger"><p>' + C.esc((err && err.message) ? err.message : "预览失败") + '</p></div>';
     });
   }
@@ -327,6 +391,7 @@
     ensureModal();
     backdrop.hidden = false;
     searchInput.value = "";
+    resetPreview();
     loadTree(rel, "");
   }
 
