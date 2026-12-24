@@ -163,6 +163,20 @@ func TestBaselineSeesChangeInHighlyCompressedFile(t *testing.T) {
 	}
 }
 
+// The bytes read only for checksums are limited per package, not per file.
+func TestBaselineHashingHasOneLimitPerPackage(t *testing.T) {
+	defer func(n uint64) { maxBaselineHash = n }(maxBaselineHash)
+	maxBaselineHash = 10 << 20
+	zero := string(make([]byte, 8<<20))
+	base, err := openTest(t).CaptureBaselineZip(relA, gbkZip(t, "a.bin", zero, "b.bin", zero))
+	if err != nil || len(base.Files) != 2 {
+		t.Fatalf("%v %+v", err, base)
+	}
+	if base.Files[0].CDOnly || !base.Files[1].CDOnly {
+		t.Errorf("%+v", base.Files)
+	}
+}
+
 // A baseline package keeps files over the memory limit, opened the same
 // way as in a version folder.
 func TestBaselineKeepsLargeFiles(t *testing.T) {

@@ -175,7 +175,10 @@ func checkPackages(ctx context.Context, w io.Writer, cfg *config.Config, pkgs []
 		}
 		fmt.Fprintf(w, "\n   试取 %d 个文件，失败 %d 个\n", r.Tried, r.Failed)
 		if r.NamesGBK > 0 {
-			fmt.Fprintf(w, "   按中文编码（GBK）读出的名字 %d 个，其中有认不出的字符的 %d 个\n", r.NamesGBK, r.NamesBad)
+			fmt.Fprintf(w, "   按中文编码（GBK）读出的名字 %d 个\n", r.NamesGBK)
+		}
+		if r.NamesBad > 0 {
+			fmt.Fprintf(w, "   有认不出的字符的名字 %d 个\n", r.NamesBad)
 		}
 		if r.SameName > 0 {
 			fmt.Fprintf(w, "   包里有 %d 个重名文件，点开的是第一个\n", r.SameName)

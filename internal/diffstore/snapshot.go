@@ -717,6 +717,7 @@ type snapCapturer struct {
 	fromFolder    bool     // captured from a version folder on disk
 	digest        string   // seal-record folder digest, if known
 	pinned        []string // blobs pinned until the metadata is saved
+	hashed        uint64   // bytes addHashed has read, see maxBaselineHash
 }
 
 func isZipExt(name string) bool {
@@ -913,11 +914,13 @@ func (c *snapCapturer) addCDRecord(fullPath string, zf *zip.File, thirdParty boo
 
 const (
 	baselineTemp = "baseline-*.tmp"
-	// maxBaselineTemp: the temp file of one entry; maxBaselineHash: how
-	// much of one is read just for its checksum.
+	// maxBaselineTemp: the temp file of one entry.
 	maxBaselineTemp = 1 << 30
-	maxBaselineHash = 8 << 30
 )
+
+// maxBaselineHash is how much of one package is read only for checksums.
+// A few KB can claim any size, and the reading holds a compare slot.
+var maxBaselineHash uint64 = 8 << 30
 
 // addHashed reads an entry for its checksum only, which is what a version
 // folder has for the same file. Nothing inside it is looked at.
@@ -926,10 +929,11 @@ func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
 	if isZipExt(fullPath) && !thirdParty {
 		c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "内层包太大或压缩比过高，未展开扫描"})
 	}
-	if zf.UncompressedSize64 <= maxBaselineHash {
+	if zf.UncompressedSize64 <= maxBaselineHash-c.hashed {
+		c.hashed += zf.UncompressedSize64
 		if rc, err := zf.Open(); err == nil {
 			h := sha256.New()
-			n, err := io.Copy(h, io.LimitReader(rc, maxBaselineHash+1))
+			n, err := io.Copy(h, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
 			_ = rc.Close()
 			if err == nil && uint64(n) == zf.UncompressedSize64 {
 				c.files = append(c.files, FileRecord{

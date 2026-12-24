@@ -46,17 +46,18 @@ func TestPkgCheckCountsAndKeepsNamesPrivate(t *testing.T) {
 	}
 	put("DEMO-secret-good.zip", demoZip(t, "DEMO-inner-a", "lib/DEMO-inner-b.jar", "\xbc\xd7.txt"))
 	put("DEMO-secret-odd.zip", demoZip(t, "DEMO-inner-a", "../DEMO-inner-c"))
+	put("DEMO-secret-bad-name.zip", demoZip(t, "甲/DEMO-inner-a", "\xff\xff.txt"))
 	put("DEMO-not-a-package.zip", []byte("text"))
 	pkgs, broken, err := newestPackages(cfg.Storage.Root)
-	if err != nil || len(pkgs) != 2 || broken != 1 {
+	if err != nil || len(pkgs) != 3 || broken != 1 {
 		t.Fatalf("%v %v", pkgs, err)
 	}
 	var out bytes.Buffer
 	bad, err := checkPackages(context.Background(), &out, cfg, pkgs)
-	if err != nil || bad != 1 {
+	if err != nil || bad != 2 {
 		t.Fatalf("bad %d err %v\n%s", bad, err, out.String())
 	}
-	for _, want := range []string{"列出 3 个文件，包里有 3 个；其中 lib 里的 jar 1 个", "列出 1 个文件，包里有 2 个", "名字 1 个", "路径不合法"} {
+	for _, want := range []string{"列出 3 个文件，包里有 3 个；其中 lib 里的 jar 1 个", "列出 1 个文件，包里有 2 个", "读出的名字 1 个", "认不出的字符的名字 1 个", "路径不合法"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("缺 %q", want)
 		}
