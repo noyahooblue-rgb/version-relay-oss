@@ -8,6 +8,7 @@
 #      and save permission-query proof (permission-check.json)
 #   4. Generate fictional sample packages (tools/samplepkg/make_sample.py when present)
 #   5. Start VersionRelay, run: upload -> seal -> precheck -> JFrog upload -> verify -> recheck
+#      then publish_and_delete.py: three versions together, delete and restore on the relay
 #   6. Archive run-record.md + permission-check.json + step outputs
 #
 # G1: Never issues any DELETE request or overwrite parameter to Artifactory.
@@ -391,6 +392,15 @@ AFTER_SHA="$(curl -s -u "$UPLOADER_USER:$UPLOADER_PASS" "$ARTIFACTORY_URL/artifa
 [ "$BEFORE_SHA" = "$AFTER_SHA" ] || { echo "ERROR: remote content changed after rejected overwrite" >&2; exit 1; }
 say "Overwrite double-lock PASSED: remote sha256 unchanged ($BEFORE_SHA)"
 
+# Not in the speed and proxy scenarios (they set GB_LAYER_SUFFIX).
+if [ -z "${GB_LAYER_SUFFIX:-}" ]; then
+  say "Publish three versions together, then delete and restore on the relay"
+  E2E_UPLOADER_PASS="$UPLOADER_PASS" E2E_CSRF="$CSRF" \
+    E2E_COOKIE="$(awk '!/^#[^H]/ && NF>=7 {printf "%s%s=%s", s, $6, $7; s="; "}' "$CJ")" \
+    python3 "$REPO_ROOT/scripts/e2e/publish_and_delete.py" --relay "$VR_URL" --artifactory "$ARTIFACTORY_URL" \
+    --repo "$REPO_KEY" --user "$UPLOADER_USER" --out "$OUT_DIR/remote-files.json" | tee "$OUT_DIR/publish-and-delete.txt"
+fi
+
 cat > "$OUT_DIR/run-record.md" <<EOF
 # VersionRelay N9-01 Real-Artifactory E2E Run Record
 
@@ -414,6 +424,7 @@ cat > "$OUT_DIR/run-record.md" <<EOF
 | JFrog Upload & Verification | PASS | upload-status.json, latest.json |
 | Read-only Recheck (${F1}, ${F2}) | PASS | recheck-${F1}.json, recheck-${F2}.json |
 | Overwrite double-lock (direct PUT different content rejected, remote unchanged) | PASS | overwrite-put.json |
+$([ -f "$OUT_DIR/remote-files.json" ] && echo "| Three versions together, 409 while publishing, delete/restore leaves Artifactory unchanged | PASS | publish-and-delete.txt, remote-files.json |")
 EOF
 
 
