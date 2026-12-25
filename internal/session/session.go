@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"strings"
@@ -81,7 +82,10 @@ type Manager struct {
 	lastFlush time.Time
 }
 
-// New opens (or starts) the session table persisted at path.
+// New opens (or starts) the session table persisted at path. A file that
+// cannot be parsed (it is replaced without a sync, so a power cut can
+// leave it damaged) starts an empty table: everyone signs in again, and
+// the service must not stay down for that.
 func New(path string, ttl, idle time.Duration) (*Manager, error) {
 	m := &Manager{path: path, ttl: ttl, idle: idle, byHash: map[string]*Record{}}
 	data, err := os.ReadFile(path)
@@ -94,12 +98,13 @@ func New(path string, ttl, idle time.Duration) (*Manager, error) {
 	var recs []*Record
 	if len(data) > 0 {
 		if err := json.Unmarshal(data, &recs); err != nil {
-			return nil, fmt.Errorf("解析会话文件 %s 失败: %w", path, err)
+			log.Printf("session: 会话文件 %s 已损坏，按没有人登录处理，所有人需要重新登录: %v", path, err)
+			recs = nil
 		}
 	}
 	now := time.Now()
 	for _, r := range recs {
-		if m.expired(r, now) {
+		if r == nil || m.expired(r, now) {
 			continue
 		}
 		m.byHash[r.IDHash] = r
