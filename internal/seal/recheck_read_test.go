@@ -2,6 +2,7 @@ package seal
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	if _, _, err := ss.SealLayer(testLayer, "alice"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { recheckHashFn = hashFilesParallel })
 	manifest := filepath.Join(root, filepath.FromSlash(testLayer), ss.manifestName)
 	aside := manifest + ".aside"
 	if err := os.Rename(manifest, aside); err != nil {
@@ -41,6 +43,11 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	if err := os.Rename(aside, manifest); err != nil {
 		t.Fatal(err)
 	}
+	recheckHashFn = func(paths []string) ([]string, error) { // listed, but held by a scanner
+		return nil, &fs.PathError{Op: "open", Path: paths[0], Err: errors.New("sharing violation")}
+	}
+	check("V1.2.0A")
+	recheckHashFn = hashFilesParallel
 	check(strings.Repeat("V", 300)) // a folder the file system cannot open
 	if err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.2.0A"}); err != nil {
 		t.Fatalf("the push must work again: %v", err)

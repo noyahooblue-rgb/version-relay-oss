@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"version-relay/internal/seal"
@@ -284,6 +285,13 @@ func (s *Server) recoverWindowJournal(j *featureCleanupJournal) {
 	}
 	_, booked := s.trashIdx.lookup(j.Session)
 	_, dropped := window.DroppedBySession(j.Session)
+	if inPlace && inTrash && j.Window == windowRestore && s.isWindowContent(window, abs, verRel, j) {
+		// The version came back whole from another volume; what the trash
+		// still has is a copy.
+		if err := os.RemoveAll(trashAbs); err == nil {
+			inTrash = false
+		}
+	}
 	switch {
 	case window == nil:
 		// Settled since: the layer's own state holds. Only the trash
@@ -353,6 +361,29 @@ func (s *Server) recoverWindowJournal(j *featureCleanupJournal) {
 		audit("原位和回收区都没有找到该版本，请核对")
 	}
 	s.dropCleanupJournal(j.Layer)
+}
+
+// isWindowContent reports whether the folder at abs is, file by file, the
+// version the window recorded under the journal's name.
+func (s *Server) isWindowContent(window *seal.UnsealGuard, abs, verRel string, j *featureCleanupJournal) bool {
+	if window == nil {
+		return false
+	}
+	want, ok := window.DroppedBySession(j.Session)
+	if !ok {
+		want.WasEmpty = slices.Contains(window.LockedEmpty, j.Folder)
+		ok = want.WasEmpty
+		for _, f := range window.Locked {
+			if f.Name == j.Folder {
+				want.FolderDigest, ok = f, true
+			}
+		}
+	}
+	if !ok {
+		return false
+	}
+	same, err := s.seals.FolderMatches(abs, verRel, want)
+	return err == nil && same
 }
 
 // recoverFailed stops a layer the start could not settle. A record that

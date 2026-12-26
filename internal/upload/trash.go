@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"version-relay/internal/atomicfile"
 )
 
 // ErrMoveRollbackFailed indicates a cross-volume move failed AND some
@@ -79,8 +81,9 @@ func MoveIntoTrashSession(trashDir, session, abs, rel string) (string, error) {
 
 // renameFn / moveFileFn are seams for fault-injection tests.
 var (
-	renameFn   = os.Rename
-	moveFileFn = moveFile
+	renameFn        = os.Rename
+	renameDurableFn = atomicfile.RenameDurable
+	moveFileFn      = moveFile
 )
 
 // movePath moves src to dst without ever losing a file:

@@ -508,9 +508,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	built = true
 	// rc6 B2: finish a 清理旧功能版 that a kill interrupted before the
 	// background loops start (the reseal holds the layer lock).
-	if n := upload.SweepRestores(trashDir, cfg.Storage.TmpDir); n > 0 {
-		s.auditOp("system", "-", "启动清理恢复中转", "-", fmt.Sprintf("清理 %d 份上次没做完的跨盘恢复留下的副本", n))
-	}
+	s.sweepRestores()
 	s.recoverFeatureCleanups()
 	s.resumePendingDiffs()
 	go s.cleanupLoop()

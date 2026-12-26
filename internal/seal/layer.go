@@ -1255,6 +1255,9 @@ func recheckReadError(err error, what string) error {
 	return fmt.Errorf("读取%s失败（%v），可能正被其他程序占用；封版没有变，请稍后重新推送", what, pe.Err)
 }
 
+// recheckHashFn is swapped by tests.
+var recheckHashFn = hashFilesParallel
+
 // VerifyFoldersRecheck is the §3 pre-task re-verification: it covers
 // ONLY the named version folders (the root segment is never
 // uploaded and stays out of this check). Any disagreement moves the
@@ -1316,8 +1319,11 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 			kept = append(kept, e)
 			paths = append(paths, e.Abs)
 		}
-		sums, err := hashFilesParallel(paths)
+		sums, err := recheckHashFn(paths)
 		if err != nil {
+			if rerr := recheckReadError(err, "版本 "+folder+" 里的文件"); rerr != nil {
+				return rerr
+			}
 			return err
 		}
 		have := make(map[string]string, len(kept))

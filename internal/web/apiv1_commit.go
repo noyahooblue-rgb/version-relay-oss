@@ -2,9 +2,11 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,9 +23,10 @@ import (
 // registered as an in-flight commit, so a seal waits for all of its
 // files. Two versions of one layer land side by side.
 //
-// A failure half way keeps what has landed: completing the session
-// again takes a file that is already in place with the declared content
-// as done. A file with other content is never overwritten.
+// Browser uploads into the version wait meanwhile. A failure half way
+// takes back what has landed, so that no half version stays to be sealed;
+// what cannot be taken back is counted as done when the session is
+// completed again. A file with other content is never overwritten.
 
 // v1Error is an API answer carried as an error.
 type v1Error struct {
@@ -143,6 +146,8 @@ func (s *Server) commitV1Session(r *http.Request, rec *apitoken.Record, sess *ap
 		return 0, &v1Error{http.StatusConflict, "layer_busy", err.Error()}
 	}
 	defer release()
+	// Same order as a browser upload: the version, then the commit.
+	defer s.uploads.LockVersion(targetRel)()
 	if s.ops != nil {
 		commitDone, frozen := s.ops.BeginCommit(targetRel)
 		if frozen {
@@ -179,17 +184,53 @@ func (s *Server) commitV1Session(r *http.Request, rec *apitoken.Record, sess *ap
 			return 0, &v1Error{http.StatusConflict, "file_conflict", "目标版本已存在同名但内容不同的文件：" + f.Rel}
 		}
 	}
-	for _, f := range move {
+	var made []string // folders created here, outermost first
+	for i, f := range move {
 		dst := targetAt(f)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return landed, &v1Error{http.StatusInternalServerError, "commit_failed", "创建子目录失败，请重试：" + f.Rel}
+		dirs, err := mkdirAll(filepath.Dir(dst))
+		made = append(made, dirs...)
+		if err == nil {
+			err = v1MoveFn(stagedAt(f), dst)
 		}
-		if err := v1MoveFn(stagedAt(f), dst); err != nil {
-			return landed, &v1Error{http.StatusInternalServerError, "commit_failed", "提交文件失败，请重试；已入库的文件不用重传：" + f.Rel}
+		if err == nil {
+			landed += f.Size
+			continue
 		}
-		landed += f.Size
+		stuck, done := 0, move[:i]
+		if _, serr := os.Lstat(stagedAt(f)); os.IsNotExist(serr) { // it did move, but perhaps not for good
+			done = move[:i+1]
+			landed += f.Size
+		}
+		for _, back := range slices.Backward(done) {
+			if v1MoveFn(targetAt(back), stagedAt(back)) == nil {
+				landed -= back.Size
+			} else {
+				stuck++
+			}
+		}
+		for _, d := range slices.Backward(made) {
+			_ = os.Remove(d) // stays when something is in it
+		}
+		msg := "提交文件失败，这次没有入库，请重试，不用重传：" + f.Rel
+		if stuck > 0 {
+			msg = fmt.Sprintf("提交文件失败，版本现在不完整（已进来 %d 个文件，没能退回），请重试，补齐之前不要封版：%s", stuck, f.Rel)
+			s.auditOp("token:"+rec.Name, clientIP(r), "APIv1", targetRel, fmt.Sprintf("入库中途失败，版本不完整：%d 个文件没能退回暂存区", stuck))
+		}
+		return landed, &v1Error{http.StatusInternalServerError, "commit_failed", msg}
 	}
 	return landed, nil
+}
+
+// mkdirAll is os.MkdirAll returning the folders it had to create.
+func mkdirAll(dir string) (made []string, err error) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, serr := os.Lstat(d); !os.IsNotExist(serr) || d == filepath.Dir(d) {
+			break
+		}
+		made = append(made, d)
+	}
+	slices.Reverse(made)
+	return made, os.MkdirAll(dir, 0o755)
 }
 
 // hasV1Content reports whether the file at abs has the declared size and

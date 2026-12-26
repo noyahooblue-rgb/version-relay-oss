@@ -143,9 +143,24 @@ func TestV1CommitCanBeCompletedAgain(t *testing.T) {
 	if r.Code != http.StatusInternalServerError || p1aDecode(t, r).Code != "commit_failed" || strings.Contains(r.Body.String(), "disk full") {
 		t.Fatalf("complete = %d: %s", r.Code, r.Body.String())
 	}
-	if got := used(); got != 3 {
-		t.Fatalf("only what landed counts: %d", got)
+	if _, err := os.Stat(filepath.Join(e.srv.cfg.Storage.Root, filepath.FromSlash(target))); !os.IsNotExist(err) || used() != 0 {
+		t.Fatalf("no half version may stay: %v, usage %d", err, used())
 	}
+	// What cannot be taken back stays, counts, and is said.
+	n = 0
+	setV1Move(t, func(src, dst string) error {
+		if n++; n > 1 {
+			return errors.New("disk full")
+		}
+		return upload.MoveFile(src, dst)
+	})
+	if r := e.complete(tok, sid); r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), "不完整") {
+		t.Fatalf("complete = %d: %s", r.Code, r.Body.String())
+	}
+	if e.read(target+"/a.jar") != "AAA" || used() != 3 {
+		t.Fatalf("only what landed counts: %d", used())
+	}
+	setV1Move(t, upload.MoveFile)
 	if r := e.complete(tok, sid); r.Code != http.StatusOK {
 		t.Fatalf("completing again = %d: %s", r.Code, r.Body.String())
 	}
@@ -194,5 +209,36 @@ func TestV1CommitTwiceAtOnce(t *testing.T) {
 	}
 	if c := <-second; c != http.StatusOK {
 		t.Fatalf("second = %d", c)
+	}
+}
+
+// A browser upload of the same name waits for the ingest, and the other
+// way round: neither overwrites the other unseen.
+func TestV1CommitHoldsTheVersion(t *testing.T) {
+	e := newP1aEnv(t)
+	tok := e.token("demo-bot", `"ingest","read"`)
+	target := p1aLayer + "/DEMO-G-APP_V01.1Y_C6.01"
+	sid := e.stage(tok, target, map[string]string{"a.jar": "MINE"})
+	unlock := e.srv.uploads.LockVersion(target) // a browser upload is landing
+	code := make(chan int, 1)
+	go func() { code <- e.complete(tok, sid).Code }()
+	select {
+	case c := <-code:
+		t.Fatalf("the ingest did not wait: %d", c)
+	case <-time.After(100 * time.Millisecond):
+	}
+	abs := filepath.Join(e.srv.cfg.Storage.Root, filepath.FromSlash(target))
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(abs, "a.jar"), []byte("THEIRS"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if c := <-code; c != http.StatusConflict {
+		t.Fatalf("complete = %d", c)
+	}
+	if got := e.read(target + "/a.jar"); got != "THEIRS" {
+		t.Fatalf("a.jar = %q", got)
 	}
 }

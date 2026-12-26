@@ -306,6 +306,26 @@ func (s *Server) moveOutOfTrash(it trashItem, dstAbs string) error {
 	return upload.MoveOutOfTrash(s.trashDir, s.cfg.Storage.TmpDir, it.abs, dstAbs)
 }
 
+// sweepRestores settles cross-volume restores that a stop interrupted.
+func (s *Server) sweepRestores() {
+	removed, placed, kept := upload.SweepRestores(s.trashDir, s.cfg.Storage.TmpDir)
+	rel := func(abs string) string {
+		if r, err := filepath.Rel(s.cfg.Storage.Root, abs); err == nil {
+			return filepath.ToSlash(r)
+		}
+		return "-"
+	}
+	for _, p := range placed {
+		s.auditOp("system", "-", "回收区恢复", rel(p), "启动恢复：上次恢复做到一半停了，内容完整，已放回原位")
+	}
+	for _, p := range kept {
+		s.auditOp("system", "-", "回收区恢复", rel(p), "启动恢复：上次恢复做到一半停了，内容还在上传临时区，没能放回原位，请检查磁盘后重启服务再试")
+	}
+	if removed > 0 {
+		s.auditOp("system", "-", "启动清理恢复中转", "-", fmt.Sprintf("清理 %d 份上次没做完的跨盘恢复留下的中转内容", removed))
+	}
+}
+
 // afterTrashRestored books an item moved back out of the trash and
 // reports whether it had a space archive (a batch or layer delete).
 func (s *Server) afterTrashRestored(session, rel, dstAbs string, size int64) bool {

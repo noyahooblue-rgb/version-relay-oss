@@ -503,7 +503,10 @@ func (s *Server) handleAPIV1IngestPutFile(w http.ResponseWriter, r *http.Request
 		}
 	}
 	n, copyErr := io.Copy(f, r.Body)
-	closeErr := f.Close()
+	closeErr := f.Sync() // a power cut must not empty what was confirmed
+	if err := f.Close(); closeErr == nil {
+		closeErr = err
+	}
 	if copyErr != nil || closeErr != nil {
 		s.auditAPIV1(rec, r, targetPath+"/"+fileRel, http.StatusInternalServerError, n)
 		writeV1Error(w, http.StatusInternalServerError, "write_failed", "写入上传流失败")

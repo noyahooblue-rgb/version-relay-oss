@@ -198,7 +198,7 @@ paths:
         "422":
           description: SHA-256 or size mismatch
         "500":
-          description: commit_failed; files that landed stay, and completing the session again only needs the rest
+          description: commit_failed; the files that had landed are taken back and the session stays open, so send the same request again, no re-upload needed
   /api/v1/ingest/{id}/claim:
     post:
       summary: "Same-machine handoff: move a file from the handoff root into the session (scope: ingest)"
