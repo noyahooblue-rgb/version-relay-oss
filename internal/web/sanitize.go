@@ -159,6 +159,14 @@ func safeBaseOfPath(p string) string {
 	return base
 }
 
+// diskFullWords puts the operating system's (and SQLite's) words for a
+// full disk into Chinese: this is what an uploader sees.
+var diskFullWords = strings.NewReplacer(
+	"no space left on device", "服务器磁盘已满，请管理员腾出空间后重试",
+	"There is not enough space on the disk.", "服务器磁盘已满，请管理员腾出空间后重试",
+	"database or disk is full", "服务器磁盘已满，请管理员腾出空间后重试",
+)
+
 // Sanitize removes configured server directory prefixes (turning them into
 // relative paths) and scrubs any remaining drive-letter, UNC, or OS absolute
 // paths from text.
@@ -196,7 +204,7 @@ func (ps *pathSanitizer) Sanitize(text string) string {
 	out = reUNCPath.ReplaceAllString(out, redactedServerPath)
 	out = reWinDrivePath.ReplaceAllString(out, "${1}"+redactedServerPath)
 	out = reUnixOSAbsPath.ReplaceAllString(out, "${1}"+redactedServerPath)
-	return out
+	return diskFullWords.Replace(out)
 }
 
 // stripPrefix replaces every occurrence of pf in s. When followed by a

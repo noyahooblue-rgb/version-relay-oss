@@ -230,7 +230,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	us, err := users.Open(filepath.Join(cfg.Storage.DataDir, "users.json"))
 	if err != nil {
-		return nil, err
+		return nil, damagedStateFile("users.json", err)
 	}
 	// plan-0.8.0 §13.8/§13.4: on the first 0.8.0 startup over a
 	// legacy account file, migrate accounts (IDs, names, transition
@@ -253,7 +253,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	fm, err := filemeta.Open(filepath.Join(cfg.Storage.DataDir, "filemeta.json"))
 	if err != nil {
-		return nil, err
+		return nil, damagedStateFile("filemeta.json", err)
 	}
 	// §15: engage the seal read-rate limit when configured.
 	if cfg.Seal.ReadLimitMBs > 0 {
@@ -265,7 +265,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 		int64(cfg.Space.SafetyMarginGB*float64(int64(1)<<30)),
 		time.Duration(cfg.Space.ReserveIdleMinutes)*time.Minute)
 	if err != nil {
-		return nil, err
+		return nil, damagedStateFile("space.json", err)
 	}
 	sealStore, err := seal.New(filepath.Join(cfg.Storage.DataDir, "seals"), st, cfg.Seal.ManifestFileName)
 	if err != nil {
@@ -333,7 +333,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	accPol, err := access.Open(filepath.Join(cfg.Storage.DataDir, "access-policy.json"))
 	if err != nil {
-		return nil, err
+		return nil, damagedStateFile("access-policy.json", err)
 	}
 	sem := make(chan struct{}, cfg.Download.MaxStreams)
 	pkgTmp := filepath.Join(cfg.Storage.DataDir, "pkgtmp")
@@ -350,7 +350,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	}
 	tokStore, err := apitoken.Open(filepath.Join(cfg.Storage.DataDir, "api_tokens.json"))
 	if err != nil {
-		return nil, fmt.Errorf("初始化 API 令牌存储失败: %w", err)
+		return nil, damagedStateFile("api_tokens.json", fmt.Errorf("初始化 API 令牌存储失败: %w", err))
 	}
 	var diffSt *diffstore.Store
 	// rc5 §15: the one-time migration into vr.db runs in the background
@@ -1909,3 +1909,15 @@ func (s *Server) PkgView() *pkgview.Manager { return s.pkgIdx }
 
 // DiffStore exposes the N9-05/06/07 snapshot & diff store (used by tests).
 func (s *Server) DiffStore() *diffstore.Store { return s.diffs }
+
+// damagedStateFile adds what to do to a startup error about a state file
+// whose content cannot be parsed. The service stays down on purpose: it
+// must not run without its accounts, tokens or limits.
+func damagedStateFile(name string, err error) error {
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	if !errors.As(err, &syntax) && !errors.As(err, &kind) {
+		return err
+	}
+	return fmt.Errorf("%w\n数据目录里的 %s 已损坏（常见原因是断电）。请先把它改名留底，再换成备份里的同名文件，然后重新启动；没有备份时先看运维手册“从备份恢复”，不要直接删除", err, name)
+}

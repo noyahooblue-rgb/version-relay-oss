@@ -526,9 +526,7 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 			return
 		}
 		if vr != nil && !vr.OK {
-			reason := fmt.Sprintf("封版哈希异常：存在 %d 处不一致（修改 %d / 缺失 %d / 多余 %d），已停止发布，远端零写入",
-				len(vr.Changed)+len(vr.Missing)+len(vr.Extra), len(vr.Changed), len(vr.Missing), len(vr.Extra))
-			m.failPipeline(pid, reason)
+			m.failPipeline(pid, sealMismatchReason(vr))
 			return
 		}
 	} else {
@@ -952,4 +950,18 @@ func writeJSONAtomic(dst string, v any) error {
 		return err
 	}
 	return atomicfile.Replace(tmp, dst)
+}
+
+// sealMismatchReason says what the pre-publish check of a sealed layer
+// found. When the manifest itself is wrong no file was compared, so
+// there are no counts to give.
+func sealMismatchReason(vr *seal.LayerDiff) string {
+	switch {
+	case vr.ManifestMissing:
+		return "封版哈希异常：封版清单文件不见了，已停止发布，远端零写入"
+	case vr.ManifestTampered:
+		return "封版哈希异常：封版清单文件和封版时的记录对不上（清单被改动过，或数据目录恢复过旧备份），已停止发布，远端零写入"
+	}
+	return fmt.Sprintf("封版哈希异常：存在 %d 处不一致（修改 %d / 缺失 %d / 多余 %d），已停止发布，远端零写入",
+		len(vr.Changed)+len(vr.Missing)+len(vr.Extra), len(vr.Changed), len(vr.Missing), len(vr.Extra))
 }
