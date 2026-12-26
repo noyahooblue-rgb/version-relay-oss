@@ -61,18 +61,7 @@ func newDrill(t *testing.T) *drill {
 			t.Fatal(err)
 		}
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
-	d.base = "http://" + addr
-	cfg := fmt.Sprintf("server:\n  listen: %q\nspace:\n  safety_margin_gb: 0\nstorage:\n  root: %q\n  data_dir: %q\njfrog:\n  cli_path: %q\n  repo_name: \"example-repo\"\n",
-		addr, filepath.ToSlash(d.root), filepath.ToSlash(d.data), filepath.ToSlash(d.jfrogCLI))
-	if err := os.WriteFile(d.cfg, []byte(cfg), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	d.pickPort()
 	tokens, err := apitoken.Open(filepath.Join(d.data, "api_tokens.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +77,43 @@ func newDrill(t *testing.T) *drill {
 	return d
 }
 
-// start runs the exe and waits until it answers.
+// pickPort writes the config for a port that is free right now.
+func (d *drill) pickPort() {
+	d.t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	d.base = "http://" + addr
+	cfg := fmt.Sprintf("server:\n  listen: %q\nspace:\n  safety_margin_gb: 0\nstorage:\n  root: %q\n  data_dir: %q\njfrog:\n  cli_path: %q\n  repo_name: \"example-repo\"\n",
+		addr, filepath.ToSlash(d.root), filepath.ToSlash(d.data), filepath.ToSlash(d.jfrogCLI))
+	if err := os.WriteFile(d.cfg, []byte(cfg), 0o644); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// start runs the exe and waits until it answers. Another program can take
+// the port while the service is down; then it starts on a new one.
 func (d *drill) start() {
+	d.t.Helper()
+	for try := 0; ; try++ {
+		out, ok := d.run()
+		if ok {
+			return
+		}
+		if try == 3 || !strings.Contains(out, "bind:") {
+			d.t.Fatalf("the service does not start:\n%s", out)
+		}
+		d.t.Logf("%s is taken, trying another port:\n%s", d.base, out)
+		d.kill()
+		d.pickPort()
+	}
+}
+
+// run starts the exe once. When it does not answer, out is its log.
+func (d *drill) run() (out string, ok bool) {
 	d.t.Helper()
 	log, err := os.Create(filepath.Join(d.dir, "serve.log"))
 	if err != nil {
@@ -102,16 +126,21 @@ func (d *drill) start() {
 	if err := d.cmd.Start(); err != nil {
 		d.t.Fatal(err)
 	}
+	probe := &http.Client{Timeout: 2 * time.Second} // whoever has the port may never answer
+	defer probe.CloseIdleConnections()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if r, err := d.client.Get(d.base + "/api/health"); err == nil {
+		b, _ := os.ReadFile(log.Name())
+		if out = string(b); strings.Contains(out, "bind:") {
+			return out, false
+		}
+		if r, err := probe.Get(d.base + "/api/health"); err == nil {
 			r.Body.Close()
 			if r.StatusCode == http.StatusOK {
-				return
+				return "", true
 			}
 		}
 	}
-	out, _ := os.ReadFile(log.Name())
-	d.t.Fatalf("the service does not start:\n%s", out)
+	return out, false
 }
 
 // kill ends the process at once, as a power cut would.
@@ -321,6 +350,23 @@ func TestDrillPowerLossDuringReleases(t *testing.T) {
 		}
 	}
 	t.Logf("%d versions taken in, %d sealed, %d pushed", len(taken), len(sealed), len(pushes))
+}
+
+// The port is free when it is picked and can be taken before the exe
+// listens on it.
+func TestDrillStartsWhenItsPortIsTaken(t *testing.T) {
+	d := newDrill(t)
+	taken := strings.TrimPrefix(d.base, "http://")
+	l, err := net.Listen("tcp", taken)
+	if err != nil {
+		t.Skipf("someone else has the port already: %v", err)
+	}
+	defer l.Close()
+	d.start()
+	if d.base == "http://"+taken {
+		t.Fatal("still on the port that is taken")
+	}
+	d.must(d.ingest(drillVersion(1), map[string][]byte{"a.jar": []byte("x")}))
 }
 
 // The data directory comes back from a backup that is older than the

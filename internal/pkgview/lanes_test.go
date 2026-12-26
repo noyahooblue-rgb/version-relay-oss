@@ -33,6 +33,7 @@ type fixture struct {
 	tmp     string
 	unpacks atomic.Int64 // temp files asked for
 	noDisk  atomic.Bool
+	served  func(key string) // called when someone's big package gets its turn
 }
 
 // newFixture: 1 MB of memory, 4 MB preview limit, so that small files
@@ -47,6 +48,9 @@ func newFixture(t *testing.T, opt Options) *fixture {
 	}
 	opt.DiskOK = func(int64) error {
 		f.unpacks.Add(1)
+		if f.served != nil {
+			f.served(f.holder(laneBig))
+		}
 		if f.noDisk.Load() {
 			return errors.New("disk full")
 		}
@@ -120,6 +124,16 @@ func (f *fixture) idle() bool {
 	f.queue.mu.Lock()
 	defer f.queue.mu.Unlock()
 	return f.queue.lanes[laneNormal].running == 0 && f.queue.lanes[laneBig].running == 0
+}
+
+// holder is the person who has a slot of a lane.
+func (f *fixture) holder(which int) string {
+	f.queue.mu.Lock()
+	defer f.queue.mu.Unlock()
+	for key := range f.queue.lanes[which].byKey {
+		return key
+	}
+	return ""
 }
 
 // hold occupies one slot until the returned func runs.
@@ -643,8 +657,15 @@ func TestStartupRemovesOnlyOwnTempFiles(t *testing.T) {
 func TestOnePersonCannotHoldEveryoneUp(t *testing.T) {
 	f := newFixture(t, Options{})
 	release := f.hold(t, laneBig, "x")
+	// Turns are noted when they are given: who gets the answer first also
+	// depends on how busy the machine is.
 	var mu sync.Mutex
 	var order []string
+	f.served = func(key string) {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, key)
+	}
 	var wg sync.WaitGroup
 	open := func(name, key string, seed int64) {
 		disk := f.write(t, name, map[string][]byte{"in.jar": makeTestZip(t, map[string][]byte{"a.txt": []byte("a"), "x": noise(3*mib/2, seed)})})
@@ -656,9 +677,6 @@ func TestOnePersonCannotHoldEveryoneUp(t *testing.T) {
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
-			mu.Lock()
-			order = append(order, key)
-			mu.Unlock()
 		}()
 		waitFor(t, "排队", func() bool { return f.queued(laneBig) == n+1 })
 	}
@@ -668,13 +686,13 @@ func TestOnePersonCannotHoldEveryoneUp(t *testing.T) {
 	open("other.zip", "other", 200)
 	release()
 	wg.Wait()
-	at := 0
+	at := len(order)
 	for i, k := range order {
 		if k == "other" {
 			at = i
 		}
 	}
-	if at > 1 {
+	if len(order) != 7 || at > 1 {
 		t.Fatalf("别人最多多等一个包，实际排在第 %d: %v", at+1, order)
 	}
 }
