@@ -28,6 +28,7 @@ import (
 	"version-relay/internal/seal"
 	"version-relay/internal/space"
 	"version-relay/internal/store"
+	"version-relay/internal/upload"
 	"version-relay/internal/users"
 )
 
@@ -302,7 +303,34 @@ func (s *Server) moveOutOfTrash(it trashItem, dstAbs string) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return err
 	}
-	return os.Rename(it.abs, dstAbs)
+	return upload.MoveOutOfTrash(s.trashDir, s.cfg.Storage.TmpDir, it.abs, dstAbs)
+}
+
+// sweepRestores settles cross-volume restores that a stop interrupted.
+func (s *Server) sweepRestores() {
+	removed, placed, kept := upload.SweepRestores(s.trashDir, s.cfg.Storage.TmpDir)
+	rel := func(abs string) string {
+		if r, err := filepath.Rel(s.cfg.Storage.Root, abs); err == nil {
+			return filepath.ToSlash(r)
+		}
+		return "-"
+	}
+	for _, p := range placed {
+		if in, err := filepath.Rel(s.trashDir, p.Src); err == nil {
+			session, _, _ := strings.Cut(filepath.ToSlash(in), "/")
+			if _, booked := s.trashIdx.lookup(session); booked {
+				size, _ := dirSize(p.Dst)
+				s.afterTrashRestored(session, rel(p.Dst), p.Dst, size)
+			}
+		}
+		s.auditOp("system", "-", "回收区恢复", rel(p.Dst), "启动恢复：上次恢复做到一半停了，内容完整，已放回原位")
+	}
+	for _, p := range kept {
+		s.auditOp("system", "-", "回收区恢复", rel(p.Dst), "启动恢复：上次恢复做到一半停了，内容还在上传临时区，没能放回原位，请检查磁盘后重启服务再试")
+	}
+	if removed > 0 {
+		s.auditOp("system", "-", "启动清理恢复中转", "-", fmt.Sprintf("清理 %d 份上次没做完的跨盘恢复留下的中转内容", removed))
+	}
 }
 
 // afterTrashRestored books an item moved back out of the trash and

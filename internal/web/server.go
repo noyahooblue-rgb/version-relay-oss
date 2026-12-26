@@ -508,7 +508,9 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	built = true
 	// rc6 B2: finish a 清理旧功能版 that a kill interrupted before the
 	// background loops start (the reseal holds the layer lock).
+	s.sweepRestores()
 	s.recoverFeatureCleanups()
+	s.resumePendingDiffs()
 	go s.cleanupLoop()
 	go s.searchLoop()
 	go s.pendingLoop()

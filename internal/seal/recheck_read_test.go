@@ -1,0 +1,65 @@
+package seal
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// 0.9.3: a file that cannot be read right now stops the push, but does
+// not turn the layer into 需要处理.
+func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
+	ss, root := newLayerStore(t)
+	seedLayer(t, root)
+	if _, _, err := ss.SealLayer(testLayer, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { recheckHashFn = hashFilesParallel })
+	manifest := filepath.Join(root, filepath.FromSlash(testLayer), ss.manifestName)
+	aside := manifest + ".aside"
+	if err := os.Rename(manifest, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(manifest, 0o755); err != nil { // there, but not readable as a file
+		t.Fatal(err)
+	}
+	check := func(folder string) {
+		t.Helper()
+		err := ss.VerifyFoldersRecheck(testLayer, []string{folder})
+		if err == nil || errors.Is(err, ErrSealAbnormal) || errors.Is(err, ErrManifestTampered) || strings.Contains(err.Error(), root) {
+			t.Fatalf("want a retryable reason without a path, got %v", err)
+		}
+		if st := ss.LayerStatus(testLayer).State; st != StateSealed {
+			t.Fatalf("state = %s, want sealed", st)
+		}
+	}
+	check("V1.2.0A")
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(aside, manifest); err != nil {
+		t.Fatal(err)
+	}
+	recheckHashFn = func(paths []string) ([]string, error) { // listed, but held by a scanner
+		return nil, &fs.PathError{Op: "open", Path: paths[0], Err: errors.New("sharing violation")}
+	}
+	check("V1.2.0A")
+	recheckHashFn = hashFilesParallel
+	check(strings.Repeat("V", 300)) // a folder the file system cannot open
+	if err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.2.0A"}); err != nil {
+		t.Fatalf("the push must work again: %v", err)
+	}
+	// A manifest that is really gone still needs an admin.
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.2.0A"}); !errors.Is(err, ErrManifestTampered) {
+		t.Fatalf("missing manifest: %v", err)
+	}
+	if st := ss.LayerStatus(testLayer).State; st != StateAbnormal {
+		t.Fatalf("state = %s, want abnormal", st)
+	}
+}

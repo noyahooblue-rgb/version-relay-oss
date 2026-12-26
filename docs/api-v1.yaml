@@ -189,9 +189,16 @@ paths:
         "404":
           description: session_not_found
         "409":
-          description: Target layer sealed before commit, or session_superseded
+          description: >-
+            Target layer sealed before commit, session_superseded,
+            file_conflict (the version got a same-name file with other
+            content; nothing was moved), or layer_busy (another operation on
+            this version, or this very session, is still running after 20 s;
+            the session stays open, send the same request again)
         "422":
           description: SHA-256 or size mismatch
+        "500":
+          description: commit_failed; the files that had landed are taken back and the session stays open, so send the same request again, no re-upload needed
   /api/v1/ingest/{id}/claim:
     post:
       summary: "Same-machine handoff: move a file from the handoff root into the session (scope: ingest)"
@@ -255,6 +262,8 @@ paths:
           description: Invalid path, folders[] (invalid_folders / folder_not_found), or client_ref/attempt_no
         "403":
           description: Forbidden (missing seal scope, missing publish scope when publish=true, or publish_requires_ip)
+        "409":
+          description: layer_needs_attention, seal_failed, publishing, publish_failed, or layer_busy (a delete, restore or ingest in this layer is still running after 20 s; try again)
   /api/v1/versions/{rest...}:
     get:
       summary: "Query version/layer status, manifest SHA-256, diff summary, and JFrog state (scope: read)"

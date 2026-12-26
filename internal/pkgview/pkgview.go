@@ -75,7 +75,46 @@ var (
 	ErrEntryNotFound = errors.New("包内文件不存在")
 	ErrUnsafeArchive = errors.New("目标条目触发安全限制，已拦截")
 	ErrDepthExceeded = errors.New("超过最大嵌套层数上限，这里没展开")
+	ErrDirTooBig     = errors.New("这个包里的条目太多，没法在线查看，请下载整包")
+
+	errTextFull = errors.New("listing text over the limit")
 )
+
+// Every request to a crafted package of a few KB may ask for these, so
+// they bound memory rather than what a real package needs: 50 000
+// entries take about 9 MB of directory, 200 000 about 36 MB.
+var (
+	// maxListingText is all paths and names of one index together.
+	maxListingText = 128 << 20
+	// maxRootDir and maxInnerDir are how much is read to open an archive:
+	// its directory, which lists every entry.
+	maxRootDir  int64 = 64 << 20
+	maxInnerDir int64 = 16 << 20
+)
+
+// openZip is zip.NewReader reading at most maxDir bytes for the
+// directory; past that it returns ErrDirTooBig.
+func openZip(ra io.ReaderAt, size, maxDir int64) (*zip.Reader, error) {
+	d := &dirReader{ra: ra, left: maxDir, limited: true}
+	zr, err := zip.NewReader(d, size)
+	d.limited = false // the entries themselves are read through it later
+	return zr, err
+}
+
+type dirReader struct {
+	ra      io.ReaderAt
+	left    int64
+	limited bool
+}
+
+func (d *dirReader) ReadAt(p []byte, off int64) (int, error) {
+	if d.limited {
+		if d.left -= int64(len(p)); d.left < 0 {
+			return 0, ErrDirTooBig
+		}
+	}
+	return d.ra.ReadAt(p, off)
+}
 
 // Limits controls safety bounds during archive indexing and extraction.
 type Limits struct {
@@ -314,7 +353,7 @@ func (m *Manager) Explain(err error) string {
 	case errors.Is(err, ErrNotArchive):
 		return ErrNotArchive.Error()
 	case errors.Is(err, ErrInvalidInner), errors.Is(err, ErrEntryNotFound), errors.Is(err, ErrDepthExceeded),
-		errors.Is(err, ErrUnsafeArchive), errors.Is(err, ErrTooManyWaiting), errors.Is(err, ErrSuperseded):
+		errors.Is(err, ErrUnsafeArchive), errors.Is(err, ErrTooManyWaiting), errors.Is(err, ErrSuperseded), errors.Is(err, ErrDirTooBig):
 		return err.Error()
 	default:
 		return "读取压缩包失败" // system errors carry paths
@@ -347,8 +386,8 @@ func IsZipFile(diskPath string) bool {
 	if err != nil || fi.IsDir() || fi.Size() < 22 {
 		return false
 	}
-	_, err = zip.NewReader(f, fi.Size())
-	return err == nil
+	_, err = openZip(f, fi.Size(), maxRootDir)
+	return err == nil || errors.Is(err, ErrDirTooBig)
 }
 
 // Status returns the current index build status for relPath.
@@ -606,6 +645,12 @@ type indexBuilder struct {
 	archivesScanned int
 	totalUncomp     uint64
 	truncated       bool
+	text            int // bytes of Path, Parent and Name of all entries
+}
+
+func (b *indexBuilder) add(e Entry) {
+	b.text += len(e.Path) + len(e.Parent) + len(e.Name)
+	b.entries = append(b.entries, e)
 }
 
 func (b *indexBuilder) note(prefix, msg string) {
@@ -620,42 +665,22 @@ func (b *indexBuilder) addWarn(msg string) {
 	}
 }
 
-func (b *indexBuilder) ensureDirs(prefix, innerDir string, depth int) {
-	if innerDir == "" || innerDir == "." {
-		return
+// addDirs adds the folder dir and those above it, up to the archive they
+// are in. All names are parts of one string: spelled out one by one, a
+// deep folder takes memory by the square of its depth.
+func (b *indexBuilder) addDirs(prefix, dir string, depth int) {
+	top := 0
+	if prefix != "" {
+		top = len(prefix) + len(ArchiveSep)
 	}
-	parts := strings.Split(innerDir, "/")
-	cur := ""
-	for _, seg := range parts {
-		if seg == "" {
-			continue
+	for len(dir) > top && !b.dirSeen[dir] {
+		b.dirSeen[dir] = true
+		parent, name := prefix, dir[top:]
+		if i := strings.LastIndexByte(name, '/'); i >= 0 {
+			parent, name = dir[:top+i], name[i+1:]
 		}
-		parent := prefix
-		if cur != "" {
-			if prefix != "" {
-				parent = prefix + ArchiveSep + cur
-			} else {
-				parent = cur
-			}
-			cur = cur + "/" + seg
-		} else {
-			cur = seg
-		}
-		full := cur
-		if prefix != "" {
-			full = prefix + ArchiveSep + cur
-		}
-		if b.dirSeen[full] {
-			continue
-		}
-		b.dirSeen[full] = true
-		b.entries = append(b.entries, Entry{
-			Path:   full,
-			Parent: parent,
-			Name:   seg,
-			IsDir:  true,
-			Depth:  depth,
-		})
+		b.add(Entry{Path: dir, Parent: parent, Name: name, IsDir: true, Depth: depth})
+		dir = parent
 	}
 }
 
@@ -696,7 +721,11 @@ func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedF
 				return nil, err
 			}
 		}
-		if prefix == "" && i >= b.limits.MaxRootFiles {
+		full := b.text > maxListingText
+		if full && prefix != "" {
+			return nil, errTextFull
+		}
+		if prefix == "" && (full || i >= b.limits.MaxRootFiles) {
 			left = len(zr.File) - i
 			break
 		}
@@ -713,23 +742,19 @@ func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedF
 		if prefix != "" {
 			fullPath = prefix + ArchiveSep + cleanName
 		}
-		dirPart := path.Dir(cleanName)
-		if dirPart == "." {
-			dirPart = ""
-		}
-		parent := prefix
-		if dirPart != "" {
-			b.ensureDirs(prefix, dirPart, depth)
-			parent = strings.TrimSuffix(fullPath, "/"+path.Base(cleanName))
+		parent, name := prefix, fullPath[len(fullPath)-len(cleanName):]
+		if at := strings.LastIndexByte(name, '/'); at >= 0 {
+			parent, name = fullPath[:len(fullPath)-len(name)+at], name[at+1:]
+			b.addDirs(prefix, parent, depth)
 		}
 
 		if textenc.IsDir(f, names[i]) {
 			if !b.dirSeen[fullPath] {
 				b.dirSeen[fullPath] = true
-				b.entries = append(b.entries, Entry{
+				b.add(Entry{
 					Path:    fullPath,
 					Parent:  parent,
-					Name:    path.Base(cleanName),
+					Name:    name,
 					IsDir:   true,
 					Depth:   depth,
 					ModTime: f.Modified.Unix(),
@@ -742,7 +767,7 @@ func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedF
 		entry := Entry{
 			Path:           fullPath,
 			Parent:         parent,
-			Name:           path.Base(cleanName),
+			Name:           name,
 			Depth:          depth,
 			Size:           f.UncompressedSize64,
 			CompressedSize: f.CompressedSize64,
@@ -756,14 +781,14 @@ func (b *indexBuilder) list(zr *zip.Reader, prefix string, depth int) ([]nestedF
 		} else if IsArchiveCandidate(entry.Name) {
 			nested = append(nested, nestedFile{at: len(b.entries), f: f})
 		}
-		b.entries = append(b.entries, entry)
+		b.add(entry)
 	}
 	if illegal > 0 {
 		b.note(prefix, fmt.Sprintf("有 %d 个条目的路径不合法（绝对路径、含“..”或目录层数太多），没有列出", illegal))
 	}
 	if left > 0 {
 		b.truncated = true
-		b.note(prefix, fmt.Sprintf("这个包的条目太多，只列出前 %d 个，还有 %d 个没有列出，请下载整包查看", b.limits.MaxRootFiles, left))
+		b.note(prefix, fmt.Sprintf("这个包的条目太多，只列出前 %d 个，还有 %d 个没有列出，请下载整包查看", len(zr.File)-left, left))
 	}
 	return nested, nil
 }
@@ -800,7 +825,11 @@ func (b *indexBuilder) expand(n nestedFile, parent io.ReaderAt, depth int) error
 	if err != nil {
 		return err
 	}
-	zr, err := zip.NewReader(child, child.size)
+	zr, err := openZip(child, child.size, maxInnerDir)
+	if errors.Is(err, ErrDirTooBig) {
+		b.op.pop()
+		return stay("这里没展开：里面的条目太多，可以单独下载")
+	}
 	if err != nil {
 		b.op.pop() // an ordinary file with the extension of an archive
 		return nil
@@ -810,13 +839,31 @@ func (b *indexBuilder) expand(n nestedFile, parent io.ReaderAt, depth int) error
 		b.op.pop()
 		return stay(fmt.Sprintf("这里没展开：里面有 %d 个条目，超过了一个包最多展开的数量（%d），可以单独下载", len(zr.File), b.limits.MaxFiles))
 	}
+	mark := *b
 	b.nestedFiles += len(zr.File)
-	e.IsArchive, e.Expanded = true, true
-	if err := b.walk(zr, child, e.Path, depth+1); err != nil {
+	err = b.walk(zr, child, e.Path, depth+1)
+	if errors.Is(err, errTextFull) {
+		b.undo(&mark)
+		b.op.pop()
+		return stay("这里没展开：里面的文件夹太多太深，可以单独下载")
+	}
+	if err != nil {
 		return err
 	}
+	e.IsArchive, e.Expanded = true, true
 	b.op.pop()
 	return b.op.giveWay()
+}
+
+// undo drops what the archive opened after mark has added.
+func (b *indexBuilder) undo(mark *indexBuilder) {
+	for i := len(mark.entries); i < len(b.entries); i++ {
+		delete(b.dirSeen, b.entries[i].Path)
+	}
+	clear(b.entries[len(mark.entries):])
+	b.entries = b.entries[:len(mark.entries)]
+	b.names, b.text = mark.names, mark.text
+	b.totalFiles, b.nestedFiles = mark.totalFiles, mark.nestedFiles
 }
 
 // isLibJar: dependency jars are listed and can be downloaded, but not
@@ -866,7 +913,7 @@ func (m *Manager) buildIndex(ctx context.Context, t *ticket, relPath, diskPath s
 		warnSeen: make(map[string]bool),
 		notes:    make(map[string][]string),
 	}
-	zr, err := zip.NewReader(f, fi.Size())
+	zr, err := openZip(f, fi.Size(), maxRootDir)
 	if errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, ErrNotArchive
 	}

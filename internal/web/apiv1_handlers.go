@@ -503,7 +503,10 @@ func (s *Server) handleAPIV1IngestPutFile(w http.ResponseWriter, r *http.Request
 		}
 	}
 	n, copyErr := io.Copy(f, r.Body)
-	closeErr := f.Close()
+	closeErr := f.Sync() // a power cut must not empty what was confirmed
+	if err := f.Close(); closeErr == nil {
+		closeErr = err
+	}
 	if copyErr != nil || closeErr != nil {
 		s.auditAPIV1(rec, r, targetPath+"/"+fileRel, http.StatusInternalServerError, n)
 		writeV1Error(w, http.StatusInternalServerError, "write_failed", "写入上传流失败")
@@ -536,148 +539,60 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	mgr := s.apiV1()
-	mgr.mu.Lock()
-	sess, status, code, msg := mgr.lookupLocked(sid, rec.ID)
+	sess, status, code, msg := mgr.takeForCommit(r.Context(), sid, rec.ID)
 	if sess == nil {
-		mgr.mu.Unlock()
 		s.auditAPIV1(rec, r, sid, status, 0)
 		writeV1Error(w, status, code, msg)
 		return
 	}
-	if sess.Status == "ingested" {
-		cp := *sess
-		mgr.mu.Unlock()
-		s.auditAPIV1(rec, r, cp.TargetPath, http.StatusOK, 0)
+	// The rest of the session is fixed at creation.
+	targetRel := sess.TargetPath
+	if status == http.StatusOK && code == "ingested" {
+		s.auditAPIV1(rec, r, targetRel, http.StatusOK, 0)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"session_id":  cp.ID,
-			"status":      cp.Status,
-			"target_path": cp.TargetPath,
-			"file_count":  len(cp.Files),
+			"session_id":  sess.ID,
+			"status":      "ingested",
+			"target_path": targetRel,
+			"file_count":  len(sess.Files),
 		})
 		return
 	}
-	targetRel := sess.TargetPath
-	stagingDir := sess.StagingDir
-	filesCopy := make([]apiV1FileSpec, 0, len(sess.Files))
-	for _, f := range sess.Files {
-		filesCopy = append(filesCopy, *f)
+	landed, err := s.commitV1Session(r, rec, sess)
+	if landed > 0 && s.space != nil {
+		s.space.AddUsage(targetRel, landed)
 	}
-	mgr.mu.Unlock()
-
-	// Re-check sealed status before committing.
-	layerRel := strings.Join(strings.Split(targetRel, "/")[:3], "/")
-	_ = layerRel
-	if st, code, msg := s.v1LayerGate(rec, r, targetRel, false); st != http.StatusOK {
-		s.auditAPIV1(rec, r, targetRel, st, 0)
-		writeV1Error(w, st, code, msg)
-		return
-	}
-
-	// Verify all staged files exist and match declared size + SHA-256.
-	var totalBytes int64
-	for _, f := range filesCopy {
-		stageFile := filepath.Join(stagingDir, filepath.FromSlash(f.Rel))
-		gotHash, gotSize, err := fileSHA256(stageFile)
-		if err != nil {
-			s.auditAPIV1(rec, r, targetRel, http.StatusBadRequest, 0)
-			writeV1Error(w, http.StatusBadRequest, "file_missing", "尚未上传文件："+f.Rel)
-			return
-		}
-		if gotSize != f.Size || !strings.EqualFold(gotHash, f.SHA256) {
-			s.auditAPIV1(rec, r, targetRel, http.StatusUnprocessableEntity, 0)
-			writeV1Error(w, http.StatusUnprocessableEntity, "hash_mismatch", "文件哈希或大小与清单不符："+f.Rel)
-			return
-		}
-		totalBytes += gotSize
-	}
-
-	// A newer attempt may have superseded this session while the
-	// files were being verified: never commit a stale attempt.
-	mgr.mu.Lock()
-	superseded := sess.Status == "superseded"
-	if !superseded {
-		sess.Status = "committing"
-	}
-	mgr.mu.Unlock()
-	if superseded {
-		s.auditAPIV1(rec, r, targetRel, http.StatusConflict, 0)
-		writeV1Error(w, http.StatusConflict, "session_superseded", "该入库会话已被更新的尝试轮次取代")
-		return
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			mgr.mu.Lock()
-			if sess.Status == "committing" {
-				sess.Status = "receiving"
-			}
-			mgr.mu.Unlock()
-		}
-	}()
-
-	// Commit staged files into target version directory.
-	targetAbs, err := s.store.Resolve(strings.Split(targetRel, "/"))
+	superseded := mgr.endCommit(sess, err == nil)
 	if err != nil {
-		writeV1Error(w, http.StatusBadRequest, "invalid_target", s.sanitizePublic(err.Error()))
+		var ve *v1Error
+		if !errors.As(err, &ve) {
+			ve = &v1Error{http.StatusInternalServerError, "commit_failed", err.Error()}
+		}
+		if superseded {
+			// Whoever superseded a committing session left its staging and
+			// reservation to this request.
+			cp := *sess
+			cp.Status = "superseded"
+			s.releaseV1Session(&cp)
+		}
+		if landed > 0 {
+			s.searchDirty(targetRel)
+		}
+		s.auditAPIV1(rec, r, targetRel, ve.status, landed)
+		writeV1Error(w, ve.status, ve.code, s.sanitizePublic(ve.msg))
 		return
 	}
-	if err := os.MkdirAll(targetAbs, 0o755); err != nil {
-		writeV1Error(w, http.StatusInternalServerError, "internal_error", "创建目标版本目录失败")
-		return
+	_ = os.RemoveAll(sess.StagingDir)
+	if s.space != nil && sess.ReserveID != "" {
+		s.space.AbortReservation(sess.ReserveID)
 	}
-	for _, f := range filesCopy {
-		dst := filepath.Join(targetAbs, filepath.FromSlash(f.Rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			writeV1Error(w, http.StatusInternalServerError, "internal_error", "创建子目录失败")
-			return
-		}
-		src := filepath.Join(stagingDir, filepath.FromSlash(f.Rel))
-		if err := os.Rename(src, dst); err != nil {
-			// Cross-device fallback: copy then remove staging.
-			in, oerr := os.Open(src)
-			if oerr != nil {
-				writeV1Error(w, http.StatusInternalServerError, "commit_failed", "提交文件失败")
-				return
-			}
-			out, cerr := os.Create(dst)
-			if cerr != nil {
-				_ = in.Close()
-				writeV1Error(w, http.StatusInternalServerError, "commit_failed", "提交文件失败")
-				return
-			}
-			_, cpErr := io.Copy(out, in)
-			_ = in.Close()
-			_ = out.Close()
-			if cpErr != nil {
-				writeV1Error(w, http.StatusInternalServerError, "commit_failed", "提交文件失败")
-				return
-			}
-		}
-	}
-	_ = os.RemoveAll(stagingDir)
-	if s.space != nil {
-		if sess.ReserveID != "" {
-			s.space.AbortReservation(sess.ReserveID)
-		}
-		s.space.AddUsage(targetRel, totalBytes)
-	}
-
-	committed = true
-	mgr.mu.Lock()
-	if sess.Status == "committing" {
-		sess.Status = "ingested"
-	}
-	sess.CompletedAt = time.Now()
-	mgr.mu.Unlock()
-
 	s.searchDirty(targetRel)
-	s.auditAPIV1(rec, r, targetRel, http.StatusOK, totalBytes)
+	s.auditAPIV1(rec, r, targetRel, http.StatusOK, landed)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"session_id":  sid,
 		"status":      "ingested",
 		"target_path": targetRel,
-		"file_count":  len(filesCopy),
-		"total_bytes": totalBytes,
+		"file_count":  len(sess.Files),
+		"total_bytes": sess.TotalBytes,
 	})
 }
 
@@ -809,7 +724,14 @@ func (s *Server) handleAPIV1Seal(w http.ResponseWriter, r *http.Request) {
 	var layerRec *seal.LayerRecord
 	if !alreadySealed {
 		var err error
+		var release func()
+		if release, err = s.waitV1Op(r, layerRel, "接口封版"); err != nil {
+			s.auditAPIV1(rec, r, rel, http.StatusConflict, 0)
+			writeV1Error(w, http.StatusConflict, "layer_busy", err.Error())
+			return
+		}
 		layerRec, _, err = s.seals.SealLayer(layerRel, op.Display())
+		release()
 		if err != nil {
 			if errors.Is(err, seal.ErrAlreadySealed) {
 				alreadySealed = true

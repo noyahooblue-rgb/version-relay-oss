@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"version-relay/internal/seal"
@@ -226,13 +227,8 @@ func (s *Server) restoreIntoWindow(w http.ResponseWriter, op users.Operator, it 
 		refuse(http.StatusInternalServerError, "", "写恢复日志失败，没有恢复："+err.Error())
 		return
 	}
-	s.seals.SetFolderReadOnly(it.abs, it.Rel, true)
-	undo := func() { // back to a plain, writable trash item
-		s.seals.SetFolderReadOnly(it.abs, it.Rel, false)
-		s.dropCleanupJournal(layer)
-	}
 	if err := relockFn(s.seals, layer, d.Name, it.Session, op); err != nil {
-		undo()
+		s.dropCleanupJournal(layer)
 		refuse(http.StatusInternalServerError, "", "更新封版记录失败，没有恢复，版本仍在回收区："+err.Error())
 		return
 	}
@@ -242,10 +238,14 @@ func (s *Server) restoreIntoWindow(w http.ResponseWriter, op users.Operator, it 
 			refuse(http.StatusInternalServerError, "", "恢复失败，版本仍在回收区（"+err.Error()+"）；封版记录也没能改回（"+derr.Error()+"），该层已停用，请重启服务后再试")
 			return
 		}
-		undo()
+		s.dropCleanupJournal(layer)
 		refuse(http.StatusInternalServerError, "", "恢复失败，版本仍在回收区："+err.Error())
 		return
 	}
+	// Only now: the copy from another volume and the cleaning up of the
+	// trash work on ordinary files. A stop before this line is made good
+	// at start-up.
+	s.seals.SetFolderReadOnly(dstAbs, it.Rel, true)
 	s.afterTrashRestored(it.Session, it.Rel, dstAbs, it.Size)
 	s.dropCleanupJournal(layer)
 	s.auditOp(op.Login, op.IP, "回收区恢复", it.Rel, "成功（解封窗口内删除的旧版本，内容核对一致，已重新锁定）")
@@ -285,6 +285,13 @@ func (s *Server) recoverWindowJournal(j *featureCleanupJournal) {
 	}
 	_, booked := s.trashIdx.lookup(j.Session)
 	_, dropped := window.DroppedBySession(j.Session)
+	if inPlace && inTrash && j.Window == windowRestore && s.isWindowContent(window, abs, verRel, j) {
+		// The version came back whole from another volume; what the trash
+		// still has is a copy.
+		if err := os.RemoveAll(trashAbs); err == nil {
+			inTrash = false
+		}
+	}
 	switch {
 	case window == nil:
 		// Settled since: the layer's own state holds. Only the trash
@@ -354,6 +361,29 @@ func (s *Server) recoverWindowJournal(j *featureCleanupJournal) {
 		audit("原位和回收区都没有找到该版本，请核对")
 	}
 	s.dropCleanupJournal(j.Layer)
+}
+
+// isWindowContent reports whether the folder at abs is, file by file, the
+// version the window recorded under the journal's name.
+func (s *Server) isWindowContent(window *seal.UnsealGuard, abs, verRel string, j *featureCleanupJournal) bool {
+	if window == nil {
+		return false
+	}
+	want, ok := window.DroppedBySession(j.Session)
+	if !ok {
+		want.WasEmpty = slices.Contains(window.LockedEmpty, j.Folder)
+		ok = want.WasEmpty
+		for _, f := range window.Locked {
+			if f.Name == j.Folder {
+				want.FolderDigest, ok = f, true
+			}
+		}
+	}
+	if !ok {
+		return false
+	}
+	same, err := s.seals.FolderMatches(abs, verRel, want)
+	return err == nil && same
 }
 
 // recoverFailed stops a layer the start could not settle. A record that
