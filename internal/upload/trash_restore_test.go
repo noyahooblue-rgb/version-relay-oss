@@ -143,7 +143,7 @@ func TestSweepRestoresKeepsTheOnlyCopy(t *testing.T) {
 	copyOf := func(name string) string {
 		dir := filepath.Join(tmp, restoreTmpPrefix+name)
 		seedTree(t, filepath.Join(dir, "item"), sampleTree)
-		note, _ := json.Marshal(restoreFrom{Src: filepath.Join(trash, "s1", "v"), Dst: dst})
+		note, _ := json.Marshal(RestoreFrom{Src: filepath.Join(trash, "s1", "v"), Dst: dst})
 		if err := os.WriteFile(filepath.Join(dir, restoreNote), note, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -192,4 +192,15 @@ func TestLockVersionHoldsBrowserLandings(t *testing.T) {
 	}
 	unlock()
 	<-got
+}
+
+func TestDropCopyTakesTheNoteFirst(t *testing.T) {
+	tmp := t.TempDir()
+	seedTree(t, tmp, map[string]string{"item/a": "x", restoreNote + "/in-the-way": "x"}) // cannot be removed
+	if err := dropCopy(tmp); err == nil {
+		t.Fatal("want an error")
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "item", "a")); err != nil {
+		t.Fatalf("the copy must stay whole while its note stays: %v", err)
+	}
 }

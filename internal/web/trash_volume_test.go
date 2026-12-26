@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"version-relay/internal/config"
 	"version-relay/internal/seal"
+	"version-relay/internal/upload"
 )
 
 // 0.9.3: the trash on another volume than the storage root, for real.
@@ -47,5 +49,31 @@ func TestRestoreFromTrashOnAnotherVolume(t *testing.T) {
 	}
 	if err := w.reseal(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The only copy goes back at the start, and the books follow.
+func TestSweepRestoresBooksTheVersion(t *testing.T) {
+	w := newWinEnv(t, seal.UnsealAppend)
+	before := w.srv.space.Used()
+	if rec := w.del(w.v3); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d", rec.Code)
+	}
+	sess := w.sessionOf(w.v3)
+	src := filepath.Join(w.srv.trashDir, sess, filepath.FromSlash(w.v3))
+	tmp := filepath.Join(w.srv.cfg.Storage.TmpDir, ".vr-restore-1")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(src, filepath.Join(tmp, "item")); err != nil {
+		t.Fatal(err)
+	}
+	note, _ := json.Marshal(upload.RestoreFrom{Src: src, Dst: w.abs(w.v3)})
+	if err := os.WriteFile(filepath.Join(tmp, "restore.json"), note, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.srv.sweepRestores()
+	if _, booked := w.srv.trashIdx.lookup(sess); booked || !w.onDisk(w.v3) || w.srv.space.Used() != before {
+		t.Fatalf("booked=%v on disk=%v used=%d, want %d", booked, w.onDisk(w.v3), w.srv.space.Used(), before)
 	}
 }

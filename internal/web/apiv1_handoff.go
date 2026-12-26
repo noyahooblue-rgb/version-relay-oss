@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"version-relay/internal/apitoken"
+	"version-relay/internal/atomicfile"
 )
 
 // Same-machine handoff (phase 1 P1b, ruling on RP-O6). The release
@@ -181,6 +182,13 @@ func (s *Server) handleAPIV1IngestClaim(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	_ = os.Chmod(stageFile, 0o644) // the platform left it read-only
+	// A power cut must not empty what is confirmed here.
+	if err := atomicfile.SyncFile(stageFile); err != nil {
+		_ = os.Rename(stageFile, src) // so that it can be claimed again
+		s.auditAPIV1(rec, r, targetPath+"/"+fileRel+" handoff="+handRel, http.StatusInternalServerError, 0)
+		writeV1Error(w, http.StatusInternalServerError, "write_failed", "交接文件没能写入磁盘，请重试")
+		return
+	}
 	mgr.mu.Lock()
 	fspec.Received = fi.Size()
 	mgr.mu.Unlock()

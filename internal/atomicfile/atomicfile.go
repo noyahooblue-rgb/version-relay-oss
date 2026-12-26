@@ -73,8 +73,10 @@ func RenameDurable(from, to string) error {
 	return retry(func() error { return renameDurable(from, to) })
 }
 
-// SyncFile flushes a file's contents.
-func SyncFile(path string) error { return syncFile(path) }
+// SyncFile flushes a file's contents, retrying like Replace.
+func SyncFile(path string) error {
+	return retry(func() error { return syncFile(path) })
+}
 
 // ReadFile is os.ReadFile for a file that another goroutine may be
 // replacing: at the moment of the rename Windows refuses to open it

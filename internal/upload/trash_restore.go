@@ -25,7 +25,8 @@ const (
 // once the copy is complete and flushed: a copy without it is a part.
 const restoreNote = "restore.json"
 
-type restoreFrom struct {
+// RestoreFrom names an item restored from another volume.
+type RestoreFrom struct {
 	Src string `json:"src"` // in the trash
 	Dst string `json:"dst"` // where it belongs
 }
@@ -45,12 +46,12 @@ func MoveOutOfTrash(trashDir, tmpDir, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer dropCopy(tmp)
 	item := filepath.Join(tmp, "item")
 	if err := copyTree(src, item); err != nil {
 		return fmt.Errorf("跨盘复制没有完成，内容仍在回收区: %w", err)
 	}
-	note, err := json.Marshal(restoreFrom{Src: src, Dst: dst})
+	note, err := json.Marshal(RestoreFrom{Src: src, Dst: dst})
 	if err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func MoveOutOfTrash(trashDir, tmpDir, src, dst string) error {
 // SweepRestores removes what a restore interrupted by a stop left behind.
 // A copy which is the only one left, neither in the trash nor in its
 // place, is not a leftover: it goes where it belongs, or stays.
-func SweepRestores(trashDir, tmpDir string) (removed int, placed, kept []string) {
+func SweepRestores(trashDir, tmpDir string) (removed int, placed, kept []RestoreFrom) {
 	leftovers := func(dir, prefix string) (out []string) {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
@@ -102,12 +103,12 @@ func SweepRestores(trashDir, tmpDir string) (removed int, placed, kept []string)
 				err = renameDurableFn(filepath.Join(tmp, "item"), from.Dst)
 			}
 			if err != nil {
-				kept = append(kept, from.Dst)
+				kept = append(kept, from)
 				continue
 			}
-			placed = append(placed, from.Dst)
+			placed = append(placed, from)
 		}
-		if os.RemoveAll(tmp) == nil {
+		if dropCopy(tmp) == nil {
 			removed++
 		}
 	}
@@ -122,7 +123,7 @@ func SweepRestores(trashDir, tmpDir string) (removed int, placed, kept []string)
 // onlyCopy: the item left the trash, which happens only after the copy
 // was complete and flushed, and is not in its place. Anything that cannot
 // be told counts as the only copy.
-func onlyCopy(tmp string) (from restoreFrom, only bool) {
+func onlyCopy(tmp string) (from RestoreFrom, only bool) {
 	if _, err := os.Lstat(filepath.Join(tmp, "item")); os.IsNotExist(err) {
 		return from, false
 	}
@@ -138,6 +139,15 @@ func onlyCopy(tmp string) (from restoreFrom, only bool) {
 	}
 	_, err = os.Lstat(from.Dst)
 	return from, err != nil
+}
+
+// dropCopy deletes a copy's folder, the note first: a copy that is only
+// partly deleted, because a file is in use, never counts as complete.
+func dropCopy(tmp string) error {
+	if err := os.Remove(filepath.Join(tmp, restoreNote)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.RemoveAll(tmp)
 }
 
 func writeSynced(path string, b []byte) error {
