@@ -1,7 +1,6 @@
 package pkgview
 
 import (
-	"archive/zip"
 	"context"
 	"io"
 	"os"
@@ -112,7 +111,7 @@ func (m *Manager) Check(ctx context.Context, diskPath string) (CheckReport, erro
 }
 
 func (r *CheckReport) count(ra io.ReaderAt, size int64) error {
-	zr, err := zip.NewReader(ra, size)
+	zr, err := openZip(ra, size, maxRootDir)
 	if err != nil {
 		return ErrNotArchive
 	}

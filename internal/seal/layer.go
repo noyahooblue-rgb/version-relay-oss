@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1241,6 +1242,19 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	return d, nil
 }
 
+// recheckReadError turns a file-system error that says nothing about
+// the content (a file held by a virus scanner, a disk that does not
+// answer) into the reason this push stops; the layer stays sealed and
+// the push can be started again. It returns nil when the content really
+// differs from the seal: something is gone, or is not a plain file.
+func recheckReadError(err error, what string) error {
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("读取%s失败（%v），可能正被其他程序占用；封版没有变，请稍后重新推送", what, pe.Err)
+}
+
 // VerifyFoldersRecheck is the §3 pre-task re-verification: it covers
 // ONLY the named version folders (the root segment is never
 // uploaded and stays out of this check). Any disagreement moves the
@@ -1265,8 +1279,11 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 	if err != nil {
 		return err
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := atomicfile.ReadFile(filepath.Join(abs, s.manifestName))
 	if err != nil {
+		if rerr := recheckReadError(err, "封版清单文件"); rerr != nil {
+			return rerr
+		}
 		s.markAbnormal(rec, "封版清单文件缺失")
 		return ErrManifestTampered
 	}
@@ -1284,6 +1301,9 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 	for _, folder := range folders {
 		entries, err := hashman.Collect(filepath.Join(abs, folder), "")
 		if err != nil {
+			if rerr := recheckReadError(err, "版本 "+folder); rerr != nil {
+				return rerr
+			}
 			s.markAbnormal(rec, "执行前重验失败: "+err.Error())
 			return fmt.Errorf("%w: %s", ErrSealAbnormal, rel)
 		}

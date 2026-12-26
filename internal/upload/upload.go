@@ -1067,6 +1067,10 @@ func moveFile(src, dst string) error {
 	return nil
 }
 
+// MoveFile is moveFile for the API ingest landing: a file that did not
+// arrive whole is never left at dst.
+func MoveFile(src, dst string) error { return moveFile(src, dst) }
+
 // keyedMutex is a refcounted per-key mutex (version-level locks, §4.2).
 type keyedMutex struct {
 	mu sync.Mutex

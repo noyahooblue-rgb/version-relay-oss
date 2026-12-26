@@ -28,6 +28,7 @@ import (
 	"version-relay/internal/seal"
 	"version-relay/internal/space"
 	"version-relay/internal/store"
+	"version-relay/internal/upload"
 	"version-relay/internal/users"
 )
 
@@ -302,7 +303,7 @@ func (s *Server) moveOutOfTrash(it trashItem, dstAbs string) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return err
 	}
-	return os.Rename(it.abs, dstAbs)
+	return upload.MoveOutOfTrash(s.trashDir, s.cfg.Storage.TmpDir, it.abs, dstAbs)
 }
 
 // afterTrashRestored books an item moved back out of the trash and

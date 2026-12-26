@@ -55,7 +55,7 @@ func (s *Server) writePkgErr(w http.ResponseWriter, err error, plain bool) {
 	case errors.Is(err, pkgview.ErrDepthExceeded):
 		status = http.StatusBadRequest
 		msg = "超过最大嵌套层数上限，这里没展开"
-	case errors.Is(err, pkgview.ErrTooLarge):
+	case errors.Is(err, pkgview.ErrTooLarge), errors.Is(err, pkgview.ErrDirTooBig):
 		status = http.StatusUnprocessableEntity
 		msg = s.pkgIdx.Explain(err)
 	case errors.Is(err, pkgview.ErrTempSpace):

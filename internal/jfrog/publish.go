@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"version-relay/internal/atomicfile"
+	"version-relay/internal/oplock"
 	"version-relay/internal/seal"
 	"version-relay/internal/users"
 )
@@ -530,7 +531,7 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 			return
 		}
 	} else {
-		_, _, serr := m.seals.SealLayer(p.LayerRel, op.Display())
+		serr := m.sealUnderOp(p.LayerRel, op.Display())
 		if serr != nil {
 			m.failPipeline(pid, fmt.Sprintf("自动封版失败：%v", serr))
 			return
@@ -562,6 +563,20 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 
 	// Stage 2–4: Precheck -> Upload -> Reconcile via Manager.StartLayerBy.
 	m.runJFrogPhaseForPipeline(pid, op)
+}
+
+// sealUnderOp seals the layer while holding it as an operation, so the
+// seal never runs beside a delete, a restore or an ingest landing.
+func (m *Manager) sealUnderOp(layerRel, user string) error {
+	if m.ops != nil {
+		release, err := m.ops.WaitOp(context.Background(), layerRel, "自动封版", oplock.OpWait)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	_, _, err := m.seals.SealLayer(layerRel, user)
+	return err
 }
 
 func (m *Manager) failPipeline(pid, reason string) {
