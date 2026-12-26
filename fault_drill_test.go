@@ -106,6 +106,7 @@ func (d *drill) start() {
 		if try == 3 || !strings.Contains(out, "bind:") {
 			d.t.Fatalf("the service does not start:\n%s", out)
 		}
+		d.t.Logf("%s is taken, trying another port:\n%s", d.base, out)
 		d.kill()
 		d.pickPort()
 	}
