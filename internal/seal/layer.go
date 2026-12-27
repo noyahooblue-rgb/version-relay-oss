@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -162,11 +163,14 @@ func (e HistoryEvent) DisplayName() string {
 
 // LayerInfo is the effective status of a type layer.
 type LayerInfo struct {
-	Record           *LayerRecord // nil when never sealed under the new model
-	State            string       // unsealed | sealing | sealed | abnormal
-	Frozen           bool         // writes refused (sealing / sealed / abnormal)
-	ManifestStale    bool         // sealed on record but the live tree disagrees (drives abnormal)
-	StaleReason      string
+	Record        *LayerRecord // nil when never sealed under the new model
+	State         string       // unsealed | sealing | sealed | abnormal
+	Frozen        bool         // writes refused (sealing / sealed / abnormal)
+	ManifestStale bool         // sealed on record but the live tree disagrees (drives abnormal)
+	StaleReason   string
+	// Unreadable says why the seal could not be checked right now, e.g. a
+	// virus scanner holds the manifest. Nothing disagrees with the seal.
+	Unreadable       string
 	ManifestTampered bool         // file set matches, only the manifest body differs (§6.2 alarm case)
 	Legacy           []LegacySeal // old-format seals still present below this layer
 	RootFileCount    int          // loose files at the layer root in the current manifest
@@ -577,6 +581,10 @@ func (s *Store) LayerStatus(rel string) LayerInfo {
 		return info
 	}
 	tree, err := s.sealedTreeOf(rel, abs, rec)
+	if rerr := recheckReadError(err, "类型层目录"); rerr != nil {
+		info.Unreadable = rerr.Error()
+		return info
+	}
 	if err != nil {
 		info.ManifestStale = true
 		info.StaleReason = "目录遍历失败: " + err.Error()
@@ -613,7 +621,11 @@ func (s *Store) LayerStatus(rel string) LayerInfo {
 		info.StaleReason = "目录指纹与封版记录不一致（文件集合或大小发生变化）"
 		return info
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := readManifestFn(filepath.Join(abs, s.manifestName))
+	if rerr := recheckReadError(err, "封版清单文件"); rerr != nil {
+		info.Unreadable = rerr.Error()
+		return info
+	}
 	if err != nil {
 		info.ManifestStale = true
 		info.StaleReason = "封版清单文件缺失"
@@ -1168,14 +1180,21 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	// The page's 校验完整性 and one-click publish show these errors.
+	readable := func(err error, what string) error {
+		if rerr := recheckReadError(err, what); rerr != nil {
+			return rerr
+		}
+		return err
+	}
+	body, err := readManifestFn(filepath.Join(abs, s.manifestName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			d := &LayerDiff{ManifestMissing: true}
 			s.markAbnormal(rec, "封版清单文件缺失")
 			return d, nil
 		}
-		return nil, err
+		return nil, readable(err, "封版清单文件")
 	}
 	if sha256Hex(string(body)) != rec.ManifestSHA256 {
 		d := &LayerDiff{ManifestTampered: true}
@@ -1189,13 +1208,13 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	}
 	tree, err := s.collectLayer(abs)
 	if err != nil {
-		return nil, err
+		return nil, readable(err, "类型层目录")
 	}
 	if err := s.hashTreeOnce(rel, tree, nil, fresh); err != nil {
 		if errors.Is(err, errChangedDuringSeal) {
 			return nil, errChangedDuringVerify
 		}
-		return nil, err
+		return nil, readable(err, "版本里的文件")
 	}
 	want := make(map[string]string, len(pairs))
 	for _, p := range pairs {
@@ -1241,6 +1260,32 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	return d, nil
 }
 
+// SealUnchanged marks a message about a file that could not be read, as
+// opposed to one that differs from the seal.
+const SealUnchanged = "封版没有变"
+
+// recheckReadError turns a file-system error that says nothing about
+// the content (a file held by a virus scanner, a disk that does not
+// answer) into the reason this push stops; the layer stays sealed and
+// the push can be started again. It returns nil when the content really
+// differs from the seal: something is gone, or is not a plain file.
+func recheckReadError(err error, what string) error {
+	if errors.Is(err, errFileBusy) {
+		return fmt.Errorf("读取%s失败，可能正被其他程序占用；%s，请稍后重试", what, SealUnchanged)
+	}
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("读取%s失败（%v），可能正被其他程序占用；%s，请稍后重试", what, pe.Err, SealUnchanged)
+}
+
+// Seams for tests: a file held by another program.
+var (
+	recheckHashFn  = hashFilesParallel
+	readManifestFn = atomicfile.ReadFile
+)
+
 // VerifyFoldersRecheck is the §3 pre-task re-verification: it covers
 // ONLY the named version folders (the root segment is never
 // uploaded and stays out of this check). Any disagreement moves the
@@ -1265,8 +1310,11 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 	if err != nil {
 		return err
 	}
-	body, err := os.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := readManifestFn(filepath.Join(abs, s.manifestName))
 	if err != nil {
+		if rerr := recheckReadError(err, "封版清单文件"); rerr != nil {
+			return rerr
+		}
 		s.markAbnormal(rec, "封版清单文件缺失")
 		return ErrManifestTampered
 	}
@@ -1284,6 +1332,9 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 	for _, folder := range folders {
 		entries, err := hashman.Collect(filepath.Join(abs, folder), "")
 		if err != nil {
+			if rerr := recheckReadError(err, "版本 "+folder); rerr != nil {
+				return rerr
+			}
 			s.markAbnormal(rec, "执行前重验失败: "+err.Error())
 			return fmt.Errorf("%w: %s", ErrSealAbnormal, rel)
 		}
@@ -1296,8 +1347,11 @@ func (s *Store) VerifyFoldersRecheck(rel string, folders []string) error {
 			kept = append(kept, e)
 			paths = append(paths, e.Abs)
 		}
-		sums, err := hashFilesParallel(paths)
+		sums, err := recheckHashFn(paths)
 		if err != nil {
+			if rerr := recheckReadError(err, "版本 "+folder+" 里的文件"); rerr != nil {
+				return rerr
+			}
 			return err
 		}
 		have := make(map[string]string, len(kept))
@@ -1357,7 +1411,10 @@ func (s *Store) LayerManifestBody(rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := atomicfile.ReadFile(filepath.Join(abs, s.manifestName))
+	body, err := readManifestFn(filepath.Join(abs, s.manifestName))
+	if rerr := recheckReadError(err, "封版清单文件"); rerr != nil {
+		return "", rerr
+	}
 	if err != nil {
 		return "", err
 	}

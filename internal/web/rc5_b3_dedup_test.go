@@ -153,3 +153,38 @@ func TestRC5B3SameNameCardText(t *testing.T) {
 		t.Fatalf("same-name card = %+v, want ready with 比上一次上传的同名版本", cs)
 	}
 }
+
+// 0.9.3: the service stopped while versions waited for their comparison.
+func TestPendingCardsAreTakenUpAfterRestart(t *testing.T) {
+	root, data := b10Dirs(t)
+	srv := b10ServerOn(t, root, data, "", "")
+	layer := "DEMO-PROJ/DEMO-B3R/正式版本"
+	waiting, captured := layer+"/DEMO-G-APP_V01.1Y_B44.01", layer+"/DEMO-G-APP_V01.1Y_B44.02"
+	for _, rel := range []string{waiting, captured} {
+		d := filepath.Join(root, filepath.FromSlash(rel))
+		_ = os.MkdirAll(d, 0o755)
+		_ = os.WriteFile(filepath.Join(d, "a.txt"), []byte(rel), 0o644)
+	}
+	if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
+		t.Fatal(err)
+	}
+	pend := func(rel string) {
+		if err := srv.DiffStore().SetCardSummary(&diffstore.CardSummary{VersionRel: rel, State: "pending", SummaryText: "比对中"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pend(waiting)
+	pend(captured)
+	srv.Close()
+	again := b10ServerOn(t, root, data, "", "")
+	defer again.Close()
+	waitForCardReady(t, again, waiting)
+	waitForCardReady(t, again, captured)
+
+	// Captured, but stopped before the card was written: a new seal of
+	// the unchanged layer settles it as well.
+	srv = again
+	pend(captured)
+	again.triggerSealedLayerDiffs(layer)
+	waitForCardReady(t, again, captured)
+}

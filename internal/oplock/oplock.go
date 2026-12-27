@@ -24,10 +24,21 @@
 package oplock
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
+
+// OpWait is how long an API call or a publish pipeline waits for
+// another operation on the same scope. It stays below the 30 s after
+// which API clients give up on a request.
+const OpWait = 20 * time.Second
+
+// ErrOpBusy is WaitOp's error when the scope is still taken.
+var ErrOpBusy = errors.New("该范围有其他操作正在进行")
 
 // LayerOf returns the type layer (first 3 segments) governing a
 // slash path, mirroring the 0.8.0 directory model: project / batch /
@@ -131,12 +142,50 @@ func (m *Manager) BeginOp(scope, kind string) (release func(), err error) {
 			return nil, fmt.Errorf("该范围已有操作正在进行（%s），请稍后再试", m.ops[other])
 		}
 	}
+	return m.addOpLocked(scope, kind), nil
+}
+
+func (m *Manager) addOpLocked(scope, kind string) (release func()) {
 	m.ops[scope] = kind
 	return func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		delete(m.ops, scope)
-	}, nil
+		m.cond.Broadcast()
+	}
+}
+
+// WaitOp registers an operation like BeginOp, but waits up to limit for
+// an operation covering scope to end instead of refusing at once, and
+// does not look at JFrog tasks: its callers (API ingest landing, API and
+// pipeline seals) never touch what a running task reads. The wait ends
+// early when ctx does.
+func (m *Manager) WaitOp(ctx context.Context, scope, kind string, limit time.Duration) (release func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	defer context.AfterFunc(ctx, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.cond.Broadcast()
+	})()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for {
+		busy := ""
+		for other, k := range m.ops {
+			if underOrEqual(scope, other) || underOrEqual(other, scope) {
+				busy = k
+				break
+			}
+		}
+		if busy == "" {
+			return m.addOpLocked(scope, kind), nil
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%w（%s），请稍后再试", ErrOpBusy, busy)
+		}
+		m.cond.Wait()
+	}
 }
 
 // OpUnder returns the kind of the operation registered at or above

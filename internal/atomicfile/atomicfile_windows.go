@@ -4,7 +4,12 @@ package atomicfile
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // isTransientRenameError: on Windows the transient lock shows up as
@@ -24,3 +29,37 @@ func isTransientRenameError(err error) bool {
 	}
 	return false
 }
+
+// renameDurable: with WRITE_THROUGH the call returns after the move is on
+// the disk. Like os.Rename it replaces a file at to, not a folder.
+func renameDurable(from, to string) error {
+	f, err := windows.UTF16PtrFromString(longPath(from))
+	if err != nil {
+		return err
+	}
+	t, err := windows.UTF16PtrFromString(longPath(to))
+	if err != nil {
+		return err
+	}
+	if err := windows.MoveFileEx(f, t, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+	}
+	return nil
+}
+
+// longPath lets the call take paths of 260 characters and more, which
+// the os package does by itself.
+func longPath(p string) string {
+	if len(p) < 240 || strings.HasPrefix(p, `\\?\`) || !filepath.IsAbs(p) {
+		return p
+	}
+	p = filepath.Clean(p)
+	if strings.HasPrefix(p, `\\`) {
+		return `\\?\UNC\` + p[2:]
+	}
+	return `\\?\` + p
+}
+
+// SyncDir: Windows has no flush for a folder; renameDurable and the flush
+// of the files in it cover the names.
+func SyncDir(string) error { return nil }

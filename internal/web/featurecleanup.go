@@ -549,7 +549,7 @@ func (s *Server) restoreFeatureFromTrash(session, dst, abs, rel string, size int
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(dst, abs); err != nil {
+	if err := upload.MoveOutOfTrash(s.trashDir, s.cfg.Storage.TmpDir, dst, abs); err != nil {
 		return err
 	}
 	sessDir := filepath.Join(s.trashDir, session)

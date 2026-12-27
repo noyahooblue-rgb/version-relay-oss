@@ -431,8 +431,11 @@ func storedSection(parent io.ReaderAt, f *zip.File) (io.ReaderAt, int64, bool) {
 	return io.NewSectionReader(parent, off, int64(f.CompressedSize64)), int64(f.CompressedSize64), true
 }
 
-func findEntry(ra io.ReaderAt, size int64, seg string, lim Limits) (*zip.File, error) {
-	zr, err := zip.NewReader(ra, size)
+func findEntry(ra io.ReaderAt, size, maxDir int64, seg string, lim Limits) (*zip.File, error) {
+	zr, err := openZip(ra, size, maxDir)
+	if errors.Is(err, ErrDirTooBig) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, ErrNotArchive
 	}
@@ -466,9 +469,9 @@ func entryFor(segments []string, zf *zip.File) (Entry, error) {
 // locate walks to an inner file, opening the nested archives on the way.
 func (o *op) locate(f *os.File, fileSize int64, segments []string) (*zip.File, Entry, error) {
 	var ra io.ReaderAt = f
-	size := fileSize
+	size, maxDir := fileSize, maxRootDir
 	for i, seg := range segments {
-		zf, err := findEntry(ra, size, seg, o.m.limits)
+		zf, err := findEntry(ra, size, maxDir, seg, o.m.limits)
 		if err != nil {
 			return nil, Entry{}, err
 		}
@@ -487,7 +490,7 @@ func (o *op) locate(f *os.File, fileSize int64, segments []string) (*zip.File, E
 			}
 			return nil, Entry{}, err
 		}
-		ra, size = l, l.size
+		ra, size, maxDir = l, l.size, maxInnerDir
 	}
 	return nil, Entry{}, ErrEntryNotFound
 }
@@ -496,9 +499,9 @@ func (o *op) locate(f *os.File, fileSize int64, segments []string) (*zip.File, E
 // lies in the package itself or in nested archives stored uncompressed.
 func openDirect(f *os.File, fileSize int64, segments []string, lim Limits) (*zip.File, Entry, bool, error) {
 	var ra io.ReaderAt = f
-	size := fileSize
+	size, maxDir := fileSize, maxRootDir
 	for i, seg := range segments {
-		zf, err := findEntry(ra, size, seg, lim)
+		zf, err := findEntry(ra, size, maxDir, seg, lim)
 		if err != nil {
 			return nil, Entry{}, false, err
 		}
@@ -510,6 +513,7 @@ func openDirect(f *os.File, fileSize int64, segments []string, lim Limits) (*zip
 		if ra, size, ok = storedSection(ra, zf); !ok {
 			return nil, Entry{}, false, nil
 		}
+		maxDir = maxInnerDir
 	}
 	return nil, Entry{}, false, ErrEntryNotFound
 }

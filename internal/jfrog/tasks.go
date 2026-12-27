@@ -1104,6 +1104,8 @@ func humanReason(outcome, message string) string {
 		}
 	case OutcomeFailed:
 		switch {
+		case strings.Contains(message, seal.SealUnchanged):
+			return "暂时读不了本地文件，可能正被其他程序占用；" + seal.SealUnchanged + "，请稍后重新推送"
 		case strings.Contains(message, "拒绝写入（403）"):
 			// PUT refused and nothing on the remote
 			// (walkthrough): name the permission cause,

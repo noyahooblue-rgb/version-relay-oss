@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"version-relay/internal/textenc"
 )
 
 // gbkZip stores names in GBK without a UTF-8 mark, as Windows tools do.
@@ -165,8 +167,8 @@ func TestBaselineSeesChangeInHighlyCompressedFile(t *testing.T) {
 
 // The bytes read only for checksums are limited per package, not per file.
 func TestBaselineHashingHasOneLimitPerPackage(t *testing.T) {
-	defer func(n uint64) { maxBaselineHash = n }(maxBaselineHash)
-	maxBaselineHash = 10 << 20
+	defer func(n uint64) { maxBaselineRead = n }(maxBaselineRead)
+	maxBaselineRead = 10 << 20
 	zero := string(make([]byte, 8<<20))
 	base, err := openTest(t).CaptureBaselineZip(relA, gbkZip(t, "a.bin", zero, "b.bin", zero))
 	if err != nil || len(base.Files) != 2 {
@@ -197,5 +199,65 @@ func TestBaselineKeepsLargeFiles(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(st.dir, "*.tmp")); len(left) != 0 {
 		t.Fatal("临时文件没删")
+	}
+}
+
+// The limit covers small files and the packages inside, and says what the
+// SQL scan did not see. A version folder has no limit.
+func TestBaselineReadLimitCoversInnerPackages(t *testing.T) {
+	defer func(n uint64) { maxBaselineRead = n }(maxBaselineRead)
+	noise := make([]byte, 4000)
+	rand.New(rand.NewSource(1)).Read(noise)
+	mapper := "<mapper namespace=\"demo\"><select id=\"q\">select 1</select></mapper>"
+	inner := gbkZip(t, "BOOT-INF/classes/a.bin", string(noise), "BOOT-INF/classes/b.xml", mapper)
+	late := gbkZip(t, "BOOT-INF/classes/c.xml", mapper)
+	st := openTest(t)
+	folder := capture(t, st, relB, map[string][]byte{"app.jar": inner, "late.jar": late})
+	maxBaselineRead = uint64(len(inner)) + 4000 // the package and its first file
+	base, err := st.CaptureBaselineZip(relA, gbkZip(t, "app.jar", string(inner), "late.jar", string(late)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, cd := range map[string]bool{"app.jar": false, "app.jar!/BOOT-INF/classes/a.bin": false, "app.jar!/BOOT-INF/classes/b.xml": true, "late.jar": true} {
+		if r := record(base, p); r == nil || r.CDOnly != cd {
+			t.Errorf("%s: %+v, want CDOnly %v", p, r, cd)
+		}
+	}
+	if len(base.SQLUnscanned) != 2 {
+		t.Errorf("unscanned: %+v", base.SQLUnscanned)
+	}
+	again := capture(t, st, relB, map[string][]byte{"app.jar": inner, "late.jar": late})
+	if len(again.Files) != len(folder.Files) || record(again, "late.jar!/BOOT-INF/classes/c.xml") == nil {
+		t.Error("a version folder must be read whole")
+	}
+}
+
+// The module of an old garbled SQL entry comes from the paired files, not
+// from its shape: two names of one length garble alike.
+func TestGarbledSQLModuleFollowsItsFiles(t *testing.T) {
+	bad := textenc.Mangled
+	snap := func(first, second string) *Snapshot {
+		return &Snapshot{
+			Files: []FileRecord{
+				{Path: first + ".jar!/甲.xml", SHA256: "1"},
+				{Path: second + ".jar!/乙.xml", SHA256: "2"},
+			},
+			SQLEntries: []SQLEntry{{Module: first}, {Module: second}},
+		}
+	}
+	// One of the two modules is gone in the new version, and a new one of
+	// the same length came.
+	old, now := snap(bad("账务"), "other"), snap("账务", "other")
+	now.Files = append(now.Files, FileRecord{Path: "贷款.jar!/丙.xml", SHA256: "3"})
+	now.SQLEntries = append(now.SQLEntries, SQLEntry{Module: "贷款"})
+	if a, _ := alignLegacyNames(old, now); a.SQLEntries[0].Module != "账务" {
+		t.Errorf("module %q, want 账务", a.SQLEntries[0].Module)
+	}
+	// Nothing proves which package this was.
+	gone := snap(bad("账务"), "other")
+	other := snap("贷款", "other")
+	other.Files[0].SHA256 = "9"
+	if a, _ := alignLegacyNames(gone, other); a.SQLEntries[0].Module == "贷款" {
+		t.Error("a module was renamed without proof")
 	}
 }

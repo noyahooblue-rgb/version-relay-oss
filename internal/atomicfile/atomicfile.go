@@ -65,6 +65,19 @@ func ReplaceNoSync(tmp, dst string) error {
 	return retry(func() error { return renameFn(tmp, dst) })
 }
 
+// RenameDurable renames a file or folder within a volume, retrying like
+// Replace, and returns once the new name is on the disk: whoever removes
+// another copy afterwards knows that this one survives a power cut. The
+// contents must have been flushed before.
+func RenameDurable(from, to string) error {
+	return retry(func() error { return renameDurable(from, to) })
+}
+
+// SyncFile flushes a file's contents, retrying like Replace.
+func SyncFile(path string) error {
+	return retry(func() error { return syncFile(path) })
+}
+
 // ReadFile is os.ReadFile for a file that another goroutine may be
 // replacing: at the moment of the rename Windows refuses to open it
 // (sharing violation), which says nothing about the file.

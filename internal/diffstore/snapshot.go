@@ -540,8 +540,9 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 	}
 
 	c := &snapCapturer{
-		store: s,
-		cfg:   cfg,
+		store:     s,
+		cfg:       cfg,
+		readLimit: maxBaselineRead,
 	}
 	defer c.unpinAll()
 	names := entryNames(zr)
@@ -578,9 +579,15 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 			continue
 		}
 		if f.UncompressedSize64 > uint64(maxSnapInMemZipBytes) {
+			if !c.mayRead(clean, f) {
+				continue
+			}
 			if err := c.addViaTemp(clean, f); err != nil {
 				return nil, err
 			}
+			continue
+		}
+		if !c.mayRead(clean, f) {
 			continue
 		}
 		data, err := readEntry(f, int64(maxSnapInMemZipBytes))
@@ -717,7 +724,8 @@ type snapCapturer struct {
 	fromFolder    bool     // captured from a version folder on disk
 	digest        string   // seal-record folder digest, if known
 	pinned        []string // blobs pinned until the metadata is saved
-	hashed        uint64   // bytes addHashed has read, see maxBaselineHash
+	readLimit     uint64   // bytes that may be unpacked in all; 0 = no limit (version folders)
+	read          uint64   // bytes unpacked so far, counted only under readLimit
 }
 
 func isZipExt(name string) bool {
@@ -918,30 +926,52 @@ const (
 	maxBaselineTemp = 1 << 30
 )
 
-// maxBaselineHash is how much of one package is read only for checksums.
-// A few KB can claim any size, and the reading holds a compare slot.
-var maxBaselineHash uint64 = 8 << 30
+// maxBaselineRead is how much one baseline package may unpack to, the
+// packages inside it included. A few KB can claim any size, and the
+// reading holds a compare slot.
+var maxBaselineRead uint64 = 8 << 30
+
+// mayRead books an entry that is about to be unpacked. Over the limit it
+// records the entry from the central directory and answers false; what
+// the SQL scan misses by that is listed.
+func (c *snapCapturer) mayRead(fullPath string, zf *zip.File) bool {
+	if c.readLimit == 0 {
+		return true
+	}
+	if zf.UncompressedSize64 <= c.readLimit-c.read {
+		c.read += zf.UncompressedSize64
+		return true
+	}
+	thirdParty := c.isThirdPartyJarPath(fullPath)
+	mapper := strings.HasSuffix(strings.ToLower(fullPath), ".xml") && c.cfg.sqlInScope(fullPath)
+	if mapper || isZipExt(fullPath) && !thirdParty && !c.cfg.sqlExcluded(fullPath) {
+		c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath,
+			Reason: fmt.Sprintf("整个包解开后超过 %d GB，后面的内容未扫描", c.readLimit>>30)})
+	}
+	c.addCDRecord(fullPath, zf, thirdParty)
+	return false
+}
 
 // addHashed reads an entry for its checksum only, which is what a version
 // folder has for the same file. Nothing inside it is looked at.
 func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
+	if !c.mayRead(fullPath, zf) {
+		return
+	}
 	thirdParty := c.isThirdPartyJarPath(fullPath)
 	if isZipExt(fullPath) && !thirdParty {
 		c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "内层包太大或压缩比过高，未展开扫描"})
 	}
-	if zf.UncompressedSize64 <= maxBaselineHash-c.hashed {
-		c.hashed += zf.UncompressedSize64
-		if rc, err := zf.Open(); err == nil {
-			h := sha256.New()
-			n, err := io.Copy(h, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
-			_ = rc.Close()
-			if err == nil && uint64(n) == zf.UncompressedSize64 {
-				c.files = append(c.files, FileRecord{
-					Path: fullPath, Size: uint64(n), SHA256: hex.EncodeToString(h.Sum(nil)),
-					IsContainer: isZipExt(fullPath), IsText: isTextLikeExt(fullPath), IsThirdPartyJar: thirdParty,
-				})
-				return
-			}
+	if rc, err := zf.Open(); err == nil {
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
+		_ = rc.Close()
+		if err == nil && uint64(n) == zf.UncompressedSize64 {
+			c.files = append(c.files, FileRecord{
+				Path: fullPath, Size: uint64(n), SHA256: hex.EncodeToString(h.Sum(nil)),
+				IsContainer: isZipExt(fullPath), IsText: isTextLikeExt(fullPath), IsThirdPartyJar: thirdParty,
+			})
+			return
 		}
 	}
 	c.addCDRecord(fullPath, zf, thirdParty)
@@ -994,6 +1024,9 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		fullPath := prefix + "!/" + clean
 		if isBombEntry(zf.CompressedSize64, zf.UncompressedSize64) {
 			c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
+			continue
+		}
+		if !c.mayRead(fullPath, zf) {
 			continue
 		}
 		isZip := isZipExt(clean)
@@ -1518,6 +1551,21 @@ func (s *Store) GetCardSummary(versionRel string) (*CardSummary, bool) {
 	}
 	cp := *cs
 	return &cp, true
+}
+
+// UncapturedPendingCards lists the versions whose card waits for a
+// snapshot. Cards that have one are taken up again by Open itself.
+func (s *Store) UncapturedPendingCards() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []string
+	for rel, cs := range s.state.Cards {
+		if cs != nil && cs.State == "pending" && cs.SnapshotID == "" {
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ListCardsInLayer returns all card summaries belonging to a layer prefix (e.g. "DEMO-PROJ/DEMO-BATCH/正式版本").

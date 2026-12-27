@@ -18,6 +18,7 @@ package jfrog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -436,6 +437,8 @@ func (m *Manager) buildLayerPlan(layerRel string, withRemote bool) (*LayerPlanRe
 		return nil, fmt.Errorf("该类型层未封版（当前状态 %s），拒绝上传", info.State)
 	case info.ManifestTampered:
 		return nil, seal.ErrManifestTampered
+	case info.Unreadable != "":
+		return nil, errors.New(info.Unreadable)
 	case info.ManifestStale:
 		return nil, fmt.Errorf("封版内容与封版记录不一致（%s），请先在类型层页面校验完整性", info.StaleReason)
 	}

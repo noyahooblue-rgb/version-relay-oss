@@ -1051,7 +1051,15 @@ func moveFile(src, dst string) error {
 		os.Remove(dst)
 		return err
 	}
-	if err := out.Close(); err != nil {
+	// The source goes next: the copy must be on the disk by then.
+	err = out.Sync()
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = atomicfile.SyncDir(filepath.Dir(dst))
+	}
+	if err != nil {
 		in.Close()
 		os.Remove(dst)
 		return err
@@ -1065,6 +1073,18 @@ func moveFile(src, dst string) error {
 		return err
 	}
 	return nil
+}
+
+// MoveFile lands a file of an API ingest, whose contents were flushed
+// before, in one step: when it returns, the file is at dst for good. src
+// is on dst's volume, so a stop in between never leaves a part of the
+// file at dst. The caller holds LockVersion and knows that dst is free.
+func MoveFile(src, dst string) error { return renameDurableFn(src, dst) }
+
+// LockVersion takes the lock under which browser uploads land in the
+// version folder dirRel is in or below.
+func (m *Manager) LockVersion(dirRel string) (unlock func()) {
+	return m.locks.Lock(versionKey(dirRel))
 }
 
 // keyedMutex is a refcounted per-key mutex (version-level locks, §4.2).

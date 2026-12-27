@@ -81,19 +81,26 @@ func (s *Server) auditAPIV1Ref(rec *apitoken.Record, r *http.Request, target str
 	s.auditOp("token:"+rec.Name, clientIP(r), "APIv1", r.Method+" "+r.URL.Path, detail)
 }
 
-// cleanAPIV1Staging empties data_dir/apiv1-staging at start-up:
+// cleanAPIV1Staging empties data_dir/apiv1-staging at start-up, and what
+// a commit from another volume left in tmp_dir:
 // ingest sessions live in memory only, so whatever is staged belongs
 // to a session that no longer exists. Only local staging is touched,
 // never the storage root or JFrog. Returns the number of entries removed.
 func (s *Server) cleanAPIV1Staging() int {
 	root := filepath.Join(s.cfg.Storage.DataDir, "apiv1-staging")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return 0
-	}
+	entries, _ := os.ReadDir(root)
 	n := 0
 	for _, e := range entries {
 		if err := os.RemoveAll(filepath.Join(root, e.Name())); err == nil {
+			n++
+		}
+	}
+	near, err := os.ReadDir(s.cfg.Storage.TmpDir)
+	if err != nil {
+		return n
+	}
+	for _, e := range near {
+		if strings.HasPrefix(e.Name(), v1NearPrefix) && os.RemoveAll(filepath.Join(s.cfg.Storage.TmpDir, e.Name())) == nil {
 			n++
 		}
 	}

@@ -23,18 +23,15 @@ type named struct{ name, tag string }
 
 func withNamesOf(from, names *Snapshot) *Snapshot {
 	out := *from
-	if fix := matchGarbled(fileNames(from), fileNames(names)); len(fix) > 0 {
-		out.Files = append([]FileRecord(nil), from.Files...)
-		for i, n := range fix {
-			out.Files[i].Path = n
-		}
+	fix := matchGarbled(fileNames(from), fileNames(names))
+	if len(fix) == 0 {
+		return &out
 	}
-	mine := moduleNames(from)
-	if fix := matchGarbled(mine, moduleNames(names)); len(fix) > 0 {
-		readable := map[string]string{}
-		for i, n := range fix {
-			readable[mine[i].name] = n
-		}
+	out.Files = append([]FileRecord(nil), from.Files...)
+	for i, n := range fix {
+		out.Files[i].Path = n
+	}
+	if readable := moduleNames(from.Files, out.Files); len(readable) > 0 {
 		out.SQLEntries = append([]SQLEntry(nil), from.SQLEntries...)
 		for i := range out.SQLEntries {
 			if n, ok := readable[out.SQLEntries[i].Module]; ok {
@@ -53,13 +50,33 @@ func fileNames(s *Snapshot) []named {
 	return out
 }
 
-func moduleNames(s *Snapshot) (out []named) {
-	seen := map[string]bool{}
-	for _, e := range s.SQLEntries {
-		if !seen[e.Module] {
-			seen[e.Module] = true
-			out = append(out, named{name: e.Module})
+// moduleNames returns the readable name of every garbled SQL module that
+// the paired files prove: a module is the chain of packages a file sits
+// in. A module that no pair names, or that two pairs name differently,
+// is left alone.
+func moduleNames(old, paired []FileRecord) map[string]string {
+	out := map[string]string{}
+	split := map[string]bool{}
+	for i := range old {
+		if old[i].Path == paired[i].Path {
+			continue
 		}
+		// The file may be a package itself.
+		a, b := strings.Split(old[i].Path, "!/"), strings.Split(paired[i].Path, "!/")
+		for k := 1; k <= len(a) && k <= len(b); k++ {
+			was, _, _ := sqlModuleOf(strings.Join(a[:k], "!/") + "!/")
+			now, _, _ := sqlModuleOf(strings.Join(b[:k], "!/") + "!/")
+			if !strings.ContainsRune(was, '\uFFFD') {
+				continue
+			}
+			if n, ok := out[was]; ok && n != now {
+				split[was] = true
+			}
+			out[was] = now
+		}
+	}
+	for m := range split {
+		delete(out, m)
 	}
 	return out
 }

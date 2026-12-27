@@ -458,6 +458,51 @@ func TestWindowRestoreRecovery(t *testing.T) {
 	}
 }
 
+// A restore from another volume stopped after the version was back and
+// before the trash gave its copy up.
+func TestWindowRestoreRecoveryWithCopyInTrash(t *testing.T) {
+	for _, whole := range []bool{true, false} {
+		t.Run(fmt.Sprintf("whole=%v", whole), func(t *testing.T) {
+			w := newWinEnv(t, seal.UnsealAppend)
+			if rec := w.del(w.v1); rec.Code != http.StatusOK {
+				t.Fatalf("delete = %d", rec.Code)
+			}
+			sess, folder := w.sessionOf(w.v1), filepath.Base(w.v1)
+			inTrash := filepath.Join(w.srv.trashDir, sess, filepath.FromSlash(w.v1))
+			if err := os.CopyFS(w.abs(w.v1), os.DirFS(inTrash)); err != nil {
+				t.Fatal(err)
+			}
+			if !whole {
+				if err := os.WriteFile(filepath.Join(w.abs(w.v1), "a.jar"), []byte("DEMO-??"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			j := &featureCleanupJournal{Window: windowRestore, Layer: p1aLayer, Folder: folder, Session: sess, Op: w.adminOp(), Size: 7, At: time.Now()}
+			if err := w.srv.saveCleanupJournal(j); err != nil {
+				t.Fatal(err)
+			}
+			w.srv.recoverFeatureCleanups()
+			_, err := os.Stat(inTrash)
+			if !whole {
+				if err != nil {
+					t.Fatalf("the trash must keep its copy: %v", err)
+				}
+				if st := w.srv.Seals().LayerStatus(p1aLayer).State; st != seal.StateAbnormal {
+					t.Fatalf("state = %s, want 需要处理", st)
+				}
+				return
+			}
+			w.noJournal()
+			if !os.IsNotExist(err) || !w.guard().LocksFolder(folder) || !fileReadOnly(t, filepath.Join(w.abs(w.v1), "a.jar")) {
+				t.Fatalf("the version must be locked again and the trash free of it: %v", err)
+			}
+			if err := w.reseal(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // A failed record write during a restore leaves the item in the trash.
 func TestWindowRestoreRecordFailure(t *testing.T) {
 	w := newWinEnv(t, seal.UnsealAppend)

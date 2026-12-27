@@ -17,6 +17,7 @@ import (
 	"version-relay/internal/access"
 	"version-relay/internal/diffstore"
 	"version-relay/internal/ioprio"
+	"version-relay/internal/seal"
 )
 
 func (s *Server) canReadFeature(r *http.Request, feature string) bool {
@@ -31,7 +32,31 @@ func (s *Server) canReadFeature(r *http.Request, feature string) bool {
 // triggerSealedLayerDiffs launches asynchronous snapshot capture + chain/feature
 // comparison for every version folder inside a newly sealed type layer (N9-05/06/07).
 // Runs in a background goroutine so sealing latency is not extended (N9-05 ③).
-func (s *Server) triggerSealedLayerDiffs(layerRel string) {
+func (s *Server) triggerSealedLayerDiffs(layerRel string) { s.queueLayerDiffs(layerRel, false) }
+
+// resumePendingDiffs takes up the versions whose card still says 比对中
+// from before a restart: the queue behind them ended with the process.
+// A layer unsealed meanwhile is compared when it is sealed again.
+func (s *Server) resumePendingDiffs() {
+	if s.diffs == nil || s.seals == nil {
+		return
+	}
+	done := map[string]bool{}
+	for _, rel := range s.diffs.UncapturedPendingCards() {
+		layer, ok := seal.GoverningLayer(rel)
+		if !ok || done[layer] {
+			continue
+		}
+		done[layer] = true
+		if lr := s.seals.LayerRecordOf(layer); lr != nil && lr.State == seal.StateSealed {
+			s.queueLayerDiffs(layer, true)
+		}
+	}
+}
+
+// queueLayerDiffs captures and compares the versions of a sealed layer in
+// the background; onlyPending leaves alone those whose card is settled.
+func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 	if s.diffs == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
 		return
 	}
@@ -58,7 +83,7 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 	layerRel = strings.Trim(strings.ReplaceAll(layerRel, "\\", "/"), "/")
 	// rc5 §3.2: a version whose current snapshot already matches the
 	// seal record's folder digest (same rules) is neither captured
-	// again nor has its card recomputed.
+	// again nor has its card recomputed, unless the card still waits.
 	digests := map[string]string{}
 	if s.seals != nil {
 		if rec := s.seals.LayerStatus(layerRel).Record; rec != nil {
@@ -70,7 +95,10 @@ func (s *Server) triggerSealedLayerDiffs(layerRel string) {
 	var folders []string
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			if s.diffs.Reusable(layerRel+"/"+e.Name(), digests[e.Name()]) {
+			verRel := layerRel + "/" + e.Name()
+			cs, ok := s.diffs.GetCardSummary(verRel)
+			pending := ok && cs.State == "pending"
+			if !pending && (onlyPending || s.diffs.Reusable(verRel, digests[e.Name()])) {
 				continue
 			}
 			folders = append(folders, e.Name())
