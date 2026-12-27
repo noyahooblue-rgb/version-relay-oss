@@ -2,6 +2,7 @@ package seal
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,5 +80,17 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	}
 	if st := ss.LayerStatus(testLayer).State; st != StateAbnormal {
 		t.Fatalf("state = %s, want abnormal", st)
+	}
+}
+
+// On Windows hashOne reports a held file as errFileBusy, without the
+// path error it came from.
+func TestRecheckReadErrorKnowsBusyFile(t *testing.T) {
+	err := recheckReadError(fmt.Errorf("计算 a.jar 的哈希失败: %w", errFileBusy), "版本里的文件")
+	if err == nil || !strings.Contains(err.Error(), SealUnchanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := recheckReadError(errChangedDuringSeal, "版本里的文件"); err != nil {
+		t.Fatalf("changed content is not a read error: %v", err)
 	}
 }

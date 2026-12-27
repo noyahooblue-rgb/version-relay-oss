@@ -1270,6 +1270,9 @@ const SealUnchanged = "封版没有变"
 // the push can be started again. It returns nil when the content really
 // differs from the seal: something is gone, or is not a plain file.
 func recheckReadError(err error, what string) error {
+	if errors.Is(err, errFileBusy) {
+		return fmt.Errorf("读取%s失败，可能正被其他程序占用；%s，请稍后重试", what, SealUnchanged)
+	}
 	var pe *fs.PathError
 	if !errors.As(err, &pe) || errors.Is(err, fs.ErrNotExist) {
 		return nil
