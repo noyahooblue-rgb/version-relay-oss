@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"version-relay/internal/atomicfile"
 )
 
 // 0.9.3: a file that cannot be read right now stops the push, but does
@@ -17,7 +19,7 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	if _, _, err := ss.SealLayer(testLayer, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { recheckHashFn = hashFilesParallel })
+	t.Cleanup(func() { recheckHashFn, readManifestFn = hashFilesParallel, atomicfile.ReadFile })
 	manifest := filepath.Join(root, filepath.FromSlash(testLayer), ss.manifestName)
 	aside := manifest + ".aside"
 	if err := os.Rename(manifest, aside); err != nil {
@@ -48,6 +50,17 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	}
 	check("V1.2.0A")
 	recheckHashFn = hashFilesParallel
+	readManifestFn = func(p string) ([]byte, error) {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("sharing violation")}
+	}
+	info := ss.LayerStatus(testLayer) // asked before a push starts
+	if info.Unreadable == "" || info.ManifestStale || strings.Contains(info.Unreadable, root) {
+		t.Fatalf("a manifest that cannot be read is not a missing one: %+v", info)
+	}
+	if _, err := ss.LayerManifestBody(testLayer); err == nil || strings.Contains(err.Error(), root) {
+		t.Fatalf("LayerManifestBody: %v", err)
+	}
+	readManifestFn = atomicfile.ReadFile
 	check(strings.Repeat("V", 300)) // a folder the file system cannot open
 	if err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.2.0A"}); err != nil {
 		t.Fatalf("the push must work again: %v", err)

@@ -142,7 +142,11 @@ paths:
         "409":
           description: Conflict (version_sealed, version_locked, layer_needs_attention, same-name file with different content, or attempt_superseded)
         "429":
-          description: Per-token concurrent ingest limit exceeded
+          description: >-
+            Per-token concurrent ingest limit exceeded. A session whose last
+            complete was refused with version_sealed, version_locked or
+            file_conflict gives its place to a new one and then answers
+            session_not_found
   /api/v1/ingest/{id}/files/{file...}:
     put:
       summary: "Stream-upload one file in an ingest session with optional resume (scope: ingest)"

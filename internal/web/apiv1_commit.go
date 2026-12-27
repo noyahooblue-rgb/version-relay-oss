@@ -2,7 +2,11 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +16,8 @@ import (
 	"time"
 
 	"version-relay/internal/apitoken"
+	"version-relay/internal/atomicfile"
+	"version-relay/internal/fsopen"
 	"version-relay/internal/oplock"
 	"version-relay/internal/upload"
 )
@@ -41,6 +47,10 @@ var (
 	v1MoveFn = upload.MoveFile
 	v1OpWait = oplock.OpWait
 )
+
+// v1NearPrefix names the folders in tmp_dir that hold a session's files
+// while they land from another volume.
+const v1NearPrefix = ".vr-ingest-"
 
 // waitV1Op takes the operation lock for an API call, waiting for a
 // short operation in progress.
@@ -82,11 +92,43 @@ func (m *apiV1Manager) takeForCommit(ctx context.Context, sid, tokenID string) (
 	}
 }
 
+// v1Refused reports whether the version itself refused the session: asking
+// again changes nothing until someone deals with the version.
+func v1Refused(err error) bool {
+	var ve *v1Error
+	if !errors.As(err, &ve) {
+		return false
+	}
+	switch ve.code {
+	case "file_conflict", "version_sealed", "version_locked":
+		return true
+	}
+	return false
+}
+
+// dropRefusedLocked gives up the token's oldest refused session, so that
+// such sessions do not block new ones until a restart. The caller frees
+// what the returned session holds.
+func (m *apiV1Manager) dropRefusedLocked(tokenID string) *apiV1IngestSession {
+	var old *apiV1IngestSession
+	for _, sess := range m.sessions {
+		if sess.TokenID == tokenID && sess.Status == "receiving" && sess.Refused && (old == nil || sess.CreatedAt.Before(old.CreatedAt)) {
+			old = sess
+		}
+	}
+	if old != nil {
+		delete(m.sessions, old.ID)
+	}
+	return old
+}
+
 // endCommit closes the commit; it reports whether a newer attempt
 // superseded the session meanwhile.
-func (m *apiV1Manager) endCommit(sess *apiV1IngestSession, done bool) (superseded bool) {
+func (m *apiV1Manager) endCommit(sess *apiV1IngestSession, err error) (superseded bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	done := err == nil
+	sess.Refused = v1Refused(err)
 	if done {
 		sess.CompletedAt = time.Now()
 	}
@@ -128,9 +170,24 @@ func (s *Server) commitV1Session(r *http.Request, rec *apitoken.Record, sess *ap
 	// The long reads come first, outside the operation lock. A file that
 	// is not staged may have landed in an earlier try; that is judged
 	// under the lock.
+	//
+	// With data_dir on another volume the files are copied to the storage
+	// root's volume here, so that landing is a rename for each of them. The
+	// staged ones stay until the session is done.
+	check := hasV1Content
+	from := stagedAt
+	if !v1SameVolume(sess.StagingDir, s.cfg.Storage.TmpDir) {
+		near, err := os.MkdirTemp(s.cfg.Storage.TmpDir, v1NearPrefix+"*")
+		if err != nil {
+			return 0, &v1Error{http.StatusInternalServerError, "commit_failed", "创建临时目录失败，请重试"}
+		}
+		defer os.RemoveAll(near)
+		from = func(f *apiV1FileSpec) string { return filepath.Join(near, filepath.FromSlash(f.Rel)) }
+		check = func(abs string, f *apiV1FileSpec) (bool, error) { return copyV1Content(abs, from(f), f) }
+	}
 	staged := make(map[string]bool, len(files))
 	for _, f := range files {
-		switch same, err := hasV1Content(stagedAt(f), f); {
+		switch same, err := check(stagedAt(f), f); {
 		case os.IsNotExist(err):
 		case err != nil:
 			return 0, &v1Error{http.StatusInternalServerError, "commit_failed", "读取暂存文件失败，请重试：" + f.Rel}
@@ -190,19 +247,19 @@ func (s *Server) commitV1Session(r *http.Request, rec *apitoken.Record, sess *ap
 		dirs, err := mkdirAll(filepath.Dir(dst))
 		made = append(made, dirs...)
 		if err == nil {
-			err = v1MoveFn(stagedAt(f), dst)
+			err = v1MoveFn(from(f), dst)
 		}
 		if err == nil {
 			landed += f.Size
 			continue
 		}
 		stuck, done := 0, move[:i]
-		if _, serr := os.Lstat(stagedAt(f)); os.IsNotExist(serr) { // it did move, but perhaps not for good
+		if _, serr := os.Lstat(from(f)); os.IsNotExist(serr) { // it did move, but perhaps not for good
 			done = move[:i+1]
 			landed += f.Size
 		}
 		for _, back := range slices.Backward(done) {
-			if v1MoveFn(targetAt(back), stagedAt(back)) == nil {
+			if v1MoveFn(targetAt(back), from(back)) == nil {
 				landed -= back.Size
 			} else {
 				stuck++
@@ -219,6 +276,59 @@ func (s *Server) commitV1Session(r *http.Request, rec *apitoken.Record, sess *ap
 		return landed, &v1Error{http.StatusInternalServerError, "commit_failed", msg}
 	}
 	return landed, nil
+}
+
+// v1SameVolume tries whether a file can be renamed from one folder to the
+// other. When that cannot be told, the answer is no: copying always works.
+func v1SameVolume(from, to string) bool {
+	f, err := os.CreateTemp(from, v1NearPrefix+"*")
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	defer os.Remove(f.Name())
+	moved := filepath.Join(to, filepath.Base(f.Name()))
+	if err := atomicfile.ReplaceNoSync(f.Name(), moved); err != nil {
+		return false
+	}
+	_ = os.Remove(moved)
+	return true
+}
+
+// copyV1Content copies the staged file src to dst, flushes it and reports
+// whether it has the declared size and SHA-256.
+func copyV1Content(src, dst string, f *apiV1FileSpec) (bool, error) {
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return false, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() != f.Size {
+		return false, nil
+	}
+	in, err := fsopen.Open(src)
+	if err != nil {
+		return false, err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return false, err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return false, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return false, err
+	}
+	return n == f.Size && strings.EqualFold(hex.EncodeToString(h.Sum(nil)), f.SHA256), nil
 }
 
 // mkdirAll is os.MkdirAll returning the folders it had to create.

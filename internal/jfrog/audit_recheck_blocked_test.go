@@ -1,6 +1,7 @@
 package jfrog
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -41,5 +42,17 @@ func TestAuditFailedRecheckBlocksNeverUploaded(t *testing.T) {
 	}
 	if fs := deriveOne("V1", target, digest, seal.StateUnsealed, folderHistory{}, rc(target, digest, false)); fs.Status != StatusNotUploadable {
 		t.Errorf("unsealed layer: %s", fs.Status)
+	}
+}
+
+// A file held by another program stops the push without a word about
+// differing content.
+func TestReasonForUnreadableFile(t *testing.T) {
+	got := humanReason(OutcomeFailed, "执行前重验不通过，已拒绝启动上传：读取版本 V1 里的文件失败（sharing violation），可能正被其他程序占用；"+seal.SealUnchanged+"，请稍后重试")
+	if strings.Contains(got, "不一致") || !strings.Contains(got, seal.SealUnchanged) {
+		t.Error(got)
+	}
+	if got := humanReason(OutcomeFailed, "执行前重验不通过，已拒绝启动上传：V1 与清单不一致"); !strings.Contains(got, "不一致") {
+		t.Error(got)
 	}
 }

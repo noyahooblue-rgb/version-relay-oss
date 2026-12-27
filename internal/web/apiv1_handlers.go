@@ -59,6 +59,7 @@ type apiV1IngestSession struct {
 	TotalBytes     int64                     `json:"total_bytes"`
 	StagingDir     string                    `json:"-"`
 	ReserveID      string                    `json:"-"`
+	Refused        bool                      `json:"-"` // the last complete was refused by the version itself
 	CreatedAt      time.Time                 `json:"created_at"`
 	CompletedAt    time.Time                 `json:"completed_at,omitempty"`
 }
@@ -287,6 +288,17 @@ func (s *Server) handleAPIV1IngestCreate(w http.ResponseWriter, r *http.Request)
 		if sess.TokenID == rec.ID && sess.Status == "receiving" && (refKey == "" || sess.ClientRef+"|"+sess.TargetPath != refKey) {
 			activeCount++
 		}
+	}
+	var dropped *apiV1IngestSession
+	if activeCount >= apiV1MaxConcurrentIngests {
+		if dropped = mgr.dropRefusedLocked(rec.ID); dropped != nil {
+			activeCount--
+		}
+	}
+	if dropped != nil {
+		defer s.auditOp("token:"+rec.Name, clientIP(r), "APIv1", "入库会话作废",
+			fmt.Sprintf("target=%s session=%s：上次提交被版本拒绝，名额让给新会话", dropped.TargetPath, dropped.ID))
+		s.releaseV1Session(dropped)
 	}
 	if activeCount >= apiV1MaxConcurrentIngests {
 		mgr.mu.Unlock()
@@ -561,7 +573,7 @@ func (s *Server) handleAPIV1IngestComplete(w http.ResponseWriter, r *http.Reques
 	if landed > 0 && s.space != nil {
 		s.space.AddUsage(targetRel, landed)
 	}
-	superseded := mgr.endCommit(sess, err == nil)
+	superseded := mgr.endCommit(sess, err)
 	if err != nil {
 		var ve *v1Error
 		if !errors.As(err, &ve) {

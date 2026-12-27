@@ -1076,16 +1076,10 @@ func moveFile(src, dst string) error {
 }
 
 // MoveFile lands a file of an API ingest, whose contents were flushed
-// before: when it returns, the file is at dst for good, and one that did
-// not arrive whole is never left there. The caller holds LockVersion and
-// knows that dst is free.
-func MoveFile(src, dst string) error {
-	err := renameDurableFn(src, dst)
-	if errors.Is(err, errCrossDevice) {
-		return moveFile(src, dst)
-	}
-	return err
-}
+// before, in one step: when it returns, the file is at dst for good. src
+// is on dst's volume, so a stop in between never leaves a part of the
+// file at dst. The caller holds LockVersion and knows that dst is free.
+func MoveFile(src, dst string) error { return renameDurableFn(src, dst) }
 
 // LockVersion takes the lock under which browser uploads land in the
 // version folder dirRel is in or below.

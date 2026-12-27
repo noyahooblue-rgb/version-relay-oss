@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"version-relay/internal/config"
 	"version-relay/internal/seal"
 	"version-relay/internal/upload"
 )
@@ -240,5 +241,113 @@ func TestV1CommitHoldsTheVersion(t *testing.T) {
 	}
 	if got := e.read(target + "/a.jar"); got != "THEIRS" {
 		t.Fatalf("a.jar = %q", got)
+	}
+}
+
+// With data_dir on another volume nothing is copied into the version:
+// a stop during the copy leaves no part of a file there.
+func TestV1CommitFromAnotherVolume(t *testing.T) {
+	e := newP1aEnv(t)
+	otherVolumeStaging(t, e.srv)
+	tok := e.token("demo-bot", `"ingest","read"`)
+	target := p1aLayer + "/DEMO-G-APP_V01.1Y_C7.01"
+	sid := e.stage(tok, target, map[string]string{"a.jar": "AAA", "sub/b.jar": "BB"})
+	tmp := e.srv.cfg.Storage.TmpDir
+	near := func() (n int) {
+		entries, _ := os.ReadDir(tmp)
+		for _, d := range entries {
+			if strings.HasPrefix(d.Name(), v1NearPrefix) {
+				n++
+			}
+		}
+		return n
+	}
+	n := 0
+	setV1Move(t, func(src, dst string) error {
+		if n++; n == 1 {
+			if !strings.HasPrefix(src, tmp) {
+				t.Errorf("landing from %s is not a rename", src)
+			}
+			if e.read(target+"/a.jar") != "ERR" {
+				t.Error("something is in the version before the first landing")
+			}
+		}
+		if n == 2 {
+			return errors.New("disk trouble")
+		}
+		return upload.MoveFile(src, dst)
+	})
+	if r := e.complete(tok, sid); r.Code != http.StatusInternalServerError {
+		t.Fatalf("complete = %d: %s", r.Code, r.Body.String())
+	}
+	if e.read(target+"/a.jar") != "ERR" || near() != 0 {
+		t.Fatalf("a failure must leave nothing: %q, %d folders", e.read(target+"/a.jar"), near())
+	}
+	if r := e.complete(tok, sid); r.Code != http.StatusOK {
+		t.Fatalf("completing again = %d: %s", r.Code, r.Body.String())
+	}
+	if e.read(target+"/a.jar") != "AAA" || e.read(target+"/sub/b.jar") != "BB" || near() != 0 {
+		t.Fatalf("version incomplete, %d folders left", near())
+	}
+	// What a stop during the copy leaves goes at the next start.
+	if err := os.MkdirAll(filepath.Join(tmp, v1NearPrefix+"1", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if e.srv.cleanAPIV1Staging(); near() != 0 {
+		t.Fatal("the leftover stays")
+	}
+}
+
+func otherVolumeStaging(t *testing.T, srv *Server) {
+	t.Helper()
+	const shm = "/dev/shm"
+	if _, err := os.Stat(shm); err != nil || config.SameVolume(shm, srv.cfg.Storage.Root) {
+		t.Skip("no second volume here")
+	}
+	dir, err := os.MkdirTemp(shm, "vr-test-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	srv.apiV1().stagingRoot = dir
+}
+
+// Sessions the version refused for good give way to a new one; sessions
+// still at work keep their place.
+func TestV1RefusedSessionsGiveWay(t *testing.T) {
+	e := newP1aEnv(t)
+	tok := e.token("demo-bot", `"ingest","read"`)
+	open := func(v string) int {
+		return e.v1(http.MethodPost, "/api/v1/ingest", fmt.Sprintf(`{"target_path":%q,"files":[{"rel":"a.jar","size":1,"sha256":%q}]}`, p1aLayer+"/"+v, p1aSHA("A")), tok).Code
+	}
+	var sids []string
+	for _, v := range []string{"DEMO-G-APP_V01.1Y_D1.01", "DEMO-G-APP_V01.1Y_D2.01"} {
+		sid := e.stage(tok, p1aLayer+"/"+v, map[string]string{"a.jar": "MINE"})
+		sids = append(sids, sid)
+		abs := filepath.Join(e.srv.cfg.Storage.Root, filepath.FromSlash(p1aLayer+"/"+v))
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(abs, "a.jar"), []byte("THEIRS"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := open("DEMO-G-APP_V01.1Y_D3.01"); c != http.StatusTooManyRequests {
+		t.Fatalf("two sessions at work: %d", c)
+	}
+	if r := e.complete(tok, sids[0]); r.Code != http.StatusConflict {
+		t.Fatalf("complete = %d", r.Code)
+	}
+	if r := e.complete(tok, sids[0]); r.Code != http.StatusConflict {
+		t.Fatalf("a refused session stays until its place is needed: %d", r.Code)
+	}
+	if c := open("DEMO-G-APP_V01.1Y_D3.01"); c != http.StatusCreated {
+		t.Fatalf("the refused session must give way: %d", c)
+	}
+	if c := open("DEMO-G-APP_V01.1Y_D4.01"); c != http.StatusTooManyRequests {
+		t.Fatalf("the limit still holds: %d", c)
+	}
+	if r := e.complete(tok, sids[0]); r.Code != http.StatusNotFound {
+		t.Fatalf("the dropped session: %d", r.Code)
 	}
 }
