@@ -1180,6 +1180,13 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The page's 校验完整性 and one-click publish show these errors.
+	readable := func(err error, what string) error {
+		if rerr := recheckReadError(err, what); rerr != nil {
+			return rerr
+		}
+		return err
+	}
 	body, err := readManifestFn(filepath.Join(abs, s.manifestName))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1187,7 +1194,7 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 			s.markAbnormal(rec, "封版清单文件缺失")
 			return d, nil
 		}
-		return nil, err
+		return nil, readable(err, "封版清单文件")
 	}
 	if sha256Hex(string(body)) != rec.ManifestSHA256 {
 		d := &LayerDiff{ManifestTampered: true}
@@ -1201,13 +1208,13 @@ func (s *Store) verifyLayer(rel string, fresh bool) (*LayerDiff, error) {
 	}
 	tree, err := s.collectLayer(abs)
 	if err != nil {
-		return nil, err
+		return nil, readable(err, "类型层目录")
 	}
 	if err := s.hashTreeOnce(rel, tree, nil, fresh); err != nil {
 		if errors.Is(err, errChangedDuringSeal) {
 			return nil, errChangedDuringVerify
 		}
-		return nil, err
+		return nil, readable(err, "版本里的文件")
 	}
 	want := make(map[string]string, len(pairs))
 	for _, p := range pairs {

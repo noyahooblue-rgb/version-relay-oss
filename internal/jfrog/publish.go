@@ -523,7 +523,7 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 		// sent are still read in full by the pre-upload recheck.
 		vr, verr := m.seals.VerifyLayerQuick(p.LayerRel)
 		if verr != nil {
-			m.failPipeline(pid, fmt.Sprintf("封版哈希校验失败：%v", verr))
+			m.failPipeline(pid, sealCheckReason(verr))
 			return
 		}
 		if vr != nil && !vr.OK {
@@ -563,6 +563,15 @@ func (m *Manager) runPublishPipeline(pid string, op users.Operator) {
 
 	// Stage 2–4: Precheck -> Upload -> Reconcile via Manager.StartLayerBy.
 	m.runJFrogPhaseForPipeline(pid, op)
+}
+
+// sealCheckReason words a seal check that could not be finished. A file
+// that cannot be read right now says nothing about the content.
+func sealCheckReason(err error) string {
+	if strings.Contains(err.Error(), seal.SealUnchanged) {
+		return "没有发布：" + err.Error()
+	}
+	return "封版哈希校验失败：" + err.Error()
 }
 
 // sealUnderOp seals the layer while holding it as an operation, so the

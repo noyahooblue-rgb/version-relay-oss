@@ -1,6 +1,7 @@
 package jfrog
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,12 @@ func TestReasonForUnreadableFile(t *testing.T) {
 		t.Error(got)
 	}
 	if got := humanReason(OutcomeFailed, "执行前重验不通过，已拒绝启动上传：V1 与清单不一致"); !strings.Contains(got, "不一致") {
+		t.Error(got)
+	}
+	if got := sealCheckReason(errors.New("可能正被其他程序占用；" + seal.SealUnchanged)); strings.Contains(got, "校验失败") {
+		t.Error(got)
+	}
+	if got := sealCheckReason(errors.New("x")); !strings.Contains(got, "校验失败") {
 		t.Error(got)
 	}
 }

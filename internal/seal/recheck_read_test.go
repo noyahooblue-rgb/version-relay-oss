@@ -60,6 +60,11 @@ func TestRecheckReadErrorKeepsLayerSealed(t *testing.T) {
 	if _, err := ss.LayerManifestBody(testLayer); err == nil || strings.Contains(err.Error(), root) {
 		t.Fatalf("LayerManifestBody: %v", err)
 	}
+	for _, verify := range []func(string) (*LayerDiff, error){ss.VerifyLayer, ss.VerifyLayerQuick} { // the page; one-click publish
+		if _, err := verify(testLayer); err == nil || !strings.Contains(err.Error(), SealUnchanged) || strings.Contains(err.Error(), root) {
+			t.Fatalf("verify: %v", err)
+		}
+	}
 	readManifestFn = atomicfile.ReadFile
 	check(strings.Repeat("V", 300)) // a folder the file system cannot open
 	if err := ss.VerifyFoldersRecheck(testLayer, []string{"V1.2.0A"}); err != nil {
