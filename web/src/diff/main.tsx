@@ -2,20 +2,23 @@
 //
 // Follows docs/design-system.md:
 // - Single unified workspace card (.df-main) housing the report summary strip,
-//   clean underline tabs (文件差异 / 第三方 JAR / SQL 变更清单 / 快照与手动比对),
-//   inline manual comparison bar (sole .btn-primary), and snapshot table.
-// - Secondary tasks (上传旧包建立基线快照, 系统管理员比对规则) live in calm
+//   clean underline tabs (概览 / 文件差异 / 第三方 JAR / SQL 变更清单 /
+//   选版本比对), where compare.tsx starts a comparison (sole .btn-primary).
+// - Secondary tasks (上传旧包建立基线快照, 比对名单, 空间上限) live in calm
 //   collapsible .df-fold details cards below with .field .suffix units (GB / 天).
 // - Zero hardcoded hex colors, zero inline styles, zero raw alert(), blank empty
 //   cells, preserved rc5/rc6 SQL/hunk/sub-version filtering & migration retry.
 
 import { render } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { errorMessage, getJSON, isAuthError, postForm, postJSON } from "../lib/api";
 import { Icon } from "../lib/icons";
+import { fmtWhen, placeOf } from "../lib/format";
 import { toast } from "../lib/vr";
+import { ComparePanel } from "./compare";
+import { Overview } from "./overview";
+import { OwnJars } from "./ownjars";
 import type {
-  DiffCompareResp,
   DiffConfigResp,
   DiffFileEntry,
   DiffLine,
@@ -28,7 +31,7 @@ import type {
   DiffSqlChange,
 } from "./types";
 
-type TabName = "files" | "jars" | "sql" | "snapshots";
+type TabName = "overview" | "files" | "jars" | "sql" | "snapshots";
 
 const SQL_TYPE_NAMES: Record<string, string> = {
   query: "查询",
@@ -56,15 +59,11 @@ const JAR_BADGES: Record<string, readonly [string, string]> = {
   deleted: ["del", "删除"],
   upgraded: ["add", "升级"],
   downgraded: ["del", "降级"],
-  modified: ["mod", "内容变化"],
+  modified: ["del", "版本没变，内容变了"],
 };
 
 function loginHref(): string {
   return "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
-}
-
-function subKeyOf(s: DiffSnapshot): string {
-  return [s.project || "", s.region || "", s.app || "", s.sub_version || ""].join("|");
 }
 
 function formatSpaceStat(sp: DiffSpace | null): string {
@@ -126,7 +125,10 @@ function FileGroup({
           {list.map((f, idx) => (
             <div class="df-file-item" key={f.path + idx}>
               <div class="df-file-row">
-                <span class="df-file-path mono">{f.path}</span>
+                <span class="df-file-path mono" title={f.path}>
+                  {f.rel ? placeOf(f.jar, f.rel) : f.path}
+                </span>
+                {f.kind === "module" && <span class="muted t12">{(f.modules || []).join("、")}</span>}
                 {f.is_container && <span class="df-badge is-src">容器</span>}
                 {f.decompiled && <span class="df-badge is-src">反编译源码</span>}
               </div>
@@ -219,10 +221,7 @@ function DiffApp(props: AppProps) {
   const [snapshots, setSnapshots] = useState<DiffSnapshot[]>([]);
   const [snapsLoading, setSnapsLoading] = useState(true);
   const [snapsErr, setSnapsErr] = useState("");
-  const [oldSnapId, setOldSnapId] = useState("");
-  const [newSnapId, setNewSnapId] = useState("");
-  const [manualMsg, setManualMsg] = useState("");
-  const [comparing, setComparing] = useState(false);
+  const [moduleFilter, setModuleFilter] = useState("");
   const [prodBusyId, setProdBusyId] = useState("");
 
   // Baseline upload fold
@@ -235,7 +234,6 @@ function DiffApp(props: AppProps) {
   // Admin diff config fold
   const [cfgLoaded, setCfgLoaded] = useState(false);
   const [cfgLoadErr, setCfgLoadErr] = useState("");
-  const [cfgPrefixes, setCfgPrefixes] = useState("");
   const [cfgMaxGB, setCfgMaxGB] = useState("");
   const [cfgGrace, setCfgGrace] = useState("");
   const [cfgSqlExcl, setCfgSqlExcl] = useState("");
@@ -244,7 +242,6 @@ function DiffApp(props: AppProps) {
 
   // Sequence & ref-backed re-entry locks
   const reportSeqRef = useRef(0);
-  const comparingRef = useRef(false);
   const prodBusyRef = useRef(false);
   const uploadBusyRef = useRef(false);
   const cfgBusyRef = useRef(false);
@@ -259,6 +256,8 @@ function DiffApp(props: AppProps) {
       if (mine !== reportSeqRef.current) return;
       if (d.space) setSpace(d.space);
       setReport(d.report);
+      setModuleFilter("");
+      setTab(d.report.rules ? "overview" : "files");
       setReportSqlAllowed(Boolean(d.can_sql));
       setRecycled(Boolean(d.snapshot_recycled));
       setLines(d.lines || []);
@@ -283,38 +282,7 @@ function DiffApp(props: AppProps) {
     try {
       const d = await getJSON<DiffSnapshotsResp>("/api/diff/snapshots");
       if (d.space) setSpace(d.space);
-      const snaps = d.snapshots || [];
-      setSnapshots(snaps);
-      if (!snaps.length) {
-        setNewSnapId("");
-        setOldSnapId("");
-        setManualMsg("当前尚无快照，请先对类型层执行封版，或在下方上传旧包建立基线快照。");
-      } else if (snaps.length === 1) {
-        setNewSnapId(snaps[0].id);
-        setOldSnapId("");
-        setManualMsg("当前仅有 1 份快照，请再封版一个版本或上传旧包后再发起比对。");
-      } else {
-        let pickNew = snaps[0];
-        if (props.targetParam) {
-          const hit = snaps.find(
-            (s) => s.version_rel === props.targetParam || s.version_name === props.targetParam,
-          );
-          if (hit) pickNew = hit;
-        }
-        const subRef = subKeyOf(pickNew);
-        let pickOld = pickNew.default_baseline_id || "";
-        if (
-          !pickOld ||
-          pickOld === pickNew.id ||
-          !snaps.some((s) => s.id === pickOld && subKeyOf(s) === subRef)
-        ) {
-          const sameSub = snaps.find((s) => s.id !== pickNew.id && subKeyOf(s) === subRef);
-          pickOld = sameSub ? sameSub.id : "";
-        }
-        setNewSnapId(pickNew.id);
-        setOldSnapId(pickOld);
-        setManualMsg("");
-      }
+      setSnapshots(d.snapshots || []);
     } catch (e) {
       if (isAuthError(e)) {
         setAuthExpired(true);
@@ -327,7 +295,7 @@ function DiffApp(props: AppProps) {
     } finally {
       setSnapsLoading(false);
     }
-  }, [props.targetParam]);
+  }, []);
 
   const loadAdminConfig = useCallback(async () => {
     if (!props.isAdmin) return;
@@ -335,7 +303,6 @@ function DiffApp(props: AppProps) {
     try {
       const d = await postJSON<DiffConfigResp>("/api/admin/diff/config/get", props.csrf, {});
       if (d.config) {
-        setCfgPrefixes((d.config.own_jar_prefixes || []).join(", "));
         setCfgGrace(String(d.config.grace_days == null ? 7 : d.config.grace_days));
         setCfgSqlExcl((d.config.sql_exclude_packages || []).join(", "));
         const gb = Math.max(
@@ -389,80 +356,22 @@ function DiffApp(props: AppProps) {
     return () => retryBtn.removeEventListener("click", onClick);
   }, [props.csrf]);
 
-  const snapById = useMemo(() => {
-    const m = new Map<string, DiffSnapshot>();
-    snapshots.forEach((s) => m.set(s.id, s));
-    return m;
-  }, [snapshots]);
-
-  const groupedSnaps = useMemo(() => {
-    const map = new Map<string, DiffSnapshot[]>();
-    snapshots.forEach((s) => {
-      const key =
-        (s.batch || "未分批次") +
-        " / " +
-        (s.layer_type || "未分类型") +
-        (s.sub_version ? " / " + s.sub_version : "");
-      const arr = map.get(key) || [];
-      arr.push(s);
-      map.set(key, arr);
-    });
-    return Array.from(map.entries());
-  }, [snapshots]);
-
-  const selectedNewSnap = snapById.get(newSnapId) || null;
-  const isOldDisabled = useCallback(
-    (s: DiffSnapshot): boolean => {
-      if (!selectedNewSnap) return false;
-      return s.id === selectedNewSnap.id || subKeyOf(s) !== subKeyOf(selectedNewSnap);
+  const openReport = useCallback(
+    (id: string) => {
+      setReportId(id);
+      window.history.pushState(null, "", "/diff/" + encodeURIComponent(id));
+      void loadReport(id);
+      window.scrollTo(0, 0);
     },
-    [selectedNewSnap],
+    [loadReport],
   );
-
-  const onChangeNewSnap = (nextNewId: string) => {
-    setNewSnapId(nextNewId);
-    const ref = snapById.get(nextNewId);
-    if (!ref) return;
-    const curOld = snapById.get(oldSnapId);
-    if (!curOld || curOld.id === ref.id || subKeyOf(curOld) !== subKeyOf(ref)) {
-      const firstValid = snapshots.find((s) => s.id !== ref.id && subKeyOf(s) === subKeyOf(ref));
-      setOldSnapId(firstValid ? firstValid.id : "");
-    }
-  };
-
-  const runCompare = async () => {
-    if (!oldSnapId || !newSnapId || comparingRef.current) return;
-    comparingRef.current = true;
-    setComparing(true);
-    setManualMsg("正在比对…");
-    try {
-      const d = await postJSON<DiffCompareResp>("/api/diff/compare", props.csrf, {
-        old_id: oldSnapId,
-        new_id: newSnapId,
-      });
-      ++reportSeqRef.current;
-      setReportErr("");
-      setReportLoading(false);
-      setManualMsg("比对完成");
-      setReportId(d.report_id);
-      window.history.replaceState(null, "", "/diff/" + encodeURIComponent(d.report_id));
-      setReport(d.report);
-      setReportSqlAllowed(props.canSql);
-      setLines([]);
-      setRecycled(false);
-      setTab("files");
-    } catch (e) {
-      if (isAuthError(e)) {
-        setAuthExpired(true);
-        setManualMsg("");
-      } else {
-        setManualMsg(errorMessage(e) || "比对失败");
-      }
-    } finally {
-      comparingRef.current = false;
-      setComparing(false);
-    }
-  };
+  useEffect(() => {
+    // Back from a report that was opened without loading the page anew.
+    const onPop = () => window.location.reload();
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const authGone = useCallback(() => setAuthExpired(true), []);
 
   const toggleProduction = async (s: DiffSnapshot, nextProd: boolean) => {
     if (prodBusyRef.current) return;
@@ -525,10 +434,6 @@ function DiffApp(props: AppProps) {
     cfgBusyRef.current = true;
     setCfgBusy(true);
     setCfgMsg(null);
-    const prefixes = cfgPrefixes
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
     const maxGB = Math.max(1, parseInt(cfgMaxGB, 10) || 5);
     const parsedGrace = parseInt(cfgGrace, 10);
     const graceDays = Number.isNaN(parsedGrace) ? 7 : Math.max(0, Math.min(365, parsedGrace));
@@ -538,7 +443,6 @@ function DiffApp(props: AppProps) {
       .filter(Boolean);
     try {
       const d = await postJSON<DiffConfigResp>("/api/admin/diff/config/set", props.csrf, {
-        own_jar_prefixes: prefixes,
         max_space_bytes: maxGB * 1024 * 1024 * 1024,
         sql_exclude_packages: sqlExcl,
         grace_days: graceDays,
@@ -555,24 +459,17 @@ function DiffApp(props: AppProps) {
     }
   };
 
+  const inModule = (f: DiffFileEntry) => !moduleFilter || (f.modules || []).includes(moduleFilter);
   const added = report?.added || [];
   const modified = report?.modified || [];
   const deleted = report?.deleted || [];
+  const changedModules = (report?.parts || []).filter(
+    (p) => p.kind === "module" && p.added + p.modified + p.deleted > 0,
+  );
   const jars = report?.third_party_jars || [];
   const sqls = report?.sql_changes || [];
   const filesTotal = added.length + modified.length + deleted.length;
   const spaceLine = formatSpaceStat(space);
-
-  const optionLabel = (s: DiffSnapshot) => {
-    const day = s.created_at ? new Date(s.created_at * 1000).toISOString().slice(0, 10) : "";
-    const src = SRC_LABELS[s.source || ""] || s.source || "封版";
-    return (
-      (s.version_name || s.version_rel || "未命名版本") +
-      `（${src}${day ? "·" + day : ""}）` +
-      (s.unrecognized ? " [未识别版本]" : "") +
-      (s.production ? " [已上生产]" : "")
-    );
-  };
 
   return (
     <div>
@@ -608,9 +505,9 @@ function DiffApp(props: AppProps) {
                 <span class="df-eyebrow" id="diff-kind-label">
                   {report.kind === "formal_vs_feature"
                     ? "正式版对比最新功能版（仅提示）"
-                    : report.kind === "manual"
-                      ? "手动比对报告"
-                      : "链上自动比对报告"}
+                    : report.rules
+                      ? `${report.by ? report.by + " " : ""}${fmtWhen(report.created_at || 0)} 比对`
+                      : "旧规则的比对结果，数字可能不准，建议重新比"}
                 </span>
                 <h2 class="df-pair-title" id="diff-pair-title">
                   {report.old_snapshot.version_name} → {report.new_snapshot.version_name}
@@ -625,6 +522,7 @@ function DiffApp(props: AppProps) {
                           class={"df-line-link" + (cur ? " is-cur" : "")}
                           aria-current={cur ? "page" : undefined}
                           href={"/diff/" + encodeURIComponent(l.report_id)}
+                          title={[l.by, l.at ? fmtWhen(l.at) : ""].filter(Boolean).join(" ") || undefined}
                         >
                           {l.label}
                         </a>
@@ -654,6 +552,17 @@ function DiffApp(props: AppProps) {
 
         <div class="df-tabs-bar">
           <div class="df-tabs" role="tablist" aria-label="比对视图">
+            {Boolean(report?.rules) && (
+              <button
+                type="button"
+                role="tab"
+                class={"df-tab" + (tab === "overview" ? " is-active" : "")}
+                aria-selected={tab === "overview" ? "true" : "false"}
+                onClick={() => setTab("overview")}
+              >
+                概览
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -694,11 +603,23 @@ function DiffApp(props: AppProps) {
               aria-selected={tab === "snapshots" ? "true" : "false"}
               onClick={() => setTab("snapshots")}
             >
-              快照与手动比对
-              {!snapsLoading && <span class="df-tab-num">{snapshots.length}</span>}
+              选版本比对
             </button>
           </div>
         </div>
+
+        {tab === "overview" && report && (
+          <div class="df-panel" id="panel-overview" role="tabpanel">
+            <Overview
+              report={report}
+              canSql={reportSqlAllowed}
+              onModule={(name) => {
+                setModuleFilter(name);
+                setTab("files");
+              }}
+            />
+          </div>
+        )}
 
         {/* Panel: Files */}
         {tab === "files" && (
@@ -720,21 +641,36 @@ function DiffApp(props: AppProps) {
                 </div>
                 <h3>请选择一份比对报告</h3>
                 <p class="muted t13">
-                  从版本卡片点入，或在「快照与手动比对」中任选两份快照发起比对。
+                  从版本卡片点进来，或在「选版本比对」里选好版本开始比对。
                 </p>
                 <button
                   type="button"
                   class="btn btn-tinted btn-sm"
                   onClick={() => setTab("snapshots")}
                 >
-                  前往快照与手动比对
+                  去选版本
                 </button>
               </div>
             ) : (
               <div class="df-groups" id="diff-files-body">
-                <FileGroup title="新增文件" tone="add" badge="新增" list={added} />
-                <FileGroup title="修改文件" tone="mod" badge="修改" list={modified} />
-                <FileGroup title="删除文件" tone="del" badge="删除" list={deleted} />
+                {changedModules.length > 1 && (
+                  <label class="lf df-module-filter">
+                    只看一个模块
+                    <span class="field df-select-field">
+                      <select value={moduleFilter} onChange={(e) => setModuleFilter(e.currentTarget.value)}>
+                        <option value="">全部</option>
+                        {changedModules.map((p) => (
+                          <option value={p.name} key={p.key}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  </label>
+                )}
+                <FileGroup title="新增文件" tone="add" badge="新增" list={added.filter(inModule)} />
+                <FileGroup title="修改文件" tone="mod" badge="修改" list={modified.filter(inModule)} />
+                <FileGroup title="删除文件" tone="del" badge="删除" list={deleted.filter(inModule)} />
               </div>
             )}
           </div>
@@ -746,7 +682,7 @@ function DiffApp(props: AppProps) {
             {!report ? (
               <div class="df-empty">
                 <h3>尚未选择比对报告</h3>
-                <p class="muted t13">先在「快照与手动比对」中生成或打开一份比对报告。</p>
+                <p class="muted t13">先在「选版本比对」里比一次，或从版本卡片打开结果。</p>
               </div>
             ) : !jars.length ? (
               <div class="df-empty">
@@ -760,7 +696,7 @@ function DiffApp(props: AppProps) {
                       <th>变化</th>
                       <th>组件名</th>
                       <th>版本变化</th>
-                      <th>所属工程</th>
+                      <th>所属模块</th>
                       <th>包内路径</th>
                     </tr>
                   </thead>
@@ -778,7 +714,7 @@ function DiffApp(props: AppProps) {
                           </td>
                           <td class="mono">{j.artifact || j.name || ""}</td>
                           <td class="mono">{ver}</td>
-                          <td class="mono">{j.project || ""}</td>
+                          <td class="mono">{j.modules ? j.modules.join("、") : j.project || ""}</td>
                           <td class="mono">{j.path || ""}</td>
                         </tr>
                       );
@@ -800,7 +736,7 @@ function DiffApp(props: AppProps) {
             ) : !report ? (
               <div class="df-empty">
                 <h3>尚未选择比对报告</h3>
-                <p class="muted t13">先在「快照与手动比对」中生成或打开一份比对报告。</p>
+                <p class="muted t13">先在「选版本比对」里比一次，或从版本卡片打开结果。</p>
               </div>
             ) : (
               <div class="df-sql-wrap" id="diff-sql-body">
@@ -903,85 +839,19 @@ function DiffApp(props: AppProps) {
         {/* Panel: Snapshots & Manual Compare */}
         {tab === "snapshots" && (
           <div class="df-panel" id="panel-snapshots" role="tabpanel">
-            <div class="df-compare-bar" id="diff-manual-box">
-              <div class="df-compare-grid">
-                <label class="lf">
-                  基准快照（旧）
-                  <span class="field df-select-field">
-                    <select
-                      id="sel-old-snap"
-                      value={oldSnapId}
-                      disabled={snapshots.length < 2}
-                      onChange={(e) => setOldSnapId((e.currentTarget as HTMLSelectElement).value)}
-                    >
-                      {!snapshots.length ? (
-                        <option value="">暂无可用快照（请先封版或上传旧包）</option>
-                      ) : (
-                        <>
-                          {!oldSnapId && <option value="">请选择同子版本基准快照…</option>}
-                          {groupedSnaps.map(([groupKey, list]) => (
-                            <optgroup label={groupKey} key={groupKey}>
-                              {list.map((s) => (
-                                <option value={s.id} disabled={isOldDisabled(s)} key={s.id}>
-                                  {optionLabel(s)}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                        </>
-                      )}
-                    </select>
-                  </span>
-                </label>
-
-                <label class="lf">
-                  目标快照（新）
-                  <span class="field df-select-field">
-                    <select
-                      id="sel-new-snap"
-                      value={newSnapId}
-                      disabled={!snapshots.length}
-                      onChange={(e) =>
-                        onChangeNewSnap((e.currentTarget as HTMLSelectElement).value)
-                      }
-                    >
-                      {!snapshots.length ? (
-                        <option value="">暂无可用快照（请先封版或上传旧包）</option>
-                      ) : (
-                        groupedSnaps.map(([groupKey, list]) => (
-                          <optgroup label={groupKey} key={groupKey}>
-                            {list.map((s) => (
-                              <option value={s.id} key={s.id}>
-                                {optionLabel(s)}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ))
-                      )}
-                    </select>
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  class={"btn df-compare-btn " + (authExpired ? "" : "btn-primary")}
-                  id="btn-run-compare"
-                  disabled={comparing || !oldSnapId || !newSnapId}
-                  onClick={() => void runCompare()}
-                >
-                  <Icon name="diff" />
-                  {comparing ? "比对中…" : "开始比对"}
-                </button>
-              </div>
-              {manualMsg && (
-                <p class="muted t12 df-manual-msg" id="diff-manual-msg" aria-live="polite">
-                  {manualMsg}
-                </p>
-              )}
-            </div>
+            <ComparePanel
+              snapshots={snapshots}
+              loading={snapsLoading}
+              target={props.targetParam || report?.new_snapshot.version_rel || ""}
+              csrf={props.csrf}
+              canCompare={props.canManage}
+              loginHref={loginHref()}
+              onReport={openReport}
+              onAuthExpired={authGone}
+            />
 
             <div class="df-list-head">
-              <h3>已保存快照</h3>
+              <h3>已保存的比对数据</h3>
               {spaceLine && (
                 <span class="muted t12 df-space-stat" id="diff-space-stat">
                   {spaceLine}
@@ -1167,12 +1037,14 @@ function DiffApp(props: AppProps) {
         </details>
       )}
 
+      {tab === "snapshots" && props.isAdmin && <OwnJars csrf={props.csrf} onAuthExpired={authGone} />}
+
       {tab === "snapshots" && props.isAdmin && (
         <details class="card section df-fold" id="diff-admin-box">
           <summary>
             <span class="df-fold-title">
               <Icon name="shield" />
-              <span>比对规则与快照空间上限</span>
+              <span>SQL 清单与快照空间上限</span>
               <span class="muted t12">系统管理员配置</span>
             </span>
             <Icon name="chevron" class="df-fold-chev" />
@@ -1196,19 +1068,6 @@ function DiffApp(props: AppProps) {
               版本号怎么识别，在<a href="/settings/naming">版本命名规则</a>里设置。
             </p>
             <div class="df-cfg-grid">
-              <label class="lf">
-                自研 JAR 前缀（逗号分隔）
-                <span class="field">
-                  <input
-                    type="text"
-                    id="inp-cfg-prefixes"
-                    class="mono"
-                    value={cfgPrefixes}
-                    placeholder="demo-"
-                    onInput={(e) => setCfgPrefixes((e.currentTarget as HTMLInputElement).value)}
-                  />
-                </span>
-              </label>
               <label class="lf">
                 快照空间上限
                 <span class="field">

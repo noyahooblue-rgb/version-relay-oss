@@ -279,7 +279,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Version status; for a 4-level version path also `folder`, that version folder's own JFrog status (status_key / status_text)
+          description: Version status (`diff_summary.state` is `not_compared` until someone compares the version on the site, 0.9.4); for a 4-level version path also `folder`, that version folder's own JFrog status (status_key / status_text)
         "401":
           description: Unauthorized
         "403":

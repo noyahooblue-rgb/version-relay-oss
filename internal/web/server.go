@@ -151,6 +151,9 @@ type Server struct {
 	// audit log and the diff store: on Windows a handle still open in
 	// them keeps the data directory from being removed.
 	bgWG sync.WaitGroup
+
+	compares  compareJobs
+	recapture sync.Mutex // one recaptureFormal at a time
 	// bgClosed (guarded by bgMu) refuses goBackground once Close waits.
 	bgMu     sync.Mutex
 	bgClosed bool
@@ -417,6 +420,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	// layer sealed while new comparisons were paused.
 	s.auditDiffMigration()
 	// rc5 §2.2(3) keep reason 5: the version folder is still there.
+	s.diffs.SetMaxNested(uint64(cfg.PkgView.MaxNestedMB) << 20)
 	s.diffs.SetFolderExists(func(rel string) bool {
 		_, fi, _, err := s.resolveRel(rel)
 		return err == nil && fi.IsDir()
@@ -452,6 +456,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	jm.ParallelFolders = cfg.JFrog.ParallelFolders
 	jm.Connections = cfg.JFrog.UploadConnections
 	s.jfrog = jm
+	s.diffs.SetPushTimes(jm.FirstPushes)
 	jm.SetOps(ops)
 	jm.SetHashCache(hashCache)
 	// N9-08/09/10: apply config.yaml defaults when no persisted publish_config.json overrides them.
@@ -511,6 +516,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.sweepRestores()
 	s.recoverFeatureCleanups()
 	s.resumePendingDiffs()
+	s.recaptureFormal(false)
 	go s.cleanupLoop()
 	go s.searchLoop()
 	go s.pendingLoop()
@@ -1052,8 +1058,11 @@ type browseData struct {
 	DiffEnabled      bool
 	DiffCompare      bool // rc6 B1: DiffEnabled and not a 功能版本 layer
 	LatestChains     []ChainLatestSummary
-	UnreadVersions   int // versions the naming rule does not recognise (sysadmin only)
-	SQLListEnabled   bool
+	// VersionOrder: the version folders of a 正式版本 layer, the newest
+	// first, as a JSON array for app.js.
+	VersionOrder   string
+	UnreadVersions int // versions the naming rule does not recognise (sysadmin only)
+	SQLListEnabled bool
 	// M3 seal presentation (§3.1 badge, §6): the governing version's
 	// state for this directory, plus the version-management panel
 	// when this directory IS a version directory and the user is
@@ -1252,6 +1261,19 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 	var previews map[string][]seal.PreviewFile
 	if len(segs) == 3 {
 		previews, _ = s.seals.FolderPreviews(data.DirRel)
+		if segs[2] == diffstore.LayerFormal && s.diffs != nil {
+			var names []string
+			at := map[string]int64{}
+			for _, e := range entries {
+				if e.Dir && (manifest == nil || manifest[e.Name]) {
+					names = append(names, e.Name)
+					at[e.Name] = e.Mod.UnixNano()
+				}
+			}
+			if raw, err := json.Marshal(s.formalOrder(data.DirRel, names, at)); err == nil {
+				data.VersionOrder = string(raw)
+			}
+		}
 	}
 	for _, e := range entries {
 		if e.Dir && manifest != nil && !manifest[e.Name] {
@@ -1296,16 +1318,8 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 				}
 				if data.DiffEnabled && s.diffs != nil {
 					if cs, ok := s.diffs.GetCardSummary(childRel); ok {
-						if !data.SQLListEnabled {
-							if cs.State == "ready" && cs.ReportID != "" {
-								cs.SummaryText = diffstore.CardLine(cs.BaselineLabel, cs.AddedCount, cs.ModifiedCount, cs.DeletedCount, 0, false)
-							}
-							if cs.SameBatchReportID != "" {
-								cs.SameBatchSummary = diffstore.CardLine(cs.SameBatchLabel, cs.SameBatchAdded, cs.SameBatchModified, cs.SameBatchDeleted, 0, false)
-							}
-							cs.SQLChangeCount = 0
-							cs.SameBatchSQL = 0
-						}
+						s.diffs.CardNotes(map[string]*diffstore.CardSummary{childRel: cs})
+						cs = s.cardForCaller(r, cs)
 						if !diffstore.IsFeatureVersionRel(childRel) { // rc6 B1: no 功能版本 conclusions
 							row.Diff = cs
 						}

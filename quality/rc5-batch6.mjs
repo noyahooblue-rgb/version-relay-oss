@@ -28,17 +28,30 @@ const csrf = await page.evaluate(() => (window.__VR__ && window.__VR__.csrf) || 
 const st = await page.evaluate(async ({ tok, path }) => (await fetch("/api/seal", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": tok }, body: JSON.stringify({ path }) })).status, { tok: csrf, path: layer });
 check(st < 400, "seal DEMO-BATCH6 (" + st + ")");
 
-let card = null;
-for (let i = 0; i < 40 && !card; i++) {
-  await page.waitForTimeout(400);
-  const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
-  const c = r && r.cards && r.cards["DEMO-G-APP_V01.1Y_B46.02"];
-  if (c && c.state === "ready" && c.same_batch_report_id) card = c;
+// 0.9.4: sealing only stores what is needed; a person starts the comparison.
+async function compareSuggested(rel) {
+  let snap = null;
+  for (let i = 0; i < 40 && !snap; i++) {
+    await page.waitForTimeout(400);
+    const all = await page.request.get(base + "/api/diff/snapshots").then(x => x.json()).catch(() => ({}));
+    snap = (all.snapshots || []).find(s => s.version_rel === rel);
+  }
+  if (!snap) return null;
+  await page.evaluate(({ tok, id }) => fetch("/api/diff/compare", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": tok }, body: JSON.stringify({ items: [{ new_id: id, pick: "suggested" }] }) }), { tok: csrf, id: snap.id });
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(400);
+    const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
+    const c = r && r.cards && r.cards[rel.split("/").pop()];
+    if (c && c.state === "ready" && c.report_id) return c;
+  }
+  return null;
 }
-check(!!card && card.same_batch_modified === 1, "B46.02 card: 1 modified file, got " + (card && card.same_batch_modified));
+const card = await compareSuggested(layer + "/DEMO-G-APP_V01.1Y_B46.02");
+check(!!card && card.modified_count === 1, "B46.02 card: 1 modified file, got " + (card && card.modified_count));
 
 if (card) {
-  await page.goto(base + "/diff/" + card.same_batch_report_id, { waitUntil: "networkidle" });
+  await page.goto(base + "/diff/" + card.report_id, { waitUntil: "networkidle" });
+  await page.getByRole("tab", { name: /文件差异/ }).click();
   const txt = await page.textContent("#diff-files-body");
   check(/@@ -3997,7 \+3997,7 @@/.test(txt), "hunk header around line 4000");
   check(txt.includes('value="changed"') && txt.includes('value="v4000"'), "both sides of line 4000 shown");

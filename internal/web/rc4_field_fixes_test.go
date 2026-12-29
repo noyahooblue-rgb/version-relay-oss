@@ -54,7 +54,7 @@ func TestRC4_GlobalSearchFindsVersionFileAndClass(t *testing.T) {
 	_ = f.Close()
 
 	// Capture snapshot (simulates post-seal snapshot) so class names are indexed.
-	srv.captureAndDiffVersionFolder(verRel, verAbs)
+	srv.captureVersionFolder(verRel, verAbs, "")
 
 	for _, tc := range []struct {
 		name string

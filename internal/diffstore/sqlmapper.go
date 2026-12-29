@@ -209,10 +209,10 @@ func (c Config) sqlInScope(fullPath string) bool {
 		}
 	}
 	inner := segs[len(segs)-1]
-	if strings.HasPrefix(inner, "BOOT-INF/classes/") || strings.HasPrefix(inner, "WEB-INF/classes/") {
+	if inClassesDir(inner) {
 		return true
 	}
-	return c.IsOwnJar(segs[len(segs)-2])
+	return c.IsOwnJar(segs[len(segs)-2]) || c.isDeployJar(strings.Join(segs[:len(segs)-1], "!/"))
 }
 
 func (c Config) sqlExcluded(name string) bool {

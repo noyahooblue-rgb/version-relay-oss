@@ -40,16 +40,20 @@ func b6bPair(t *testing.T, s *Store) string {
 	mk := func(v string) string {
 		d := t.TempDir()
 		body := strings.Repeat("  <entry key=\"demo.k\" value=\"v\"/>\n", 200) + "<!-- " + v + " -->\n"
-		if err := os.WriteFile(filepath.Join(d, "demo-config.xml"), []byte(body), 0o644); err != nil {
+		d2 := filepath.Join(d, "demo-a", "BOOT-INF", "classes")
+		if err := os.MkdirAll(d2, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d2, "demo-config.xml"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
-	o, err := s.CaptureFolder("DEMO-PROJ/DEMO-B46/功能版本/DEMO-G-APP_V01.1Y_B46.01", mk("one"), "seal")
+	o, err := s.CaptureFolder("DEMO-PROJ/DEMO-B46/正式版本/DEMO-G-APP_V01.1Y_B46.01", mk("one"), "seal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := s.CaptureFolder("DEMO-PROJ/DEMO-B46/功能版本/DEMO-G-APP_V01.1Y_B46.02", mk("two"), "seal")
+	n, err := s.CaptureFolder("DEMO-PROJ/DEMO-B46/正式版本/DEMO-G-APP_V01.1Y_B46.02", mk("two"), "seal")
 	if err != nil {
 		t.Fatal(err)
 	}

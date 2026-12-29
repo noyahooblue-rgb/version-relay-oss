@@ -1,15 +1,17 @@
 package diffstore
 
 // rc6 batch 1 (design "比对规则：只比正式版"): only 正式版本 are compared.
-// A 正式版本 gets two conclusions — against the previous 正式版本 of the
-// same batch (same sub-version) and against the latest 正式版本 of an
-// earlier batch. 功能版本 are neither captured nor compared, and can
-// never carry the 已上生产 mark.
+// 功能版本 are neither captured nor compared, and can never carry the
+// 已上生产 mark. Since 0.9.4 a person starts every comparison (plan.go,
+// compare.go); this file also holds the card that shows the result.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Layer type folder names (the third path segment of a version rel).
@@ -41,47 +43,6 @@ func IsFeatureLayerRel(layerRel string) bool {
 	return layerRel[i+1:] == LayerFeature
 }
 
-// sealedBefore orders snapshots by effective seal time, then Seq.
-func sealedBefore(a, b SnapshotMeta) bool {
-	ea, eb := effectiveSealedAt(a), effectiveSealedAt(b)
-	if ea != eb {
-		return ea < eb
-	}
-	return a.Seq < b.Seq
-}
-
-// FindPrevFormalInBatch returns the same-batch baseline of a 正式版本:
-// the latest live 正式版本 of the same project, batch and sub-version
-// sealed before snap. The batch's first 正式版本 has none.
-func (s *Store) FindPrevFormalInBatch(snap SnapshotMeta) (SnapshotMeta, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.findPrevFormalInBatchLocked(snap)
-}
-
-func (s *Store) findPrevFormalInBatchLocked(snap SnapshotMeta) (SnapshotMeta, bool) {
-	if snap.Unrecognized || snap.LayerType != LayerFormal || snap.Batch == "" {
-		return SnapshotMeta{}, false
-	}
-	var best SnapshotMeta
-	found := false
-	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) || m.Unrecognized {
-			continue
-		}
-		if m.LayerType != LayerFormal || m.Batch != snap.Batch || !sameSubVersion(m, snap) {
-			continue
-		}
-		if !sealedBefore(m, snap) {
-			continue
-		}
-		if !found || sealedBefore(best, m) {
-			best, found = m, true
-		}
-	}
-	return best, found
-}
-
 // MetaByID returns the metadata of one snapshot.
 func (s *Store) MetaByID(id string) (SnapshotMeta, bool) {
 	s.mu.RLock()
@@ -94,19 +55,12 @@ func (s *Store) MetaByID(id string) (SnapshotMeta, bool) {
 	return SnapshotMeta{}, false
 }
 
-// ChainBaseline returns the manual baseline saved for a chain ("" if none).
-func (s *Store) ChainBaseline(chainKey string) string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.state.ChainBaselines[chainKey]
-}
-
 // CheckManualPair enforces the rc6 manual-comparison rule: two 正式版本
 // of the same sub-version. Baseline uploads (source baseline_upload)
 // keep their own layer type and follow the same rule. Unrecognised
-// version names (no sub-version parsed) stay allowed on purpose: the
-// automatic lines skip them, so a person picking both sides by hand
-// is the only way to compare them.
+// version names (no sub-version parsed) stay allowed on purpose: nothing
+// is suggested for them, so a person picking both sides by hand is the
+// only way to compare them.
 func (s *Store) CheckManualPair(oldID, newID string) error {
 	a, ok1 := s.MetaByID(oldID)
 	b, ok2 := s.MetaByID(newID)
@@ -137,75 +91,177 @@ func CardLine(label string, added, modified, deleted, sqlChanges int, withSQL bo
 	return fmt.Sprintf("%s：新增 %d、修改 %d、删除 %d 个文件；SQL 变化 %d 条", label, added, modified, deleted, sqlChanges)
 }
 
-// crossLabel names the cross-batch line for snap against prev.
-func crossLabel(snap, prev SnapshotMeta) string {
-	switch {
-	case prev.VersionRel == snap.VersionRel:
-		return "比上一次上传的同名版本"
-	case prev.Batch != snap.Batch:
-		return "比上批次 " + prev.Batch
-	default:
-		return "比手动基线 " + prev.VersionName
+// NewCard is the card of a version nobody compared yet.
+func NewCard(m SnapshotMeta) *CardSummary {
+	return &CardSummary{
+		VersionRel: m.VersionRel, VersionName: m.VersionName, SnapshotID: m.ID,
+		Unrecognized: m.Unrecognized, State: CardNotCompared,
 	}
 }
 
-// BuildCard runs both rc6 comparisons for a 正式版本 snapshot and
-// returns its card. A 功能版本 (or an unrecognised name) gets nil:
-// it has no card. Errors land on the card, never returned.
-func (s *Store) BuildCard(snap SnapshotMeta) *CardSummary {
-	if snap.LayerType != LayerFormal {
+// ref is the result a card shows, for its history.
+func (c *CardSummary) ref() (ReportRef, bool) {
+	if c.ReportID == "" {
+		return ReportRef{}, false
+	}
+	at := c.ComparedAt
+	if at == 0 {
+		at = c.UpdatedAt
+	}
+	return ReportRef{ReportID: c.ReportID, Label: c.BaselineLabel, By: c.ComparedBy, At: at, OldRules: c.Rules < cardRules}, true
+}
+
+// remember moves the shown result of a card, and the second one that cards
+// had before 0.9.4, into the history of the next.
+func (c *CardSummary) remember(old *CardSummary) {
+	if old == nil {
+		return
+	}
+	if r, ok := old.ref(); ok {
+		c.History = append(c.History, r)
+	}
+	if old.SameBatchReportID != "" {
+		c.History = append(c.History, ReportRef{ReportID: old.SameBatchReportID, Label: old.SameBatchLabel, At: old.UpdatedAt, OldRules: true})
+	}
+	c.History = append(c.History, old.History...)
+	if len(c.History) > maxHistory {
+		c.History = c.History[:maxHistory]
+	}
+}
+
+// WithoutSQL is the card for someone who may not see the SQL list.
+func (c CardSummary) WithoutSQL() *CardSummary {
+	if c.State == CardReady {
+		c.SummaryText = resultLine(c.BaselineLabel, c.AddedCount, c.ModifiedCount, c.DeletedCount, 0, c.Reverted, c.Warnings-c.SQLWarnings, false)
+		if c.SameBatchReportID != "" {
+			c.SameBatchSummary = CardLine(c.SameBatchLabel, c.SameBatchAdded, c.SameBatchModified, c.SameBatchDeleted, 0, false)
+		}
+	}
+	c.SQLChangeCount, c.SameBatchSQL, c.SQLWarnings = 0, 0, 0
+	return &c
+}
+
+// changeCard stores a changed copy of the card of rel.
+func (s *Store) changeCard(rel string, f func(c *CardSummary)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.degraded {
+		return ErrDiffPaused
+	}
+	c := CardSummary{VersionRel: rel}
+	if old := s.state.Cards[rel]; old != nil {
+		c = *old
+	}
+	f(&c)
+	c.UpdatedAt = time.Now().Unix()
+	s.state.Cards[rel] = &c
+	return s.saveStateLocked()
+}
+
+// BeginCapture shows that a snapshot of the version is being taken.
+func (s *Store) BeginCapture(rel string) error {
+	return s.changeCard(rel, func(c *CardSummary) {
+		_, _, _, c.VersionName = ParseLayerFromVersionRel(rel)
+		if c.SnapshotID != "" {
+			c.OldSnapshotID, c.SnapshotID = c.SnapshotID, ""
+		}
+		c.State, c.Error = CardPending, ""
+	})
+}
+
+// FailCapture shows that no snapshot could be taken.
+func (s *Store) FailCapture(rel, cause string) error {
+	return s.changeCard(rel, func(c *CardSummary) {
+		_, _, _, c.VersionName = ParseLayerFromVersionRel(rel)
+		c.State, c.Error = CardFailed, cause
+	})
+}
+
+// Captured brings the card up to date after a snapshot was taken. A result
+// stays when the content is the same and only the rules changed.
+func (s *Store) Captured(m SnapshotMeta) error {
+	if m.LayerType != LayerFormal {
 		return nil
 	}
-	cs := &CardSummary{
-		VersionRel:   snap.VersionRel,
-		VersionName:  snap.VersionName,
-		SnapshotID:   snap.ID,
-		Unrecognized: snap.Unrecognized,
-		State:        "no_baseline",
+	metas := s.metas()
+	return s.changeCard(m.VersionRel, func(c *CardSummary) {
+		id := cmp.Or(c.OldSnapshotID, c.SnapshotID)
+		i := slices.IndexFunc(metas, func(o SnapshotMeta) bool { return o.ID == id })
+		if c.ReportID != "" && i >= 0 && metas[i].ContentDigest != "" && metas[i].ContentDigest == m.ContentDigest {
+			c.RulesChanged = c.RulesChanged || metas[i].SQLConfigHash != m.SQLConfigHash
+			c.State, c.SnapshotID, c.OldSnapshotID, c.Error = CardReady, m.ID, "", ""
+			return
+		}
+		old := *c
+		*c = *NewCard(m)
+		c.remember(&old)
+	})
+}
+
+// MarkRulesChanged notes on every result that our own jars were chosen
+// anew since.
+func (s *Store) MarkRulesChanged() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.degraded {
+		return ErrDiffPaused
 	}
-	if prev, ok := s.FindPreviousInChain(snap); ok {
-		rep, err := s.Compare(prev.ID, snap.ID, "chain")
-		if err != nil {
-			cs.State = "failed"
-			cs.Error = err.Error()
-		} else {
-			cs.State = "ready"
-			cs.ReportID = rep.ID
-			cs.BaselineID = prev.ID
-			cs.BaselineName = prev.VersionName
-			cs.BaselineLabel = crossLabel(snap, prev)
-			cs.AddedCount = len(rep.Added)
-			cs.ModifiedCount = len(rep.Modified)
-			cs.DeletedCount = len(rep.Deleted)
-			cs.SQLChangeCount = len(rep.SQLChanges)
-			cs.SummaryText = CardLine(cs.BaselineLabel, cs.AddedCount, cs.ModifiedCount, cs.DeletedCount, cs.SQLChangeCount, true)
+	for rel, c := range s.state.Cards {
+		if c != nil && c.ReportID != "" && c.Rules >= cardRules {
+			n := *c
+			n.RulesChanged = true
+			s.state.Cards[rel] = &n
 		}
 	}
-	if sb, ok := s.FindPrevFormalInBatch(snap); ok {
-		cs.SameBatchBaselineID = sb.ID
-		cs.SameBatchBaselineName = sb.VersionName
-		cs.SameBatchLabel = "比本批次上一次（" + sb.VersionName + "）"
-		rep, err := s.Compare(sb.ID, snap.ID, "same_batch")
-		if err != nil {
-			cs.SameBatchError = err.Error()
-			if cs.State == "no_baseline" {
-				// The only line failed: show the failure, not "无基线".
-				cs.State = "failed"
-				cs.Error = "比本批次上一次：" + err.Error()
-			}
-		} else {
-			cs.SameBatchReportID = rep.ID
-			cs.SameBatchAdded = len(rep.Added)
-			cs.SameBatchModified = len(rep.Modified)
-			cs.SameBatchDeleted = len(rep.Deleted)
-			cs.SameBatchSQL = len(rep.SQLChanges)
-			cs.SameBatchSummary = CardLine(cs.SameBatchLabel, cs.SameBatchAdded, cs.SameBatchModified, cs.SameBatchDeleted, cs.SameBatchSQL, true)
-			if cs.State == "no_baseline" {
-				cs.State = "ready" // the same-batch line alone is a result
-			}
+	return s.saveStateLocked()
+}
+
+// BeginCompare marks a comparison as running on the card, so that a stop of
+// the service shows.
+func (s *Store) BeginCompare(m SnapshotMeta, by string) error {
+	return s.changeCard(m.VersionRel, func(c *CardSummary) {
+		if c.State == "" || c.State == CardFailed || c.State == CardPending {
+			old := *c
+			*c = *NewCard(m)
+			c.remember(&old)
+		}
+		c.Job, c.JobBy, c.JobError = JobRunning, by, ""
+	})
+}
+
+// EndCompare puts the result, or what went wrong, on the card.
+func (s *Store) EndCompare(m SnapshotMeta, rep *Report, cause string) error {
+	var suggested map[string]string
+	if rep != nil {
+		if p, err := s.Plan(rep.NewSnapshot.ID); err == nil {
+			suggested = p.lastBases()
 		}
 	}
-	return cs
+	metas := s.metas()
+	return s.changeCard(m.VersionRel, func(c *CardSummary) {
+		if rep == nil {
+			c.Job, c.JobError = JobFailed, cause
+			return
+		}
+		if i := slices.IndexFunc(metas, func(o SnapshotMeta) bool { return o.VersionRel == m.VersionRel && !o.Superseded }); i >= 0 &&
+			metas[i].ID != m.ID && metas[i].ContentDigest != m.ContentDigest {
+			// Sealed again with other content while this ran.
+			c.Job = ""
+			c.History = append([]ReportRef{{ReportID: rep.ID, Label: rep.Label, By: rep.By, At: rep.CreatedAt}}, c.History...)
+			return
+		}
+		old := *c
+		*c = *NewCard(rep.NewSnapshot)
+		c.remember(&old)
+		c.State, c.Rules = CardReady, cardRules
+		c.ReportID, c.ComparedBy, c.ComparedAt = rep.ID, rep.By, rep.CreatedAt
+		c.BaselineID, c.BaselineName, c.BaselineLabel = rep.OldSnapshot.ID, rep.OldSnapshot.VersionName, rep.Label
+		c.AddedCount, c.ModifiedCount, c.DeletedCount = len(rep.Added), len(rep.Modified), len(rep.Deleted)
+		c.SQLChangeCount, c.Reverted = len(rep.SQLChanges), len(rep.Reverted)
+		c.Warnings = rep.warnings(true)
+		c.SQLWarnings = c.Warnings - rep.warnings(false)
+		c.SummaryText, c.Suggested = rep.SummaryText, suggested
+	})
 }
 
 // FeatureMigration is the rc6 start-up cleanup of 功能版本 leftovers,
@@ -216,8 +272,7 @@ type FeatureMigration struct {
 }
 
 // migrateFeatureLocked removes 已上生产 marks and cards of 功能版本 and
-// drops manual chain baselines that point at one. Snapshot and report
-// files are untouched: retention recycles them (7-day grace).
+// nothing else: snapshot and report files are left to retention.
 func (s *Store) migrateFeatureLocked() bool {
 	changed := false
 	for i := range s.state.Snapshots {
@@ -225,21 +280,6 @@ func (s *Store) migrateFeatureLocked() bool {
 		if m.LayerType == LayerFeature && m.Production {
 			s.featureMig.ProductionCleared = append(s.featureMig.ProductionCleared, *m)
 			m.Production, m.ProductionBy, m.ProductionAt = false, "", 0
-			changed = true
-		}
-	}
-	feature := map[string]bool{}
-	for _, m := range s.state.Snapshots {
-		if m.LayerType == LayerFeature {
-			feature[m.ID] = true
-		}
-	}
-	for k, id := range s.state.ChainBaselines {
-		if feature[id] {
-			delete(s.state.ChainBaselines, k)
-			s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
-				OldKey: k, BaselineID: id, Reason: "功能版本不再比对，手动基线作废",
-			})
 			changed = true
 		}
 	}

@@ -31,17 +31,29 @@ const csrf = await page.evaluate(() => (window.__VR__ && window.__VR__.csrf) || 
 const st = await page.evaluate(async ({ tok, path }) => (await fetch("/api/seal", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": tok }, body: JSON.stringify({ path }) })).status, { tok: csrf, path: layer });
 check(st < 400, "seal DEMO-BATCH4 (" + st + ")");
 
-let card = null;
-for (let i = 0; i < 40 && !card; i++) {
-  await page.waitForTimeout(400);
-  const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
-  const c = r && r.cards && r.cards["DEMO-G-APP_V01.1Y_B44.02"];
-  if (c && c.state === "ready" && c.same_batch_report_id) card = c;
+// 0.9.4: sealing only stores what is needed; a person starts the comparison.
+async function compareSuggested(rel) {
+  let snap = null;
+  for (let i = 0; i < 40 && !snap; i++) {
+    await page.waitForTimeout(400);
+    const all = await page.request.get(base + "/api/diff/snapshots").then(x => x.json()).catch(() => ({}));
+    snap = (all.snapshots || []).find(s => s.version_rel === rel);
+  }
+  if (!snap) return null;
+  await page.evaluate(({ tok, id }) => fetch("/api/diff/compare", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": tok }, body: JSON.stringify({ items: [{ new_id: id, pick: "suggested" }] }) }), { tok: csrf, id: snap.id });
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(400);
+    const r = await page.request.get(base + "/api/diff/cards?layer=" + encodeURIComponent(layer)).then(x => x.json()).catch(() => null);
+    const c = r && r.cards && r.cards[rel.split("/").pop()];
+    if (c && c.state === "ready" && c.report_id) return c;
+  }
+  return null;
 }
-check(!!card && card.same_batch_sql === 2, "B44.02 card: 2 SQL changes (q1 via the fragment, q2 via <if test>), got " + (card && card.same_batch_sql));
+const card = await compareSuggested(layer + "/DEMO-G-APP_V01.1Y_B44.02");
+check(!!card && card.sql_change_count === 2, "B44.02 card: 2 SQL changes (q1 via the fragment, q2 via <if test>), got " + (card && card.sql_change_count));
 
 if (card) {
-  await page.goto(base + "/diff/" + card.same_batch_report_id, { waitUntil: "networkidle" });
+  await page.goto(base + "/diff/" + card.report_id, { waitUntil: "networkidle" });
   await page.click("#tab-btn-sql");
   await page.waitForTimeout(300);
   const txt = await page.textContent("#diff-sql-body");

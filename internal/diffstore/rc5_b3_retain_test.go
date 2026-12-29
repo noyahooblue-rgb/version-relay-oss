@@ -28,7 +28,7 @@ func b3RetainStore(t *testing.T) (*Store, *b3Clock) {
 
 func b3Cap(t *testing.T, s *Store, rel, body string) SnapshotMeta {
 	t.Helper()
-	snap, err := s.CaptureFolder(rel, b3Dir(t, map[string]string{"a.txt": body, "demo.xml": "<x>" + body + "</x>"}), "seal")
+	snap, err := s.CaptureFolder(rel, b3Dir(t, map[string]string{"demo-a/BOOT-INF/classes/a.txt": body, "demo.xml": "<x>" + body + "</x>"}), "seal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,16 +71,13 @@ func TestRC5B3RetentionReasons(t *testing.T) {
 	if _, err := s.SetProduction(prod.ID, true, "demo-admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetChainBaseline(manual.ChainKey, manual.ID); err != nil {
-		t.Fatal(err)
-	}
 	_ = s.SetCardSummary(&CardSummary{VersionRel: "DEMO-PROJ/DEMO-B45/正式版本/DEMO-G-APP_V01.1M_B45", State: "pending", BaselineID: pend.ID})
 	s.RunRetention()
 
 	want := map[string]string{
-		f42.ID: "recyclable", f43.ID: "keep", f44a.ID: "recyclable", f44b.ID: "keep",
+		f42.ID: "recyclable", f43.ID: "keep", f44a.ID: "keep", f44b.ID: "keep",
 		// rc6 B1: 功能版本 are never a baseline, so both recycle.
-		g1.ID: "recyclable", g2.ID: "recyclable", prod.ID: "keep", manual.ID: "keep", pend.ID: "keep",
+		g1.ID: "recyclable", g2.ID: "recyclable", prod.ID: "keep", manual.ID: "recyclable", pend.ID: "keep",
 	}
 	for id, st := range want {
 		m := metaByID(s, id)
@@ -114,6 +111,7 @@ func TestRC5B3GraceRecycle(t *testing.T) {
 	s, clk := b3RetainStore(t)
 	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
 	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.03", "g3") // the last two releases of a module stay
 	rep, err := s.Compare(g1.ID, g2.ID, "chain")
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +156,7 @@ func TestRC5B3SpaceCapKeepsNeeded(t *testing.T) {
 	s, _ := b3RetainStore(t)
 	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
 	g2 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.03", "g3") // the last two releases of a module stay
 	s.mu.Lock()
 	s.cfg.MaxSpaceBytes = 1
 	s.mu.Unlock()
@@ -168,8 +167,8 @@ func TestRC5B3SpaceCapKeepsNeeded(t *testing.T) {
 	if _, err := os.Stat(s.snapshotPath(g2.ID)); err != nil {
 		t.Error("needed baseline removed by the space cap")
 	}
-	if sp := s.SpaceSummary(); !sp.RetentionAlert || sp.KeepCount != 1 {
-		t.Errorf("space summary %+v, want alert and 1 kept", sp)
+	if sp := s.SpaceSummary(); !sp.RetentionAlert || sp.KeepCount != 2 {
+		t.Errorf("space summary %+v, want alert and 2 kept", sp)
 	}
 }
 
@@ -284,6 +283,7 @@ func TestRC5B3LeftoverFilesAfterKill(t *testing.T) {
 	s, clk := b3RetainStore(t)
 	g1 := b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", "g1")
 	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "g2")
+	b3Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.03", "g3") // the last two releases of a module stay
 	raw, err := os.ReadFile(s.snapshotPath(g1.ID))
 	if err != nil {
 		t.Fatal(err)

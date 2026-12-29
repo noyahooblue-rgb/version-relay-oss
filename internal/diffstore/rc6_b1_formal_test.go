@@ -1,13 +1,11 @@
 package diffstore
 
 // rc6 batch 1 (design "比对规则：只比正式版", "功能版也能标已上生产"):
-// a 正式版本 gets a same-batch and a cross-batch conclusion; 功能版本
-// are not compared and never carry 已上生产; start-up cleans up.
+// 功能版本 are not compared and never carry 已上生产; start-up cleans up.
 
 import (
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -20,62 +18,6 @@ func rc6Cap(t *testing.T, s *Store, rel, body string) SnapshotMeta {
 	}
 	time.Sleep(2 * time.Millisecond) // distinct sealed_at
 	return snap.Meta
-}
-
-// Two conclusions: B44 #2 vs B44 #1 (same batch) and vs B43 (latest
-// formal of an earlier batch); B44 #1 only has the cross-batch line;
-// another sub-version is never a baseline.
-func TestRC6B1FormalTwoConclusions(t *testing.T) {
-	s := b3Store(t)
-	b42 := rc6Cap(t, s, "DEMO-PROJ/DEMO-B42/正式版本/DEMO-G-APP_V01.1Y_B42", "42")
-	b43 := rc6Cap(t, s, "DEMO-PROJ/DEMO-B43/正式版本/DEMO-G-APP_V01.1Y_B43", "43")
-	rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1O_B44", "o44")
-	rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.03", "feat")
-	first := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44", "44a")
-	second := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "44b")
-	_ = b42
-
-	if _, ok := s.FindPrevFormalInBatch(first); ok {
-		t.Fatal("the batch's first 正式版本 must have no same-batch line")
-	}
-	if p, ok := s.FindPrevFormalInBatch(second); !ok || p.ID != first.ID {
-		t.Fatalf("same-batch baseline of #2 = %s, want #1", p.VersionName)
-	}
-	for _, m := range []SnapshotMeta{first, second} {
-		if p, ok := s.FindPreviousInChain(m); !ok || p.ID != b43.ID {
-			t.Fatalf("cross-batch baseline of %s = %s, want B43", m.VersionName, p.VersionName)
-		}
-	}
-
-	cs := s.BuildCard(second)
-	if cs == nil || cs.State != "ready" || cs.BaselineID != b43.ID || cs.SameBatchBaselineID != first.ID ||
-		cs.ReportID == "" || cs.SameBatchReportID == "" {
-		t.Fatalf("card of #2 = %+v", cs)
-	}
-	if !strings.HasPrefix(cs.SummaryText, "比上批次 DEMO-B43：") {
-		t.Errorf("cross-batch line %q", cs.SummaryText)
-	}
-	if !strings.HasPrefix(cs.SameBatchSummary, "比本批次上一次（DEMO-G-APP_V01.1Y_B44）：") || cs.SameBatchModified != 1 {
-		t.Errorf("same-batch line %q (modified %d)", cs.SameBatchSummary, cs.SameBatchModified)
-	}
-	c1 := s.BuildCard(first)
-	if c1 == nil || c1.SameBatchBaselineID != "" || c1.SameBatchSummary != "" || c1.BaselineID != b43.ID {
-		t.Fatalf("card of #1 = %+v", c1)
-	}
-}
-
-// Only the same-batch line exists (no earlier batch): still a result.
-func TestRC6B1SameBatchOnlyIsReady(t *testing.T) {
-	s := b3Store(t)
-	a := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44", "a")
-	b := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "b")
-	cs := s.BuildCard(b)
-	if cs == nil || cs.State != "ready" || cs.ReportID != "" || cs.SameBatchBaselineID != a.ID {
-		t.Fatalf("card = %+v", cs)
-	}
-	if cs := s.BuildCard(a); cs == nil || cs.State != "no_baseline" {
-		t.Fatalf("first formal, no earlier batch: %+v", cs)
-	}
 }
 
 // 已上生产: refused on a 功能版本, cancelling always allowed.
@@ -113,14 +55,11 @@ func TestRC6B1ManualPairRule(t *testing.T) {
 	if err := s.CheckManualPair(f.ID, y2.ID); !errors.Is(err, ErrFeatureNoDiff) {
 		t.Fatalf("feature vs formal: %v", err)
 	}
-	if err := s.SetChainBaseline(f.ChainKey, f.ID); !errors.Is(err, ErrFeatureNoDiff) {
-		t.Fatalf("feature as manual baseline: %v", err)
-	}
 }
 
 // Start-up cleanup: 已上生产 removed from 功能版本 (reported once for
 // the audit), their cards hidden, manual baselines to them dropped; a
-// 正式版本 card without its same-batch line is recomputed.
+// 正式版本 card without a result says that nobody compared it.
 func TestRC6B1StartupMigration(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "diff")
 	s, err := Open(dir, nil)
@@ -128,7 +67,6 @@ func TestRC6B1StartupMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	f1 := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", "f1")
-	a := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44", "a")
 	b := rc6Cap(t, s, "DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", "b")
 	// An rc5 store: a wrong mark, a feature card, a manual baseline
 	// to a feature, and a formal card with the old single line.
@@ -175,7 +113,7 @@ func TestRC6B1StartupMigration(t *testing.T) {
 		t.Fatal("feature card still listed")
 	}
 	cs, ok := s2.GetCardSummary(b.VersionRel)
-	if !ok || cs.State != "ready" || cs.SameBatchBaselineID != a.ID || cs.SameBatchReportID == "" {
+	if !ok || cs.State != CardNotCompared {
 		t.Fatalf("formal card after reconcile = %+v", cs)
 	}
 }

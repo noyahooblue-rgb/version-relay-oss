@@ -11,6 +11,8 @@
 }
 .br-chain-num { font-size: var(--fs-22); font-weight: var(--fw-semibold); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .br-chain-label { font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
+.br-chain-recent { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 4px; font-size: var(--fs-13); color: var(--text-2); }
+.br-chain-recent a { color: var(--ink-primary); overflow-wrap: anywhere; }
 .br-chain-ver { color: var(--text-1); overflow-wrap: anywhere; }
 .br-chain-ver:hover { color: var(--ink-primary); }
 .br-chain-files { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-13); }

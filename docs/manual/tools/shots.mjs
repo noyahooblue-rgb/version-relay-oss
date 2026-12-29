@@ -151,10 +151,17 @@ await run("delete", async () => {
   await a.getByRole("button", { name: /^删除版本文件夹/ }).first().click(); await shot(a, "delete-version", { wait: 1200, marks: [dlg(a).getByRole("textbox").first(), dlg(a).getByRole("button", { name: /删除本版本/ }).last()] });
 });
 await run("diff", async () => {
-  await u.goto(base + "/diff"); await shot(u, "diff-home", { wait: 1200, marks: [btn(u, "开始比对")] });
-  await u.goto(url(FORMAL)); await u.waitForTimeout(1500);
-  await u.locator("main a[href^='/diff/']").first().click(); await u.waitForTimeout(1500); await shot(u, "diff-report", { marks: [u.getByText(/^新增 \d/).first(), u.getByRole("tablist").first()] });
+  await u.goto(base + "/diff?target=" + encodeURIComponent(FORMAL + "/DEMO-G-IFS_V01.1Y_B53"));
+  await u.locator(".df-plan-table").waitFor();
+  await shot(u, "diff-home", { wait: 800, full: true, clip: { x: 0, y: 0, width: 1360, height: 1080 }, marks: [u.locator("#sel-new-snap").locator("xpath=.."), u.locator('[data-pick="all"]').locator("xpath=.."), btn(u, "开始比对")] });
+  await btn(u, "开始比对").click(); await u.waitForURL(x => x.pathname.startsWith("/diff/"), { timeout: 30000 });
+  await u.locator("#diff-overview-body").waitFor(); await shot(u, "diff-report", { marks: [u.getByText(/^新增 \d/).first(), u.getByRole("tablist").first()] });
   await u.getByRole("tab", { name: /SQL|变更清单/ }).first().click(); await shot(u, "diff-sql", { wait: 1200 });
+});
+await run("own-jars", async () => {
+  await a.goto(base + "/diff"); await a.locator("#diff-own-box > summary").click(); await a.locator("#diff-own-box textarea").waitFor(); await a.waitForTimeout(600);
+  await a.locator("#diff-own-box").scrollIntoViewIfNeeded();
+  await shot(a, "admin-own-jars", { marks: [a.locator("#diff-own-box input[type=checkbox]").first().locator("xpath=../.."), a.locator("#diff-own-box textarea"), btn(a, "保存名单")] });
 });
 await run("share", async () => {
   await u.goto(base + "/share");
@@ -202,7 +209,7 @@ await run("anon-search", async () => {
 await run("anon-layer", async () => { await g.goto(url(FORMAL)); await shot(g, "anon-layer", { marks: [g.locator("main").getByText("已封版", { exact: true }).first(), g.locator("main").getByRole("link", { name: "打包下载" }).first(), g.locator("article").getByRole("link", { name: /打包下载/ }).first()] }); });
 await run("anon-version", async () => { await g.goto(url(FORMAL + "/DEMO-G-IFS_V01.1Y_B53")); await shot(g, "anon-version", { marks: [g.getByRole("link", { name: /^下载/ }).first(), g.getByRole("button", { name: /复制.*链接/ }).first()] }); });
 await run("anon-pkg", async () => {
-  await g.goto(url(FORMAL + "/DEMO-G-IFS_V01.1Y_B53/lib")); 
+  await g.goto(url(FORMAL + "/DEMO-G-IFS_V01.1Y_B53/app")); 
   await g.locator("main").getByRole("button", { name: /包内|浏览/ }).first().click(); await shot(g, "anon-pkg", { wait: 1500, marks: [g.getByText("mapper").first(), g.getByPlaceholder(/搜索文件名|类名（/).last()] });
 });
 

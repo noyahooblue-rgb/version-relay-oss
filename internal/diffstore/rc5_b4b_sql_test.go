@@ -62,13 +62,13 @@ func makeLegacy(t *testing.T, s *Store, id string) {
 // its stored mapper blobs; only what has no blob is reported missing.
 func TestRC5B4bLegacyBaselineReextracted(t *testing.T) {
 	s := b3Store(t)
-	o, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01",
+	o, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01",
 		b4bDir(t, map[string]string{"A.xml": b4bMapper(1, "SELECT a FROM demo_t"), "B.xml": b4bMapper(2, "SELECT b FROM demo_t")}), "seal")
 	if err != nil {
 		t.Fatal(err)
 	}
 	makeLegacy(t, s, o.Meta.ID)
-	n, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02",
+	n, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02",
 		b4bDir(t, map[string]string{"A.xml": b4bMapper(1, "SELECT a2 FROM demo_t"), "B.xml": b4bMapper(2, "SELECT b FROM demo_t")}), "seal")
 	if err != nil {
 		t.Fatal(err)
@@ -83,9 +83,9 @@ func TestRC5B4bLegacyBaselineReextracted(t *testing.T) {
 
 	// A mapper over the 2 MB blob cap has nothing to re-extract from.
 	big := b4bMapper(3, "SELECT c FROM demo_t") + "<!--" + strings.Repeat("x", 3<<20) + "-->"
-	o2, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B45/功能版本/DEMO-G-APP_V01.1Y_B45.01", b4bDir(t, map[string]string{"C.xml": big}), "seal")
+	o2, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B45/正式版本/DEMO-G-APP_V01.1Y_B45.01", b4bDir(t, map[string]string{"C.xml": big}), "seal")
 	makeLegacy(t, s, o2.Meta.ID)
-	n2, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B45/功能版本/DEMO-G-APP_V01.1Y_B45.02", b4bDir(t, map[string]string{"C.xml": big}), "seal")
+	n2, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B45/正式版本/DEMO-G-APP_V01.1Y_B45.02", b4bDir(t, map[string]string{"C.xml": big}), "seal")
 	rep2, err := s.Compare(o2.Meta.ID, n2.Meta.ID, "chain")
 	if err != nil {
 		t.Fatal(err)
@@ -103,12 +103,12 @@ func TestRC5B4bParseCacheHits(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		m[fmt.Sprintf("M%02d.xml", i)] = b4bMapper(i, fmt.Sprintf("SELECT c%d FROM demo_t", i))
 	}
-	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, m), "seal"); err != nil {
+	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, m), "seal"); err != nil {
 		t.Fatal(err)
 	}
 	h0, m0 := s.SQLCacheStats()
 	m["M07.xml"] = b4bMapper(7, "SELECT changed FROM demo_t")
-	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, m), "seal"); err != nil {
+	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, m), "seal"); err != nil {
 		t.Fatal(err)
 	}
 	h1, m1 := s.SQLCacheStats()
@@ -137,6 +137,11 @@ func TestRC5B4bParseCacheGC(t *testing.T) {
 	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", b4bDir(t, map[string]string{"A.xml": x2}), "seal"); err != nil {
 		t.Fatal(err)
 	}
+	// 0.9.4 keeps the last two releases of a module.
+	time.Sleep(2 * time.Millisecond)
+	if _, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.03", b4bDir(t, map[string]string{"A.xml": x2, "B.xml": x2}), "seal"); err != nil {
+		t.Fatal(err)
+	}
 	if !cached(x1) {
 		t.Fatal("no cache entry after the first capture")
 	}
@@ -157,13 +162,14 @@ func TestRC5B4bPartialInSummary(t *testing.T) {
 	maxSnapInMemZipBytes = 64 << 10
 	t.Cleanup(func() { maxSnapInMemZipBytes = old })
 	s := b3Store(t)
-	o, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, map[string]string{"A.xml": b4bMapper(1, "SELECT 1")}), "seal")
+	s.SetMaxNested(64 << 10)
+	o, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", b4bDir(t, map[string]string{"A.xml": b4bMapper(1, "SELECT 1")}), "seal")
 	pad := make([]byte, 128<<10) // incompressible
 	_, _ = rand.New(rand.NewSource(2)).Read(pad)
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "demo-app.jar"), b4Zip(t,
 		b4Entry{"BOOT-INF/lib/demo-huge-1.0.jar", b4Zip(t, b4Entry{"pad.bin", pad})}), 0o644)
-	n, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B44/功能版本/DEMO-G-APP_V01.1Y_B44.02", dir, "seal")
+	n, _ := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.02", dir, "seal")
 	rep, err := s.Compare(o.Meta.ID, n.Meta.ID, "chain")
 	if err != nil {
 		t.Fatal(err)

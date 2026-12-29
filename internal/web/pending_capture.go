@@ -179,11 +179,7 @@ func (s *Server) processPendingCaptures() {
 		s.auditOp("-", "-", "删除前补拍失败", p.Scope,
 			fmt.Sprintf("重试 %d 次仍失败，回收区占用已释放: %s", n, msg))
 		for _, rel := range failed {
-			_, _, _, name := diffstore.ParseLayerFromVersionRel(rel)
-			_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
-				VersionRel: rel, VersionName: name, State: "failed",
-				Error: "该版本删除前未能建快照：" + msg,
-			})
+			_ = s.diffs.FailCapture(rel, "该版本删除前未能建快照："+msg)
 		}
 	}
 }

@@ -146,7 +146,8 @@ for (const p of paths) {
   await page.screenshot({ path: out + "/package-browse.png", fullPage: true });
 }
 // Seal two formal batches (BATCH1: 1Y_B43; BATCH2: 1Y_B44 + 1O_B44 + 1M_B44),
-// verify topbar "版本比对", card "首个版本，无基线", card "与…比对", click into /diff/<id> with Y->Y baseline,
+// verify topbar "版本比对", card "未比对" (0.9.4: nothing is compared by itself), card "与…比对",
+// start the comparison on /diff and land on /diff/<id> with Y->Y baseline,
 // and run global search smoke (version name / file name / class name).
 {
   const encPath = (p) => "/browse/" + p.split("/").map(encodeURIComponent).join("/") + "/";
@@ -186,8 +187,8 @@ for (const p of paths) {
   const navDiffCount = await page.locator('header.topbar a[href="/diff"]').count().catch(() => 0);
   if (navDiffCount === 0) errors.push('topbar missing "版本比对" link (a[href="/diff"])');
   const b1CardText = await page.locator('.vf-card[data-folder="DEMO-G-APP_V01.1Y_B43"]').innerText().catch(() => "");
-  if (!b1CardText.includes("首个版本，无基线")) {
-    errors.push("BATCH1 1Y first-version card missing '首个版本，无基线' text; got: " + b1CardText.slice(0, 140).replace(/\s+/g, " "));
+  if (!b1CardText.includes("未比对")) {
+    errors.push("BATCH1 1Y card missing '未比对' text; got: " + b1CardText.slice(0, 140).replace(/\s+/g, " "));
   }
   await page.screenshot({ path: out + "/batch1-first-version.png", fullPage: true });
 
@@ -198,15 +199,12 @@ for (const p of paths) {
   const cmpBtnCount = await page.locator('.vf-card[data-folder="DEMO-G-APP_V01.1Y_B44"] a:has-text("与…比对"), .vf-card[data-folder="DEMO-G-APP_V01.1Y_B44"] button:has-text("与…比对")').count().catch(() => 0);
   if (cmpBtnCount === 0) errors.push('version card missing "与…比对" action');
 
-  const diffLink = page.locator('.vf-card[data-folder="DEMO-G-APP_V01.1Y_B44"] a.vf-diff-bar[href^="/diff/"]').first();
-  if ((await diffLink.count().catch(() => 0)) === 0) {
-    errors.push("BATCH2 1Y card missing /diff/<id> link");
+  await page.goto(base + "/diff?target=" + encodeURIComponent(b2Layer + "/DEMO-G-APP_V01.1Y_B44"), { waitUntil: "networkidle" }).catch(() => {});
+  await page.locator("#btn-run-compare:not([disabled])").click({ timeout: 10000 }).catch(e => errors.push("开始比对: " + e.message));
+  await page.waitForURL(u => u.pathname.startsWith("/diff/"), { timeout: 20000 }).catch(() => {});
+  if (!new URL(page.url()).pathname.startsWith("/diff/")) {
+    errors.push("comparison of BATCH2 1Y did not open its report");
   } else {
-    await Promise.all([
-      page.waitForURL(u => u.pathname.startsWith("/diff/"), { timeout: 5000 }).catch(() => {}),
-      diffLink.click({ timeout: 2000 }).catch(() => {}),
-    ]);
-    await page.waitForLoadState("load").catch(() => {});
     await page.waitForTimeout(1000);
     const diffBody = await page.evaluate(() => document.body ? document.body.innerText : "").catch(() => "");
     if (/渲染.*失败|html\/template:|is undefined/.test(diffBody)) {

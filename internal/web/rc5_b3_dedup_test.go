@@ -41,9 +41,11 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	}
 	seal()
 	c1 := waitForCardReady(t, srv, v1)
-	c2 := waitForCardReady(t, srv, v2)
-	if c2.SameBatchReportID == "" || c2.SameBatchBaselineID != c1.SnapshotID {
-		t.Fatalf("first seal: B44.02 card %+v, want a report against B44.01", c2)
+	waitForCardReady(t, srv, v2)
+	captureAndCompare(t, srv, v2, filepath.Join(root, filepath.FromSlash(v2)))
+	c2, _ := srv.DiffStore().GetCardSummary(v2)
+	if c2.State != "ready" || c2.ReportID == "" {
+		t.Fatalf("B44.02 card %+v, want the result of the comparison", c2)
 	}
 
 	if err := srv.Seals().UnsealLayer(layer, m2User); err != nil {
@@ -53,8 +55,8 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	seal()
 	c3 := waitForCardReady(t, srv, v3)
 	time.Sleep(200 * time.Millisecond) // let any (wrong) re-capture of v1/v2 land
-	if c3.SameBatchBaselineID != c2.SnapshotID {
-		t.Fatalf("B44.03 baseline %s, want B44.02's snapshot %s", c3.SameBatchBaselineID, c2.SnapshotID)
+	if c3.State != "not_compared" || c3.ReportID != "" {
+		t.Fatalf("B44.03 card %+v: sealing must not compare", c3)
 	}
 	for _, v := range []struct {
 		rel  string
@@ -70,7 +72,7 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 			t.Errorf("%s: %d snapshots after an unchanged reseal, want 1", v.rel, n)
 		}
 		now, _ := srv.DiffStore().GetCardSummary(v.rel)
-		if now.SnapshotID != v.card.SnapshotID || now.SameBatchReportID != v.card.SameBatchReportID {
+		if now.SnapshotID != v.card.SnapshotID || now.ReportID != v.card.ReportID {
 			t.Errorf("%s: card changed by an unchanged reseal: %+v -> %+v", v.rel, v.card, now)
 		}
 	}
@@ -80,21 +82,23 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(root, filepath.FromSlash(v2), "a.txt"), []byte("two-b"), 0o644)
-	if err := srv.DiffStore().SetCardSummary(&diffstore.CardSummary{VersionRel: v2, State: "pending"}); err != nil {
+	if err := srv.DiffStore().BeginCapture(v2); err != nil {
 		t.Fatal(err)
 	}
 	seal()
 	c2b := waitForCardReady(t, srv, v2)
+	if c2b.State != "not_compared" || c2b.ReportID != "" || len(c2b.History) != 1 || c2b.History[0].ReportID != c2.ReportID {
+		t.Fatalf("B44.02 with other content: card %+v, want not_compared with the old report in its history", c2b)
+	}
 	if c2b.SnapshotID == c2.SnapshotID {
 		t.Fatal("changed B44.02 was not captured again")
 	}
 
 	var resp struct {
 		Snapshots []struct {
-			ID                string `json:"id"`
-			VersionRel        string `json:"version_rel"`
-			Superseded        bool   `json:"superseded"`
-			DefaultBaselineID string `json:"default_baseline_id"`
+			ID         string `json:"id"`
+			VersionRel string `json:"version_rel"`
+			Superseded bool   `json:"superseded"`
 		} `json:"snapshots"`
 	}
 	body := doAuthGET(t, srv, "/api/diff/snapshots", ck, "").Body.Bytes()
@@ -107,11 +111,6 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 		if s.Superseded {
 			t.Errorf("default list includes superseded %s", s.ID)
 		}
-		// rc6: the re-sealed B44.02 is now this batch's newest; its
-		// default baseline is the previous 正式版本 sealed, B44.03.
-		if s.VersionRel == v2 && s.DefaultBaselineID != c3.SnapshotID {
-			t.Errorf("B44.02 default_baseline_id = %q, want B44.03 %s", s.DefaultBaselineID, c3.SnapshotID)
-		}
 	}
 	for rel, n := range seen {
 		if n != 1 {
@@ -121,36 +120,6 @@ func TestRC5B3ResealReusesUnchangedVersions(t *testing.T) {
 	all := doAuthGET(t, srv, "/api/diff/snapshots?include_superseded=1", ck, "").Body.String()
 	if !strings.Contains(all, c2.SnapshotID) {
 		t.Error("include_superseded=1 does not list the superseded B44.02 snapshot")
-	}
-}
-
-// §2.2(5): the card says when the baseline is the earlier upload of
-// the same version name.
-func TestRC5B3SameNameCardText(t *testing.T) {
-	srv, root, _ := newM2Server(t, "")
-	layer := "DEMO-PROJ/DEMO-B3S/正式版本"
-	rel := layer + "/DEMO-G-APP_V01.1Y_B44.01"
-	d := filepath.Join(root, filepath.FromSlash(rel))
-	_ = os.MkdirAll(d, 0o755)
-	_ = os.WriteFile(filepath.Join(d, "a.txt"), []byte("old"), 0o644)
-	if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
-		t.Fatal(err)
-	}
-	srv.triggerSealedLayerDiffs(layer)
-	waitForCardReady(t, srv, rel)
-	if err := srv.Seals().UnsealLayerMode(layer, users.Operator{Login: m2User}, sealpkg.UnsealDelete, filepath.Base(rel)); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(d, "a.txt"), []byte("new"), 0o644)
-	if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
-		t.Fatal(err)
-	}
-	_ = srv.DiffStore().SetCardSummary(&diffstore.CardSummary{VersionRel: rel, State: "pending"})
-	srv.triggerSealedLayerDiffs(layer)
-	cs := waitForCardReady(t, srv, rel)
-	// antigravity P2 (12-10): the prefix replaces 比上一版：, not doubles it.
-	if cs.State != "ready" || !strings.Contains(cs.SummaryText, "比上一次上传的同名版本") || strings.Contains(cs.SummaryText, "比上一版") {
-		t.Fatalf("same-name card = %+v, want ready with 比上一次上传的同名版本", cs)
 	}
 }
 

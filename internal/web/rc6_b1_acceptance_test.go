@@ -100,26 +100,22 @@ func TestRC6B1AcceptStaticGuards(t *testing.T) {
 	if n := strings.Count(up, ", true)"); n != 1 {
 		t.Errorf("upload.js progress resets = %d, want exactly the retry one", n)
 	}
-	diffBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "diff", "main.tsx"))
-	if err != nil {
-		t.Fatalf("read web/src/diff/main.tsx: %v", err)
-	}
-	diff := string(diffBytes)
-	for _, want := range []string{
-		"s.id === selectedNewSnap.id || subKeyOf(s) !== subKeyOf(selectedNewSnap)", // other sub-versions greyed
-		"disabled={comparing || !oldSnapId || !newSnapId}",
-		"diff-line-switch", // two-conclusion switch on the report page
-	} {
-		if !strings.Contains(diff, want) {
-			t.Errorf("web/src/diff/main.tsx lacks %q", want)
+	// 0.9.4: compare.tsx only offers what the server lists as this version's
+	// line of releases (one sub-version); main.tsx switches between results.
+	for file, want := range map[string]string{"compare.tsx": "releases.map((r) =>", "main.tsx": "diff-line-switch"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "diff", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), want) {
+			t.Errorf("web/src/diff/%s lacks %q", file, want)
 		}
 	}
 	jf := rc6Static(t, "jfrog.js")
 	for _, want := range []string{
 		"if (isFeatureLayer()) return \"\";",   // 功能版本 card: no conclusion
 		"var cmpBtn = isFeatureLayer() ? \"\"", // and no 与…比对
-		`data-diff-line="same_batch"`,
-		`data-diff-line="cross_batch"`,
+		`"未比对"`,                                // 0.9.4: nothing is compared by itself
 	} {
 		if !strings.Contains(jf, want) {
 			t.Errorf("jfrog.js lacks %q", want)

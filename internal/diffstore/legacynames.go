@@ -7,6 +7,8 @@ import (
 	"version-relay/internal/textenc"
 )
 
+type named struct{ name, tag string }
+
 // Snapshots taken before 0.9.2 hold GBK names from zip archives as raw
 // bytes, which the JSON file turned into U+FFFD. The first comparison
 // after the upgrade would report each such file as deleted and added, so
@@ -15,12 +17,6 @@ import (
 // same too. A changed file is matched only when files next to it have
 // proved what its folders are called; otherwise it stays deleted and
 // added, which hides nothing.
-func alignLegacyNames(a, b *Snapshot) (*Snapshot, *Snapshot) {
-	return withNamesOf(a, b), withNamesOf(b, a)
-}
-
-type named struct{ name, tag string }
-
 func withNamesOf(from, names *Snapshot) *Snapshot {
 	out := *from
 	fix := matchGarbled(fileNames(from), fileNames(names))

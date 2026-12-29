@@ -3,6 +3,7 @@ package diffstore
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -97,6 +98,22 @@ type SnapshotMeta struct {
 	RetainState     string `json:"retain_state,omitempty"`
 	RetainReason    string `json:"retain_reason,omitempty"`
 	RecyclableSince int64  `json:"recyclable_since,omitempty"`
+
+	// 0.9.4: FirstSealedAt stays when the version is sealed or captured
+	// again. Parts, made under PartsRules, outlive the snapshot file.
+	FirstSealedAt  int64      `json:"first_sealed_at,omitempty"`
+	CaptureVersion int        `json:"capture_version,omitempty"`
+	PartsRules     string     `json:"parts_rules,omitempty"`
+	Parts          []PartInfo `json:"parts,omitempty"`
+}
+
+// CaptureVersion 2 (0.9.4) opens module jars over 64 MB.
+const captureVersion = 2
+
+// Slim is the metadata without the list of parts, for reports and pages.
+func (m SnapshotMeta) Slim() SnapshotMeta {
+	m.Parts = nil
+	return m
 }
 
 // Snapshot is the full persisted snapshot stored in snapshots/<id>.json.gz.
@@ -114,7 +131,7 @@ type Snapshot struct {
 type CardSummary struct {
 	VersionRel     string `json:"version_rel"`
 	VersionName    string `json:"version_name"`
-	State          string `json:"state"` // "pending" | "ready" | "failed" | "no_baseline"
+	State          string `json:"state"` // CardPending and so on
 	SnapshotID     string `json:"snapshot_id,omitempty"`
 	Unrecognized   bool   `json:"unrecognized,omitempty"`
 	ReportID       string `json:"report_id,omitempty"`
@@ -143,7 +160,58 @@ type CardSummary struct {
 	SameBatchSummary      string `json:"same_batch_summary,omitempty"`
 	SameBatchError        string `json:"same_batch_error,omitempty"`
 	UpdatedAt             int64  `json:"updated_at"`
+
+	// 0.9.4: a person starts the comparison. Rules is cardRules for a
+	// result of the comparison part by part, 0 for an older one, whose
+	// numbers cannot be relied on.
+	Rules       int               `json:"rules,omitempty"`
+	ComparedBy  string            `json:"compared_by,omitempty"`
+	ComparedAt  int64             `json:"compared_at,omitempty"`
+	Reverted    int               `json:"reverted,omitempty"` // files that went back to older content
+	Warnings    int               `json:"warnings,omitempty"`
+	SQLWarnings int               `json:"sql_warnings,omitempty"` // those of them about database scripts
+	Suggested   map[string]string `json:"suggested,omitempty"`    // module -> release suggested then
+	// RulesChanged: our own jars were chosen anew after the comparison.
+	RulesChanged bool `json:"rules_changed,omitempty"`
+	// Later is worked out when the card is read (CardNotes).
+	Later string `json:"later,omitempty"`
+	// Job: a comparison is running, or how the last one ended without a
+	// result. The result before it stays.
+	Job      string `json:"job,omitempty"` // "" | JobRunning | JobFailed | JobCut
+	JobError string `json:"job_error,omitempty"`
+	JobBy    string `json:"job_by,omitempty"`
+	// OldSnapshotID is what the result belongs to while a new snapshot is
+	// being taken.
+	OldSnapshotID string      `json:"old_snapshot_id,omitempty"`
+	History       []ReportRef `json:"history,omitempty"` // earlier results, the newest first
 }
+
+// ReportRef is an earlier comparison of a version.
+type ReportRef struct {
+	ReportID string `json:"report_id"`
+	Label    string `json:"label"`
+	By       string `json:"by,omitempty"`
+	At       int64  `json:"at,omitempty"`
+	OldRules bool   `json:"old_rules,omitempty"`
+}
+
+// States of a card.
+const (
+	CardPending     = "pending"      // the snapshot is being taken
+	CardFailed      = "failed"       // it could not be taken
+	CardNotCompared = "not_compared" // nobody compared the version yet
+	CardReady       = "ready"
+
+	// CardSummary.Job
+	JobRunning = "running"
+	JobFailed  = "failed"
+	JobCut     = "interrupted" // the service stopped before it was done
+)
+
+const (
+	cardRules  = 2
+	maxHistory = 20
+)
 
 type storeState struct {
 	NextSeq           int64                   `json:"next_seq"`
@@ -202,6 +270,10 @@ type Store struct {
 	retainMu     sync.Mutex
 	now          func() time.Time // nil: time.Now (tests inject a clock)
 	folderExists func(versionRel string) bool
+	pushTimes    func() map[string]int64
+	nestedCap    uint64         // SetMaxNested
+	partsMu      sync.Mutex     // RefreshParts
+	bigMu        sync.Mutex     // one large nested package at a time
 	pins         map[string]int // blob sha -> in-flight captures (under mu)
 	gcRuns       atomic.Int64
 
@@ -356,6 +428,7 @@ func (s *Store) Config() Config {
 	defer s.mu.RUnlock()
 	cp := s.cfg
 	cp.OwnJarPrefixes = append([]string(nil), s.cfg.OwnJarPrefixes...)
+	cp.OwnModules = slices.Clone(s.cfg.OwnModules)
 	return cp
 }
 
@@ -372,6 +445,7 @@ func (s *Store) SaveConfig(c Config) error {
 		}
 	}
 	c.OwnJarPrefixes = cleaned
+	c.OwnModules = cleanOwnModules(c.OwnModules)
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -508,7 +582,7 @@ func (s *Store) captureFolder(versionRel, absDir, source, digest string) (*Snaps
 			return err
 		}
 		rel := filepath.ToSlash(relFromVer)
-		return c.addDiskFile(rel, p)
+		return c.addDiskFile(rel, p, 1)
 	})
 	if err != nil {
 		return nil, err
@@ -582,7 +656,7 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 			if !c.mayRead(clean, f) {
 				continue
 			}
-			if err := c.addViaTemp(clean, f); err != nil {
+			if err := c.addViaTemp(clean, f, 1); err != nil {
 				return nil, err
 			}
 			continue
@@ -661,6 +735,8 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 		BlobRefs:      c.blobRefs,
 		SQLVersion:    SQLRulesVersion,
 		SQLConfigHash: c.cfg.RulesHash(),
+
+		CaptureVersion: captureVersion,
 	}
 	if c.fromFolder {
 		meta.ContentDigest = c.digest
@@ -676,6 +752,7 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 		SQLUnparsable: c.sqlUnparsable,
 		SQLUnscanned:  c.sqlUnscanned,
 	}
+	parts, partsRules := splitParts(c.cfg, snap).infos(), c.cfg.partsRules()
 	snapBytes, err := s.saveSnapshotFile(snap)
 	if err != nil {
 		return nil, err
@@ -691,6 +768,13 @@ func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, proje
 	// re-filing it triggers only sees snapshots that are already listed.
 	if s.cfg.VersionPattern != c.cfg.VersionPattern {
 		fileUnderRule(&snap.Meta, s.cfg.VersionPattern)
+	}
+	snap.Meta.Parts, snap.Meta.PartsRules = parts, partsRules
+	snap.Meta.FirstSealedAt = s.firstSealedLocked(snap.Meta)
+	if prev, ok := s.currentLocked(snap.Meta.VersionRel); ok && prev.Production &&
+		prev.ContentDigest != "" && prev.ContentDigest == snap.Meta.ContentDigest {
+		// Captured again under other rules: it is the same release.
+		snap.Meta.Production, snap.Meta.ProductionBy, snap.Meta.ProductionAt = true, prev.ProductionBy, prev.ProductionAt
 	}
 	s.supersedeLocked(snap.Meta.VersionRel, snap.Meta.ID)
 	s.state.Snapshots = append(s.state.Snapshots, snap.Meta)
@@ -724,8 +808,23 @@ type snapCapturer struct {
 	fromFolder    bool     // captured from a version folder on disk
 	digest        string   // seal-record folder digest, if known
 	pinned        []string // blobs pinned until the metadata is saved
+	inBig         bool     // holds store.bigMu
 	readLimit     uint64   // bytes that may be unpacked in all; 0 = no limit (version folders)
 	read          uint64   // bytes unpacked so far, counted only under readLimit
+}
+
+// defaultMaxNested is the largest nested package that is opened.
+const defaultMaxNested = 384 << 20
+
+// SetMaxNested sets how large a nested package may be to be opened; those
+// over maxSnapInMemZipBytes go through a temporary file.
+func (s *Store) SetMaxNested(n uint64) { s.nestedCap = n }
+
+func (s *Store) maxNested() uint64 {
+	if s.nestedCap == 0 {
+		return defaultMaxNested
+	}
+	return s.nestedCap
 }
 
 func isZipExt(name string) bool {
@@ -757,7 +856,7 @@ func (c *snapCapturer) isOwnClassPath(fullPath string) bool {
 	if !strings.HasSuffix(strings.ToLower(fullPath), ".class") {
 		return false
 	}
-	if strings.Contains(fullPath, "!/BOOT-INF/classes/") || strings.HasPrefix(fullPath, "BOOT-INF/classes/") {
+	if inClassesDir(fullPath) {
 		return true
 	}
 	// Check if any enclosing jar segment matches OwnJarPrefixes.
@@ -767,7 +866,21 @@ func (c *snapCapturer) isOwnClassPath(fullPath string) bool {
 			return true
 		}
 	}
-	return false
+	jar, inner, ok := cutLast(fullPath, "!/")
+	return ok && !strings.HasPrefix(inner, "org/springframework/boot/loader/") && c.cfg.isDeployJar(jar)
+}
+
+// inClassesDir: the module's own code, whether its jar was unpacked or not.
+func inClassesDir(p string) bool {
+	p = "/" + p
+	return strings.Contains(p, "/BOOT-INF/classes/") || strings.Contains(p, "/WEB-INF/classes/")
+}
+
+func cutLast(s, sep string) (before, after string, ok bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return "", s, false
 }
 
 func (c *snapCapturer) isThirdPartyJarPath(fullPath string) bool {
@@ -775,13 +888,13 @@ func (c *snapCapturer) isThirdPartyJarPath(fullPath string) bool {
 	if !strings.HasSuffix(base, ".jar") {
 		return false
 	}
-	if !strings.Contains(fullPath, "BOOT-INF/lib/") && !strings.Contains(fullPath, "/lib/") {
+	if !strings.Contains(fullPath, "/lib/") {
 		return false
 	}
 	return !c.cfg.IsOwnJar(base)
 }
 
-func (c *snapCapturer) addDiskFile(rel, absPath string) error {
+func (c *snapCapturer) addDiskFile(rel, absPath string, depth int) error {
 	f, err := fsopen.Open(absPath)
 	if err != nil {
 		return err
@@ -831,7 +944,7 @@ func (c *snapCapturer) addDiskFile(rel, absPath string) error {
 			if is3pJar {
 				c.walkZipCD(f, fi.Size(), rel)
 			} else {
-				c.walkZipReader(f, fi.Size(), rel, 1)
+				c.walkZipReader(f, fi.Size(), rel, depth)
 			}
 		}
 	}
@@ -979,7 +1092,7 @@ func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
 
 // addViaTemp records an entry too large for memory the way a file in a
 // version folder is recorded.
-func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File) error {
+func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File, depth int) error {
 	tmp, err := os.CreateTemp(c.store.dir, baselineTemp)
 	if err != nil {
 		return err
@@ -1002,9 +1115,9 @@ func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("临时存放基线包里的大文件失败: %w", err)
+		return fmt.Errorf("临时存放包里的大文件失败: %w", err)
 	}
-	return c.addDiskFile(fullPath, tmp.Name())
+	return c.addDiskFile(fullPath, tmp.Name(), depth)
 }
 
 func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, depth int) {
@@ -1033,6 +1146,23 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		isText := isTextLikeExt(clean)
 		isOwnCls := c.isOwnClassPath(fullPath)
 		is3pJar := c.isThirdPartyJarPath(fullPath)
+		big := isZip && zf.UncompressedSize64 > uint64(maxSnapInMemZipBytes) && !is3pJar && !c.cfg.sqlExcluded(clean)
+		if big && depth < maxSnapArchiveDepth && zf.UncompressedSize64 <= c.store.maxNested() {
+			// One at a time: each takes its size in temporary space.
+			err := func() error {
+				if !c.inBig {
+					c.store.bigMu.Lock()
+					c.inBig = true
+					defer func() { c.inBig = false; c.store.bigMu.Unlock() }()
+				}
+				return c.addViaTemp(fullPath, zf, depth+1)
+			}()
+			if err == nil {
+				continue
+			}
+			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "临时存放失败，未展开"})
+			big = false
+		}
 
 		// If we need content (nested zip, text blob, or own class), read into memory up to cap.
 		sqlXML := strings.HasSuffix(strings.ToLower(clean), ".xml") && c.cfg.sqlInScope(fullPath)
@@ -1045,8 +1175,8 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 		switch {
 		case sqlXML && zf.UncompressedSize64 > sqlMaxXMLBytes:
 			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("mapper XML 超过 %d MB，未扫描", sqlMaxXMLBytes>>20)})
-		case isZip && depth < maxSnapArchiveDepth && zf.UncompressedSize64 > uint64(maxSnapInMemZipBytes) && !is3pJar && !c.cfg.sqlExcluded(clean):
-			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("嵌套包超过 %d MB，未展开扫描", maxSnapInMemZipBytes>>20)})
+		case big && depth < maxSnapArchiveDepth:
+			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: fmt.Sprintf("嵌套包超过 %d MB，未展开扫描", c.store.maxNested()>>20)})
 		}
 
 		if needBytes {
@@ -1151,67 +1281,26 @@ func effectiveSealedAt(m SnapshotMeta) int64 {
 	return m.CreatedAt * int64(time.Second)
 }
 
+// firstSealedLocked is when the version was sealed for the first time.
+func (s *Store) firstSealedLocked(of SnapshotMeta) int64 {
+	first := effectiveSealedAt(of)
+	for _, m := range s.state.Snapshots {
+		if m.VersionRel != of.VersionRel {
+			continue
+		}
+		if m.FirstSealedAt > 0 {
+			first = min(first, m.FirstSealedAt)
+		}
+		first = min(first, effectiveSealedAt(m))
+	}
+	return first
+}
+
 func sameSubVersion(a, b SnapshotMeta) bool {
 	return a.Project == b.Project &&
 		a.Region == b.Region &&
 		a.App == b.App &&
 		a.SubVersion == b.SubVersion
-}
-
-// FindPreviousInChain finds the cross-batch baseline (rc6 rules):
-//   - Only 正式版本 compare, and only within one sub-version (Y/O/M).
-//   - Baseline: the latest 正式版本 (by SealedAt) from a DIFFERENT batch
-//     sealed before snap; every 正式版本 of a batch uses the same one.
-//   - 功能版本 never have a baseline (rc6 B1, user 12-12).
-//   - A user-configured ChainBaselines entry (a 正式版本 of the same
-//     sub-version) overrides; the §2.2(5) same-name upload is the fallback.
-//
-// The same-batch line is FindPrevFormalInBatch.
-func (s *Store) FindPreviousInChain(snap SnapshotMeta) (SnapshotMeta, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.findPreviousInChainLocked(snap)
-}
-
-func (s *Store) findPreviousInChainLocked(snap SnapshotMeta) (SnapshotMeta, bool) {
-	// rc6 B1: only 正式版本 compare; a 功能版本 has no baseline.
-	if snap.Unrecognized || snap.ChainKey == "" || snap.LayerType != LayerFormal {
-		return SnapshotMeta{}, false
-	}
-
-	if baseID, ok := s.state.ChainBaselines[snap.ChainKey]; ok && baseID != "" && baseID != snap.ID {
-		for _, m := range s.state.Snapshots {
-			if m.ID == baseID && m.LayerType == LayerFormal && sameSubVersion(m, snap) {
-				return m, true
-			}
-		}
-	}
-
-	var prev SnapshotMeta
-	found := false
-	for _, m := range s.state.Snapshots {
-		if m.ID == snap.ID || m.VersionRel == snap.VersionRel || m.Superseded || recycled(m) {
-			continue
-		}
-		if m.Unrecognized || m.LayerType != LayerFormal {
-			continue
-		}
-		if !sameSubVersion(m, snap) || m.Batch == snap.Batch {
-			continue
-		}
-		// Only consider formal releases sealed BEFORE this snapshot (never compare backwards to a newer future batch).
-		if !sealedBefore(m, snap) {
-			continue
-		}
-		if !found || sealedBefore(prev, m) {
-			prev = m
-			found = true
-		}
-	}
-	if found {
-		return prev, true
-	}
-	return s.sameNameBaselineLocked(snap)
 }
 
 // fileUnderRule sets the chain fields of m as the naming rule reads its
@@ -1234,157 +1323,59 @@ func fileUnderRule(m *SnapshotMeta, pattern string) bool {
 	return true
 }
 
-// ReconcileLegacyChains recalculates App/SubVersion/ChainKey for existing snapshots
-// (without deleting any snapshot files), migrates legacy ChainBaselines keys (discarding
-// unmappable orphans for audit), and schedules background recomputation for any cards
-// whose baseline disagrees with v1.6 rules so Open()/serve never blocks on Compare.
+// ReconcileLegacyChains files the stored snapshots under the naming rule in
+// force, retires what 0.9.4 no longer has (manual chain baselines, results
+// that were still being worked out) and works out missing part lists in the
+// background, so that Open does not wait for it.
 func (s *Store) ReconcileLegacyChains() {
-	type reconcileJob struct {
-		rel      string
-		snap     SnapshotMeta
-		wantPrev SnapshotMeta
-	}
-
 	s.mu.Lock()
-	cfg := s.cfg
 	changed := false
-	snapByID := make(map[string]SnapshotMeta, len(s.state.Snapshots))
-	validKeys := make(map[string]bool, len(s.state.Snapshots))
+	current := map[string]SnapshotMeta{}
 	for i := range s.state.Snapshots {
 		m := &s.state.Snapshots[i]
 		project, batch, layerType, verName := ParseLayerFromVersionRel(m.VersionRel)
-		if m.Project == "" {
-			m.Project = project
-		}
-		if m.Batch == "" {
-			m.Batch = batch
-		}
-		if m.LayerType == "" {
-			m.LayerType = layerType
-		}
-		if m.VersionName == "" {
-			m.VersionName = verName
-		}
-		if fileUnderRule(m, cfg.VersionPattern) {
+		m.Project, m.Batch = cmp.Or(m.Project, project), cmp.Or(m.Batch, batch)
+		m.LayerType, m.VersionName = cmp.Or(m.LayerType, layerType), cmp.Or(m.VersionName, verName)
+		if fileUnderRule(m, s.cfg.VersionPattern) {
 			changed = true
 		}
-		snapByID[m.ID] = *m
-		if m.ChainKey != "" {
-			validKeys[m.ChainKey] = true
+		if m.FirstSealedAt == 0 {
+			m.FirstSealedAt = s.firstSealedLocked(*m)
+			changed = true
+		}
+		if cur, ok := current[m.VersionRel]; !ok || m.Seq > cur.Seq {
+			current[m.VersionRel] = *m
 		}
 	}
-
-	// P2: migrate legacy ChainBaselines keys to new chain keys;
-	// discard unmappable orphans and record them for audit logging.
-	if len(s.state.ChainBaselines) > 0 {
-		newBaselines := make(map[string]string, len(s.state.ChainBaselines))
-		// Pass 1: keep entries that are already valid new chain keys.
-		for k, baseID := range s.state.ChainBaselines {
-			if sm, ok := snapByID[baseID]; ok && validKeys[k] && sm.ChainKey == k {
-				newBaselines[k] = baseID
-			}
-		}
-		// Pass 2: migrate legacy keys or record unmappable orphans. When
-		// two chains merge, the baseline of the newer snapshot stays.
-		oldKeys := make([]string, 0, len(s.state.ChainBaselines))
-		for k := range s.state.ChainBaselines {
-			oldKeys = append(oldKeys, k)
-		}
-		sort.Slice(oldKeys, func(i, j int) bool {
-			a, b := snapByID[s.state.ChainBaselines[oldKeys[i]]], snapByID[s.state.ChainBaselines[oldKeys[j]]]
-			if a.Seq != b.Seq {
-				return a.Seq > b.Seq
-			}
-			return oldKeys[i] < oldKeys[j]
+	for k, id := range s.state.ChainBaselines {
+		s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
+			OldKey: k, BaselineID: id, Reason: "0.9.4 起比对时由人选版本，手动基线停用",
 		})
-		for _, oldKey := range oldKeys {
-			baseID := s.state.ChainBaselines[oldKey]
-			if _, kept := newBaselines[oldKey]; kept {
-				continue
-			}
-			changed = true
-			sm, ok := snapByID[baseID]
-			if !ok {
-				s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
-					OldKey:     oldKey,
-					BaselineID: baseID,
-					Reason:     "目标基线快照不存在",
-				})
-				continue
-			}
-			if sm.Unrecognized || sm.ChainKey == "" {
-				s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
-					OldKey:     oldKey,
-					BaselineID: baseID,
-					Reason:     "目标基线快照无法映射到有效新链键",
-				})
-				continue
-			}
-			if kept, exists := newBaselines[sm.ChainKey]; !exists {
-				newBaselines[sm.ChainKey] = baseID
-			} else if kept != baseID {
-				s.droppedBaselines = append(s.droppedBaselines, DroppedBaseline{
-					OldKey:     oldKey,
-					BaselineID: baseID,
-					Reason:     "合并后的分组已有另一条手动基线 " + kept,
-				})
-			}
-		}
-		if changed {
-			s.state.ChainBaselines = newBaselines
-		}
+		changed = true
 	}
-
-	// rc6 B1: 功能版本 lose 已上生产 marks, cards and manual baselines.
+	s.state.ChainBaselines = map[string]string{}
+	// rc6 B1: 功能版本 lose 已上生产 marks and cards.
 	if s.migrateFeatureLocked() {
 		changed = true
 	}
-
-	// Fast in-memory check of cards: reset unbacked wrong cards to no_baseline immediately,
-	// and mark cards needing recomputation as "pending" ("比对中") for background Compare.
-	// rc6: a card is right when both its cross-batch and same-batch
-	// baselines match the current rules.
-	var jobs []reconcileJob
 	now := time.Now().Unix()
-	for rel, cs := range s.state.Cards {
-		if cs == nil || cs.SnapshotID == "" {
+	for rel, c := range s.state.Cards {
+		if c == nil {
 			continue
 		}
-		sm, ok := snapByID[cs.SnapshotID]
-		if !ok {
-			continue
-		}
-		wantPrev, hasPrev := s.findPreviousInChainLocked(sm)
-		wantSame, hasSame := s.findPrevFormalInBatchLocked(sm)
-		if !hasPrev && !hasSame {
-			if cs.State == "ready" || cs.BaselineID != "" || cs.ReportID != "" || cs.SameBatchBaselineID != "" {
-				s.state.Cards[rel] = &CardSummary{
-					VersionRel:   rel,
-					VersionName:  sm.VersionName,
-					SnapshotID:   sm.ID,
-					Unrecognized: sm.Unrecognized,
-					State:        "no_baseline",
-					UpdatedAt:    now,
-				}
-				changed = true
-			}
-			continue
-		}
-		prevOK := (!hasPrev && cs.BaselineID == "") || (hasPrev && cs.BaselineID == wantPrev.ID && cs.ReportID != "")
-		sameOK := (!hasSame && cs.SameBatchBaselineID == "") || (hasSame && cs.SameBatchBaselineID == wantSame.ID && cs.SameBatchReportID != "")
-		if cs.State != "ready" || !prevOK || !sameOK {
-			s.state.Cards[rel] = &CardSummary{
-				VersionRel:   rel,
-				VersionName:  sm.VersionName,
-				SnapshotID:   sm.ID,
-				Unrecognized: sm.Unrecognized,
-				State:        "pending",
-				SummaryText:  "比对中",
-				UpdatedAt:    now,
-			}
+		if c.Job == JobRunning {
+			c.Job, c.UpdatedAt = JobCut, now
 			changed = true
-			jobs = append(jobs, reconcileJob{rel: rel, snap: sm, wantPrev: wantPrev})
 		}
+		m, ok := current[rel]
+		if !ok || c.SnapshotID == "" || c.State == CardReady || c.State == CardNotCompared {
+			continue // a card without a snapshot waits for it
+		}
+		next := NewCard(m)
+		next.remember(c)
+		next.UpdatedAt = now
+		s.state.Cards[rel] = next
+		changed = true
 	}
 	if changed {
 		_ = s.saveStateLocked()
@@ -1392,53 +1383,57 @@ func (s *Store) ReconcileLegacyChains() {
 	hook := s.reconcileHook
 	s.mu.Unlock()
 
-	if len(jobs) == 0 {
-		return
-	}
-
-	// P1: run heavy Compare work in a background goroutine (yielding
-	// via workSem + maybeYield inside Compare) so Open()/serve returns immediately.
 	s.reconcileWG.Add(1)
 	go func() {
 		defer s.reconcileWG.Done()
-		for _, job := range jobs {
-			if hook != nil {
-				hook()
-			}
-			s.maybeYield()
-			if cs := s.BuildCard(job.snap); cs != nil {
-				_ = s.SetCardSummary(cs)
-			}
+		if hook != nil {
+			hook()
 		}
+		s.RefreshParts()
 	}()
 }
 
-// SetChainBaseline records or clears the user-selected baseline snapshot for a chain.
-func (s *Store) SetChainBaseline(chainKey, baselineID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.degraded {
-		return ErrDiffPaused
-	}
-	if baselineID == "" {
-		delete(s.state.ChainBaselines, chainKey)
-	} else {
-		found := false
-		for _, m := range s.state.Snapshots {
-			if m.ID == baselineID {
-				if m.LayerType != LayerFormal {
-					return ErrFeatureNoDiff // rc6 B1
-				}
-				found = true
-				break
+// RefreshParts works out the parts of every snapshot that has none, or
+// has them under other settings. Those whose file is gone keep what they
+// have.
+func (s *Store) RefreshParts() {
+	s.partsMu.Lock()
+	defer s.partsMu.Unlock()
+	cfg := s.Config()
+	rules := cfg.partsRules()
+	for _, m := range s.metas() {
+		if m.PartsRules == rules || m.LayerType != LayerFormal || recycled(m) || m.Superseded || s.isDegraded() {
+			continue
+		}
+		s.maybeYield()
+		snap, err := s.LoadSnapshot(m.ID)
+		if err != nil {
+			continue
+		}
+		parts := splitParts(cfg, snap).infos()
+		s.mu.Lock()
+		for i := range s.state.Snapshots {
+			if s.state.Snapshots[i].ID == m.ID {
+				s.state.Snapshots[i].Parts, s.state.Snapshots[i].PartsRules = parts, rules
 			}
 		}
-		if !found {
-			return ErrSnapshotNotFound
-		}
-		s.state.ChainBaselines[chainKey] = baselineID
+		_ = s.saveStateLocked()
+		s.mu.Unlock()
 	}
-	return s.saveStateLocked()
+}
+
+// NeedsCapture reports whether the current snapshot of a version was taken
+// by a program that left a large module unopened or, with rules, under
+// other settings.
+func (s *Store) NeedsCapture(m SnapshotMeta, rules bool) bool {
+	if rules && m.SQLConfigHash != s.Config().RulesHash() {
+		return true
+	}
+	if m.CaptureVersion >= captureVersion {
+		return false
+	}
+	snap, err := s.LoadSnapshot(m.ID)
+	return err == nil && slices.ContainsFunc(snap.SQLUnscanned, func(k SQLSkip) bool { return strings.HasPrefix(k.Reason, "嵌套包超过") })
 }
 
 // SetProduction marks or unmarks a snapshot as "已上生产" (protected from space cleanup).

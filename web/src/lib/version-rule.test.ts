@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 type Parts = { key: string; sub: string; build: string; num: string; ver: string; app: string };
 type Group = { sub: string; label: string; latest: { name: string }; older: { name: string }[] };
-type VR = { verParts(n: string): Parts; verGroups(n: string[]): Group[]; bigBuild(p: Parts): string; esc(s: string): string };
+type VR = { verParts(n: string): Parts; verGroups(n: string[], rank?: string[]): Group[]; bigBuild(p: Parts): string; esc(s: string): string };
 
 const root = new URL("../../../", import.meta.url);
 const app = readFileSync(new URL("web/static/app.js", root), "utf8");
@@ -92,4 +92,22 @@ test("a suffix that repeats the build number does not move the build", () => {
   const q = load("^(?P<app>[A-Z-]+)_V(?P<ver>\\d+\\.\\d+)\\.(?P<build>\\d+)(?:-r\\d+)?$");
   assert.deepEqual(q.verGroups(["DEMO_V2.3.7-r7", "DEMO_V2.4.1", "DEMO_V2.3.9-r9"]).map((g) => [g.latest.name, ...g.older.map((o) => o.name)]),
     [["DEMO_V2.4.1", "DEMO_V2.3.9-r9", "DEMO_V2.3.7-r7"]]);
+});
+
+test("formal releases show the letters before the number", () => {
+  const vr = load("^(?P<app>.+)_V(?P<ver>[\\d.]+)(?P<sub>[A-Z])_(?:B|SP|PTF)(?P<build>\\d+(?:\\.\\d+)?)$");
+  assert.deepEqual(["SP33", "PTF30", "B53.12"].map((b) => vr.verParts("DEMO-G-APP_V01.1Y_" + b).build), ["SP33", "PTF30", "B53.12"]);
+});
+
+test("the server's order wins over the numbers in the names", () => {
+  const vr = load("^(?P<app>.+)_V(?P<ver>[\\d.]+)(?P<sub>[A-Z])_(?:B|SP|PTF)(?P<build>\\d+)$");
+  const n = (b: string) => "DEMO-G-APP_V01.1Y_" + b;
+  const builds = (rank?: string[]) => {
+    const [g] = vr.verGroups([n("SP33"), n("PTF34"), n("SP32")], rank);
+    return [g!.latest, ...g!.older].map((p) => vr.verParts(p.name).build);
+  };
+  assert.deepEqual(builds(), ["PTF34", "SP33", "SP32"]);
+  assert.deepEqual(builds([n("SP33"), n("PTF34"), n("SP32")]), ["SP33", "PTF34", "SP32"]);
+  // just uploaded, not in the order yet: on top
+  assert.deepEqual(builds([n("SP33"), n("SP32")]), ["PTF34", "SP33", "SP32"]);
 });

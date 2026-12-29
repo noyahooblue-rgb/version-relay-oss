@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"version-relay/internal/apitoken"
+	"version-relay/internal/diffstore"
 	"version-relay/internal/fsopen"
 	"version-relay/internal/jfrog"
 	"version-relay/internal/seal"
@@ -865,6 +866,7 @@ func (s *Server) handleAPIV1VersionStatus(w http.ResponseWriter, r *http.Request
 	var diffSummary any
 	if s.diffs != nil && len(parts) == 4 {
 		if cs, ok := s.diffs.GetCardSummary(rel); ok {
+			s.diffs.CardNotes(map[string]*diffstore.CardSummary{rel: cs})
 			diffSummary = cs
 		}
 	}
@@ -944,6 +946,7 @@ func (s *Server) handleAPIV1JobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.diffs != nil && len(strings.Split(job.Path, "/")) == 4 {
 		if cs, ok := s.diffs.GetCardSummary(job.Path); ok {
+			s.diffs.CardNotes(map[string]*diffstore.CardSummary{job.Path: cs})
 			resp["diff_summary"] = cs
 		}
 	}

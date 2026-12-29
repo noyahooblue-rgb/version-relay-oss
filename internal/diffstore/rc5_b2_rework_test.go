@@ -53,8 +53,8 @@ func TestRC5B2RetryAfterFreshCreateFailure(t *testing.T) {
 }
 
 // P2-5c: a startup that degrades skips ReconcileLegacyChains; a
-// successful retry must run it, so legacy chain keys are migrated and
-// orphans are reported exactly as on a normal start.
+// successful retry must run it, so the retired manual baselines are
+// reported exactly as on a normal start.
 func TestRC5B2RetryReconcilesLegacyChains(t *testing.T) {
 	_, diffDir, _ := legacyFixture(t)
 	statePath := filepath.Join(diffDir, "state.json")
@@ -67,7 +67,6 @@ func TestRC5B2RetryReconcilesLegacyChains(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseID := st.Snapshots[0].ID
-	wantKey := st.Snapshots[0].ChainKey
 	st.ChainBaselines = map[string]string{
 		"DEMO-PROJ|DEMO-BATCH|正式版本|DEMO": baseID,            // pre-rc4 key, mappable
 		"DEMO-PROJ|OLD-BATCH|正式版本|OLD":   "missing-snap-id", // orphan
@@ -100,15 +99,13 @@ func TestRC5B2RetryReconcilesLegacyChains(t *testing.T) {
 	}
 	s.WaitReconcile()
 	s.mu.RLock()
-	got := s.state.ChainBaselines[wantKey]
-	_, legacyLeft := s.state.ChainBaselines["DEMO-PROJ|DEMO-BATCH|正式版本|DEMO"]
-	_, orphanLeft := s.state.ChainBaselines["DEMO-PROJ|OLD-BATCH|正式版本|OLD"]
+	left := len(s.state.ChainBaselines)
 	s.mu.RUnlock()
-	if got != baseID || legacyLeft || orphanLeft {
-		t.Fatalf("after retry: baseline[%q]=%q (want %q), legacy left=%v, orphan left=%v", wantKey, got, baseID, legacyLeft, orphanLeft)
+	if left != 0 {
+		t.Fatalf("%d manual baselines left after retry", left)
 	}
-	if dropped := s.TakeDroppedBaselines(); len(dropped) != 1 || dropped[0].BaselineID != "missing-snap-id" {
-		t.Fatalf("dropped baselines after retry = %+v, want the orphan", dropped)
+	if dropped := s.TakeDroppedBaselines(); len(dropped) != 2 {
+		t.Fatalf("dropped baselines after retry = %+v, want both", dropped)
 	}
 }
 

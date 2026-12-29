@@ -271,8 +271,10 @@ func TestStaticAPIContractGate(t *testing.T) {
 	// which zip members an earlier build already has; permUser).
 	// -> 87 (0.9.0: the naming-rule page gained
 	// /api/admin/version-rule/preview; read-only, permAdmin).
-	if len(unique) != 87 {
-		t.Fatalf("API surface moved: %d unique paths extracted, pin is 87 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
+	// -> 90 (0.9.4: the 比对 page gained /api/diff/plan and /api/diff/jobs,
+	// read-only, and /api/admin/diff/own-modules, permAdmin).
+	if len(unique) != 90 {
+		t.Fatalf("API surface moved: %d unique paths extracted, pin is 90 — if the frontend gained or lost an endpoint, update the pin deliberately; if not, the extractor is missing calls (%d sites)", len(unique), len(sites))
 	}
 	if len(sites) < 30 {
 		t.Fatalf("API call extraction collapsed: only %d sites — the extractor is broken, not the surface", len(sites))

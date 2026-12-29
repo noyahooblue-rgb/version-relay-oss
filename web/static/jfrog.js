@@ -1221,41 +1221,31 @@
     var segs = String(layer || "").split("/");
     return segs[segs.length - 1] === "功能版本";
   }
-  // rc6 B1: a 正式版本 card shows up to two conclusions — against the
-  // previous 正式版本 of this batch (absent for the batch's first) and
-  // against the latest 正式版本 of an earlier batch. 功能版本: none.
+  // 0.9.4: nothing is compared by itself. A 正式版本 card says whether
+  // someone compared it, and the latest result. browse.html renders the
+  // same words for visitors.
   function diffBarHTML(name) {
     if (isFeatureLayer()) return "";
     var cs = diffCardsCache[name];
-    var pickHref = "/diff?target=" + encodeURIComponent(layer + "/" + name);
-    var first = '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">首个版本，无基线（可在比对页选基线）</a>';
-    var nobase = '<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="' + esc(pickHref) + '">比上批次：无基线，可手动选</a>';
-    if (!cs) {
-      return layerState() === "sealed" ? first : "";
+    if (!cs && layerState() !== "sealed") return "";
+    cs = cs || {};
+    var pick = esc("/diff?target=" + encodeURIComponent(layer + "/" + name));
+    function link(cls, state, text) {
+      return '<a class="vf-diff-bar ' + cls + '" ' + (state ? 'data-diff-state="' + state + '"' : "data-diff-note") + ' href="' + pick + '">' + esc(text) + "</a>";
     }
-    if (cs.state === "no_baseline") return first;
-    if (cs.state === "pending") {
-      return '<div class="vf-diff-bar is-pending" data-diff-state="pending">比对中</div>';
-    }
-    if (cs.state === "failed") {
-      return '<div class="vf-diff-bar is-error" data-diff-state="failed">比对失败：' + esc(cs.error || "") + "</div>";
-    }
-    var html = "";
-    if (cs.same_batch_report_id) {
-      var hotS = (cs.same_batch_sql || 0) > 0 ? "1" : "0";
-      html += '<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="' + hotS + '" href="/diff/' + esc(cs.same_batch_report_id) + '">' +
-        esc(cs.same_batch_summary || "比本批次上一次：无变化") + "</a>";
-    } else if (cs.same_batch_error) {
-      html += '<div class="vf-diff-bar is-error" data-diff-state="failed" data-diff-line="same_batch">比本批次上一次失败：' + esc(cs.same_batch_error) + "</div>";
-    }
+    if (cs.state === "pending") return '<div class="vf-diff-bar is-pending" data-diff-state="pending">正在准备比对数据</div>';
+    if (cs.state === "failed") return '<div class="vf-diff-bar is-error" data-diff-state="failed">比对数据没有建成：' + esc(cs.error || "") + "</div>";
     if (cs.state === "ready" && cs.report_id) {
-      var hot = (cs.sql_change_count || 0) > 0 ? "1" : "0";
-      html += '<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="cross_batch" data-sql-change="' + hot + '" href="/diff/' + esc(cs.report_id) + '">' +
-        esc(cs.summary_text || "比上批次：无变化") + "</a>";
-    } else {
-      html += nobase;
+      var html = '<a class="vf-diff-bar" data-diff-state="ready" data-sql-change="' + (cs.sql_change_count > 0 ? "1" : "0") + '" href="/diff/' + esc(cs.report_id) + '">' +
+        esc(cs.summary_text || "比对结果") + (cs.compared_at ? "（" + (cs.compared_by ? esc(cs.compared_by) + "，" : "") + esc(C.fmtTimeCard(new Date(cs.compared_at * 1000).toISOString())) + "）" : "") + "</a>";
+      if (!(cs.rules >= 2)) return html + link("is-nobase", "", "旧规则的结果，建议重新比");
+      if (cs.later) return html + link("is-nobase", "", "后来多了 " + cs.later + "，可以重新比");
+      if (cs.rules_changed) return html + link("is-nobase", "", "比对名单改过，可以重新比");
+      return html;
     }
-    return html;
+    if (cs.job === "running") return link("is-pending", "running", "比对中");
+    if (cs.job) return link("is-error", "not_compared", "上次比对没有完成，请重新比");
+    return link("is-nobase", "not_compared", "未比对");
   }
   function loadDiffCards() {
     if (!layer) return;
@@ -1336,7 +1326,7 @@
     var focusPick = ae && ae.classList && ae.classList.contains("vf-pick") && gridEl.contains(ae) ? ae.value : null;
     var byName = {};
     live.forEach(function (fs) { byName[fs.name] = fs; });
-    var groups = C.verGroups(live.map(function (fs) { return fs.name; }));
+    var groups = C.verGroups(live.map(function (fs) { return fs.name; }), C.verOrder(document.getElementById("jfrog-detail")));
     var top = "", old = "", nOld = 0;
     groups.forEach(function (g) {
       top += cardHTML(byName[g.latest.name], { latest: true, label: g.label, p: g.latest });

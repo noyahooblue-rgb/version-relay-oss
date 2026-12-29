@@ -38,7 +38,8 @@ func TestRC5B2ExportLegacyRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatalf("exported state.json does not parse as the legacy format: %v", err)
 	}
-	if len(st.Snapshots) != 3 || len(st.Cards) != 1 || len(st.ChainBaselines) != 1 || st.NextSeq < 3 {
+	if len(st.Snapshots) != 3 || len(st.Cards) != 1 || len(st.ChainBaselines) != 0 || // retired by 0.9.4
+		st.NextSeq < 3 {
 		t.Fatalf("exported state = %d snaps / %d cards / %d baselines / next %d", len(st.Snapshots), len(st.Cards), len(st.ChainBaselines), st.NextSeq)
 	}
 	// A legacy-JSON reader (the old exe) sees all three.
