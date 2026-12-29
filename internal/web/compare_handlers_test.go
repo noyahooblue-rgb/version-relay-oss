@@ -220,6 +220,7 @@ func TestHomeListsRecentReleases(t *testing.T) {
 func TestRestartCapturesWhatIsOutdated(t *testing.T) {
 	root, data := b10Dirs(t)
 	srv := b10ServerOn(t, root, data, "", "")
+	defer func() { srv.Close() }() // the last one: Windows cannot remove its open log
 	seal := func(batch, body string) string {
 		layer := "DEMO-PROJ/" + batch + "/正式版本"
 		rel := layer + "/DEMO-G-APP_V01.1Y_B" + batch[6:]
