@@ -39,6 +39,11 @@ func (s *Store) CheckCompare(r CompareRequest) error {
 	if m.LayerType != LayerFormal {
 		return ErrFeatureNoDiff
 	}
+	if c, ok := s.GetCardSummary(m.VersionRel); ok {
+		if err := c.outdated(); err != nil {
+			return err
+		}
+	}
 	var ids []string
 	switch r.Pick {
 	case PickSuggested, PickOutside:

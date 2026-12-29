@@ -1420,7 +1420,15 @@ func (s *Store) RefreshParts() { s.refreshParts(false) }
 // refreshParts: with onlyMissing, parts worked out under other settings
 // will do. Those say which modules a release shipped just as well.
 func (s *Store) refreshParts(onlyMissing bool) {
-	s.partsMu.Lock()
+	if onlyMissing {
+		// Whoever saves a setting must not wait for a refresh that is under
+		// way. Retention keeps the snapshots it has not come to yet.
+		if !s.partsMu.TryLock() {
+			return
+		}
+	} else {
+		s.partsMu.Lock()
+	}
 	defer s.partsMu.Unlock()
 	cfg := s.Config()
 	rules := cfg.partsRules()

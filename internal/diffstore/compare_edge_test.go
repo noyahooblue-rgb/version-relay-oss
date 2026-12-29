@@ -447,3 +447,52 @@ func TestRetentionWaitsForPartsAndComparisons(t *testing.T) {
 		t.Errorf("kept for ever: %v", r.IDs)
 	}
 }
+
+// Sealed again with other content: until its snapshot is there, only the
+// old content could be compared, and the card must not forget to wait.
+func TestNoComparisonWhileSnapshotIsOutdated(t *testing.T) {
+	s := newStore(t)
+	release(t, s, "20261205", "SP32", order("0"), nil)
+	now := release(t, s, "20261220", "SP33", order("1"), nil)
+	req := CompareRequest{NewID: now.ID, Pick: PickSuggested}
+	refused := func(state string) {
+		t.Helper()
+		if s.CheckCompare(req) == nil || s.BeginCompare(now, "demo-user") == nil {
+			t.Error(state + ": the content of before can be compared")
+		}
+		if c := cardOf(t, s, now.VersionRel); c.State != state || c.SnapshotID != "" {
+			t.Errorf("%+v", c)
+		}
+	}
+	// Sealed again while the comparison runs.
+	_ = s.BeginCompare(now, "demo-user")
+	rep := suggested(t, s, now)
+	_ = s.BeginCapture(now.VersionRel)
+	_ = s.EndCompare(now, rep, "")
+	refused(CardPending)
+	if l := s.UncapturedPendingCards(); !slices.Equal(l, []string{now.VersionRel}) {
+		t.Errorf("a restart would not take the snapshot: %v", l)
+	}
+	_ = s.FailCapture(now.VersionRel, "x")
+	refused(CardFailed)
+
+	next := release(t, s, "20261220", "SP33", order("2"), nil)
+	c := cardOf(t, s, now.VersionRel)
+	if c.State != CardNotCompared || c.SnapshotID != next.ID || len(c.History) != 1 || c.History[0].ReportID != rep.ID {
+		t.Errorf("%+v", c)
+	}
+	compared(t, s, next)
+}
+
+func TestRetentionDoesNotWaitForParts(t *testing.T) {
+	s := newStore(t)
+	s.partsMu.Lock()
+	defer s.partsMu.Unlock()
+	done := make(chan struct{})
+	go func() { s.RunRetention(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits")
+	}
+}

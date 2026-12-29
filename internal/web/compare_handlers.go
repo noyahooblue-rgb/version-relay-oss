@@ -70,6 +70,8 @@ func (s *Server) compareRefusal(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusNotFound, "所选版本的比对数据不存在或已清理")
 	case errors.Is(err, diffstore.ErrFeatureNoDiff), errors.Is(err, diffstore.ErrCrossSubVersion):
 		writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
+	case errors.Is(err, diffstore.ErrPreparing), errors.Is(err, diffstore.ErrNotPrepared):
+		writeCodedError(w, http.StatusConflict, "diff_not_ready", err.Error(), "")
 	case errors.Is(err, diffstore.ErrDiffPaused):
 		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
 	default:

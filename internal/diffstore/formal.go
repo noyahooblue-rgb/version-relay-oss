@@ -27,6 +27,10 @@ var (
 	ErrFeatureProduction = errors.New("功能版本不能标已上生产")
 	// ErrCrossSubVersion refuses a manual comparison across sub-versions.
 	ErrCrossSubVersion = errors.New("只能比对同一产品、同一子版本的正式版本")
+	// ErrPreparing and ErrNotPrepared refuse to compare a version that was
+	// sealed again: the snapshot there is shows it as it was before.
+	ErrPreparing   = errors.New("正在准备比对数据，稍后再比")
+	ErrNotPrepared = errors.New("重新封版后的比对数据没有建成，请解除封版再封一次，然后再比")
 )
 
 // IsFeatureVersionRel reports whether rel lies in a 功能版本 layer.
@@ -238,7 +242,11 @@ func (s *Store) MarkRulesChanged() error {
 // BeginCompare marks a comparison as running on the card, so that a stop of
 // the service shows.
 func (s *Store) BeginCompare(m SnapshotMeta, by string) error {
-	return s.changeCard(m.VersionRel, func(c *CardSummary) {
+	var refused error
+	err := s.changeCard(m.VersionRel, func(c *CardSummary) {
+		if refused = c.outdated(); refused != nil {
+			return
+		}
 		if c.State == "" || c.State == CardFailed || c.State == CardPending {
 			old := *c
 			*c = *NewCard(m)
@@ -246,6 +254,20 @@ func (s *Store) BeginCompare(m SnapshotMeta, by string) error {
 		}
 		c.Job, c.JobBy, c.JobError = JobRunning, by, ""
 	})
+	return cmp.Or(refused, err)
+}
+
+// outdated tells why the snapshot on record is not of what is sealed now.
+func (c *CardSummary) outdated() error {
+	switch {
+	case c.SnapshotID != "":
+		return nil
+	case c.State == CardPending:
+		return ErrPreparing
+	case c.State == CardFailed && c.OldSnapshotID != "":
+		return ErrNotPrepared
+	}
+	return nil
 }
 
 // EndCompare puts the result, or what went wrong, on the card.
@@ -284,6 +306,11 @@ func (s *Store) EndCompare(m SnapshotMeta, rep *Report, cause string) error {
 		c.SQLWarnings = c.Warnings - rep.warnings(false)
 		c.Tally = rep.tally()
 		c.SummaryText, c.Suggested = rep.SummaryText, suggested
+		if old.outdated() != nil {
+			// Sealed again while this ran: the new snapshot is still to
+			// come, and the card must go on saying so.
+			c.State, c.Error, c.SnapshotID, c.OldSnapshotID = old.State, old.Error, "", c.SnapshotID
+		}
 	})
 }
 
