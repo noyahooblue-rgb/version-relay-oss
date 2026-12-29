@@ -1,6 +1,8 @@
 package diffstore
 
 import (
+	"archive/zip"
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -143,5 +145,57 @@ func TestNoSnapshotWithoutLargeModule(t *testing.T) {
 	}
 	if !slices.ContainsFunc(snap.Files, func(f FileRecord) bool { return strings.Contains(f.Path, "1.0.jar!/") }) {
 		t.Error("the module is still shut")
+	}
+}
+
+// A large module that is damaged will not get better: the rest of the
+// version is compared, and the module as a whole. A write that fails is
+// not taken for damage.
+func TestDamagedLargeModuleIsNoFailure(t *testing.T) {
+	s := newStore(t)
+	oldMem := maxSnapInMemZipBytes
+	maxSnapInMemZipBytes = 100
+	defer func() { maxSnapInMemZipBytes, createTemp = oldMem, os.CreateTemp }()
+	const jar = "demo-order/demo-order-1.0.jar"
+	noise := make([]byte, 200<<10)
+	for i, x := 0, uint32(1); i < len(noise); i++ {
+		x = x*1664525 + 1013904223
+		noise[i] = "0123456789abcdef"[x>>28]
+	}
+	pack := []byte(files{jar: string(noise), "readme.txt": "1"}.zip(t))
+	zr, err := zip.NewReader(bytes.NewReader(pack), int64(len(pack)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(zr.File, func(f *zip.File) bool { return f.Name == jar })
+	at, _ := zr.File[i].DataOffset()
+	size := int64(zr.File[i].CompressedSize64)
+	spoilt := func(from, n int64) map[string]string {
+		out := slices.Clone(pack)
+		for j := range n {
+			out[at+from+j] = 0xff
+		}
+		return map[string]string{"exe/tsf_x.zip": string(out)}
+	}
+	for _, from := range []int64{0, size / 2, size - 200} {
+		snap, err := s.CaptureFolder(relA, b3Dir(t, spoilt(from, 200)), "seal")
+		if err != nil {
+			t.Errorf("at %d: %v", from, err)
+			continue
+		}
+		if r := record(snap, "exe/tsf_x.zip!/"+jar); r == nil || !r.CDOnly || record(snap, "exe/tsf_x.zip!/readme.txt") == nil || len(snap.SQLUnscanned) != 1 {
+			t.Errorf("at %d: %+v %+v", from, snap.Files, snap.SQLUnscanned)
+		}
+	}
+	createTemp = func(dir, pat string) (*os.File, error) {
+		f, err := os.CreateTemp(dir, pat)
+		if err != nil {
+			return nil, err
+		}
+		_ = f.Close()
+		return os.Open(f.Name()) // every write fails
+	}
+	if _, err := s.CaptureFolder(relB, b3Dir(t, map[string]string{"exe/tsf_x.zip": string(pack)}), "seal"); err == nil {
+		t.Error("a failed write passes for a damaged package")
 	}
 }

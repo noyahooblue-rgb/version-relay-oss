@@ -1166,6 +1166,10 @@ func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
 	c.addCDRecord(fullPath, zf, thirdParty)
 }
 
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
 // addViaTemp records an entry too large for memory the way a file in a
 // version folder is recorded.
 func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File, depth int) error {
@@ -1174,24 +1178,38 @@ func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File, depth int) erro
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	rc, err := zf.Open()
-	if err == nil {
+	// What cannot be unpacked is damaged and stays so: it is recorded from
+	// the central directory. A disk that is full, or that does not give the
+	// package itself, is another matter.
+	var werr error
+	rc, rerr := zf.Open()
+	if rerr == nil {
+		w := writerFunc(func(p []byte) (n int, err error) {
+			n, err = tmp.Write(p)
+			werr = err
+			return n, err
+		})
 		var n int64
-		n, err = io.Copy(tmp, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
+		n, rerr = io.Copy(w, io.LimitReader(rc, int64(zf.UncompressedSize64)+1))
 		_ = rc.Close()
-		if err == nil && uint64(n) != zf.UncompressedSize64 {
-			err = zip.ErrFormat
+		if rerr == nil && uint64(n) != zf.UncompressedSize64 {
+			rerr = zip.ErrFormat
 		}
 	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
 	}
-	if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, zip.ErrChecksum) {
+	var disk *fs.PathError
+	if werr == nil && errors.As(rerr, &disk) {
+		werr = rerr
+	}
+	if werr != nil {
+		return fmt.Errorf("临时存放包里的大文件失败: %w", werr)
+	}
+	if rerr != nil {
 		c.addCDRecord(fullPath, zf, c.isThirdPartyJarPath(fullPath))
+		c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "内层包已损坏，未展开"})
 		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("临时存放包里的大文件失败: %w", err)
 	}
 	return c.addDiskFile(fullPath, tmp.Name(), depth)
 }
