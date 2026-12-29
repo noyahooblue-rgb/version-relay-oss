@@ -23,6 +23,7 @@ func init() { pendingManual.Store(true) }
 func b3cVer(t *testing.T, root, rel, body string) string {
 	t.Helper()
 	d := filepath.Join(root, filepath.FromSlash(rel))
+	d = filepath.Join(d, "demo-a", "BOOT-INF", "classes")
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestRC5B3cPreDeleteAllEntrances(t *testing.T) {
 }
 
 // §2.3-1 (the field sequence): B44.01 uploaded, never sealed, deleted;
-// B44.02 uploaded and sealed -> its card compares with B44.01.
+// B44.02 uploaded and sealed -> it can still be compared with B44.01.
 // §2.3-2: a sealed, unchanged version gets no second snapshot.
 func TestRC5B3cFieldSequence(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
@@ -118,14 +119,14 @@ func TestRC5B3cFieldSequence(t *testing.T) {
 		t.Fatalf("B44.01 snapshots %+v, want one pre_delete", pre)
 	}
 	v2 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.02", "two")
-	srv.captureAndDiffVersionFolder(v2, filepath.Join(root, filepath.FromSlash(v2)))
+	captureAndCompare(t, srv, v2, filepath.Join(root, filepath.FromSlash(v2)))
 	cs := waitForCardReady(t, srv, v2)
-	if cs.SameBatchBaselineID != pre[0].ID || cs.SameBatchReportID == "" {
+	if cs.BaselineID != pre[0].ID || cs.ReportID == "" {
 		t.Fatalf("B44.02 card %+v, want a report against B44.01's pre_delete snapshot", cs)
 	}
 
 	v3 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.03", "three")
-	srv.captureAndDiffVersionFolder(v3, filepath.Join(root, filepath.FromSlash(v3)))
+	captureAndCompare(t, srv, v3, filepath.Join(root, filepath.FromSlash(v3)))
 	waitForCardReady(t, srv, v3)
 	b3cDeleteVersion(t, srv, v3, ck, csrf)
 	srv.processPendingCaptures()
@@ -206,9 +207,11 @@ func TestRC5B3cRestoreCapture(t *testing.T) {
 	v1 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.01", "one")
 	v2 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.02", "two")
 	for _, v := range []string{v1, v2} {
-		srv.captureAndDiffVersionFolder(v, filepath.Join(root, filepath.FromSlash(v)))
+		captureAndCompare(t, srv, v, filepath.Join(root, filepath.FromSlash(v)))
 		waitForCardReady(t, srv, v)
 	}
+	v3 := b3cVer(t, root, layer+"/DEMO-G-APP_V01.1Y_B44.03", "three") // the last two releases of a module are kept
+	captureAndCompare(t, srv, v3, filepath.Join(root, filepath.FromSlash(v3)))
 	b3cDeleteVersion(t, srv, v1, ck, csrf)
 	srv.processPendingCaptures()
 	sess := ""

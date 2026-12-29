@@ -152,55 +152,6 @@ func TestSnapshotDuringRuleChange(t *testing.T) {
 	}
 }
 
-// When a new rule merges two chains, the newer snapshot's manual baseline
-// stays and the other one is reported for the audit log.
-func TestMergedChainsKeepNewerBaseline(t *testing.T) {
-	const split = `^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-(?P<sub>[a-z]*)-(?P<build>[0-9]+)$`
-	const merged = `^(?P<app>[a-z]+)-(?P<ver>[0-9.]+)-[a-z]*(?P<sub>)-(?P<build>[0-9]+)$`
-	for i := 0; i < 8; i++ { // map order is random
-		s, err := Open(t.TempDir()+"/diff", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := s.Config()
-		c.VersionPattern = split
-		if err := s.SaveConfig(c); err != nil {
-			t.Fatal(err)
-		}
-		dir := t.TempDir()
-		if err := os.WriteFile(dir+"/a.txt", []byte("demo"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var ids []string
-		for _, name := range []string{"demo-1.2-east-5", "demo-1.2-west-6"} {
-			snap, err := s.CaptureFolder("DEMO-PROJ/DEMO-BATCH/正式版本/"+name, dir, "seal")
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.mu.Lock()
-			s.state.ChainBaselines[snap.Meta.ChainKey] = snap.Meta.ID
-			s.mu.Unlock()
-			ids = append(ids, snap.Meta.ID)
-		}
-		c.VersionPattern = merged
-		if err := s.SaveConfig(c); err != nil {
-			t.Fatal(err)
-		}
-		s.ApplyVersionRule()
-		s.mu.Lock()
-		var kept []string
-		for _, id := range s.state.ChainBaselines {
-			kept = append(kept, id)
-		}
-		s.mu.Unlock()
-		dropped := s.TakeDroppedBaselines()
-		s.Close()
-		if len(kept) != 1 || kept[0] != ids[1] || len(dropped) != 1 || dropped[0].BaselineID != ids[0] {
-			t.Fatalf("kept %v, dropped %+v, snapshots %v", kept, dropped, ids)
-		}
-	}
-}
-
 // Versions of different length in one product: the browser test reads the
 // same lists, oldest name first.
 func TestVersionOrderSharedWithBrowser(t *testing.T) {

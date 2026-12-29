@@ -3,6 +3,7 @@ package diffstore
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,28 +91,29 @@ func TestRC4_FormalBaselineCrossBatchAndMultipleSameBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// b1y1 and b1y2 have no prior batch -> no baseline
-	if _, ok := st.FindPreviousInChain(b1y1.Meta); ok {
-		t.Fatal("b1y1 should have no baseline")
+	// 0.9.4: 正式版本 of one sub-version stand in one line, whatever their
+	// batch. Outside is the last one of another batch.
+	name := func(b *Base) string {
+		if b == nil {
+			return ""
+		}
+		return b.ID
 	}
-	if _, ok := st.FindPreviousInChain(b1y2.Meta); ok {
-		t.Fatal("b1y2 (same batch as b1y1) should have no baseline")
-	}
-	// b2o and b2m have no prior O/M formal batch -> must NOT compare against Y!
-	if prev, ok := st.FindPreviousInChain(b2o.Meta); ok {
-		t.Fatalf("b2o must not compare against Y/other subversion, got %+v", prev)
-	}
-	if prev, ok := st.FindPreviousInChain(b2m.Meta); ok {
-		t.Fatalf("b2m must not compare against Y/other subversion, got %+v", prev)
-	}
-	// Both b2y1 and b2y2 must compare against b1y2 (latest non-same-batch formal 1Y by SealedAt), NOT b2y1 or b2o/b2m.
-	prev1, ok := st.FindPreviousInChain(b2y1.Meta)
-	if !ok || prev1.ID != b1y2.Meta.ID {
-		t.Fatalf("b2y1 baseline = %+v (ok=%v), want b1y2 (%s)", prev1, ok, b1y2.Meta.ID)
-	}
-	prev2, ok := st.FindPreviousInChain(b2y2.Meta)
-	if !ok || prev2.ID != b1y2.Meta.ID {
-		t.Fatalf("b2y2 baseline = %+v (ok=%v), want b1y2 (%s), must not compare against same-batch b2y1", prev2, ok, b1y2.Meta.ID)
+	for _, c := range []struct{ of, last, outside string }{
+		{b1y1.Meta.ID, "", ""},
+		{b1y2.Meta.ID, b1y1.Meta.ID, ""},
+		{b2o.Meta.ID, "", ""}, // never another sub-version
+		{b2m.Meta.ID, "", ""},
+		{b2y1.Meta.ID, b1y2.Meta.ID, b1y2.Meta.ID},
+		{b2y2.Meta.ID, b2y1.Meta.ID, b1y2.Meta.ID},
+	} {
+		p, err := st.Plan(c.of)
+		if err != nil || len(p.Parts) != 1 {
+			t.Fatalf("plan %+v, %v", p, err)
+		}
+		if q := p.Parts[0]; name(q.Last) != c.last || name(q.Outside) != c.outside {
+			t.Errorf("%s: last %+v outside %+v, want %q %q", p.Target.VersionName, q.Last, q.Outside, c.last, c.outside)
+		}
 	}
 }
 
@@ -135,8 +137,8 @@ func TestRC4_FeatureHasNoBaseline(t *testing.T) {
 	}
 	// rc6 B1 (user 12-12): 功能版本 are no longer compared at all.
 	for _, f := range []*Snapshot{f1y, f1o, f2y} {
-		if prev, ok := st.FindPreviousInChain(f.Meta); ok {
-			t.Fatalf("feature %s must have no baseline, got %s", f.Meta.VersionName, prev.VersionName)
+		if _, err := st.Plan(f.Meta.ID); !errors.Is(err, ErrFeatureNoDiff) {
+			t.Fatalf("feature %s: %v, want ErrFeatureNoDiff", f.Meta.VersionName, err)
 		}
 	}
 }
@@ -158,8 +160,8 @@ func TestRC4_ReconcileLegacyCrossSubVersionChains(t *testing.T) {
 	}
 	// Simulate legacy corrupt state: both snapshots had old chain key without app/subversion,
 	// and Y's card pointed to a wrong cross-subversion report against O.
-	wrongRep, err := st.Compare(sO.Meta.ID, sY.Meta.ID, "chain")
-	if err != nil {
+	wrongRep := &Report{ID: newShortID(), OldSnapshot: sO.Meta, NewSnapshot: sY.Meta, SummaryText: "旧结论"}
+	if err := st.saveReport(wrongRep); err != nil {
 		t.Fatal(err)
 	}
 	st.mu.Lock()
@@ -181,7 +183,7 @@ func TestRC4_ReconcileLegacyCrossSubVersionChains(t *testing.T) {
 	_ = st.saveStateLocked()
 	st.mu.Unlock()
 
-	// Re-open store -> ReconcileLegacyChains must fix ChainKey and clear wrong Y-vs-O card without deleting snapshots.
+	// Re-open store -> ReconcileLegacyChains must fix ChainKey without deleting snapshots; the old result stays, as one of the old rules.
 	st2, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -199,14 +201,8 @@ func TestRC4_ReconcileLegacyCrossSubVersionChains(t *testing.T) {
 	}
 	cards := st2.ListCardsInLayer("DEMO-PROJ/DEMO-BATCH2/正式版本")
 	csY := cards["DEMO-G-APP_V01.1Y_B44"]
-	if csY == nil || csY.State != "no_baseline" || csY.ReportID != "" {
-		t.Fatalf("wrong cross-subversion card should reset to no_baseline with empty report_id, got %+v", csY)
-	}
-}
-
-func TestRC4_FormatCardSummaryNoChange(t *testing.T) {
-	if got := FormatCardSummary(0, 0, 0, 0); got != "比上一版：无变化" {
-		t.Fatalf("FormatCardSummary(0,0,0,0) = %q, want 比上一版：无变化", got)
+	if csY == nil || csY.State != CardReady || csY.ReportID != wrongRep.ID || csY.Rules != 0 {
+		t.Fatalf("old result: %+v", csY)
 	}
 }
 
@@ -217,11 +213,6 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() }) // Windows: vr.db must be closed before TempDir cleanup
-	b1y, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH1/正式版本/DEMO-G-APP_V01.1Y_B43", makeTestZip(t, map[string]string{"a.txt": "v1"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(5 * time.Millisecond)
 	b2o, err := st.CaptureBaselineZip("DEMO-PROJ/DEMO-BATCH2/正式版本/DEMO-G-APP_V01.1O_B44", makeTestZip(t, map[string]string{"o.txt": "o"}))
 	if err != nil {
 		t.Fatal(err)
@@ -230,11 +221,7 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrongRep, err := st.Compare(b2o.Meta.ID, b2y.Meta.ID, "chain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Plant legacy corrupt state where b2y pointed to wrong cross-subversion b2o.
+	// Plant a card whose comparison never came to an end.
 	st.mu.Lock()
 	for i := range st.state.Snapshots {
 		st.state.Snapshots[i].App = ""
@@ -242,14 +229,11 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 		st.state.Snapshots[i].ChainKey = "DEMO-PROJ|" + st.state.Snapshots[i].Batch + "|正式版本|DEMO"
 	}
 	st.state.Cards[b2y.Meta.VersionRel] = &CardSummary{
-		VersionRel:   b2y.Meta.VersionRel,
-		VersionName:  b2y.Meta.VersionName,
-		SnapshotID:   b2y.Meta.ID,
-		State:        "ready",
-		ReportID:     wrongRep.ID,
-		BaselineID:   b2o.Meta.ID,
-		BaselineName: b2o.Meta.VersionName,
-		SummaryText:  wrongRep.SummaryText,
+		VersionRel:  b2y.Meta.VersionRel,
+		VersionName: b2y.Meta.VersionName,
+		SnapshotID:  b2y.Meta.ID,
+		State:       "pending",
+		BaselineID:  b2o.Meta.ID,
 	}
 	_ = st.saveStateLocked()
 	st.mu.Unlock()
@@ -274,18 +258,13 @@ func TestRC4_OpenDoesNotBlockDuringLegacyReconcile(t *testing.T) {
 		close(release)
 		t.Fatalf("openStore blocked on legacy reconcile: took %v, want immediate return", elapsed)
 	}
-	// While background reconcile is paused, the stale card must show "pending" ("比对中") and no old wrong report.
-	csPending, ok := st2.GetCardSummary(b2y.Meta.VersionRel)
-	if !ok || csPending.State != "pending" || csPending.SummaryText != "比对中" || csPending.ReportID != "" {
-		close(release)
-		t.Fatalf("while reconciling, card = %+v, want pending/比对中 with empty report_id", csPending)
-	}
-	// Release background worker and wait for completion.
+	// 0.9.4: nothing is compared at start, so the card says at once that
+	// nobody compared the version.
+	cs, ok := st2.GetCardSummary(b2y.Meta.VersionRel)
 	close(release)
 	st2.WaitReconcile()
-	csReady, ok := st2.GetCardSummary(b2y.Meta.VersionRel)
-	if !ok || csReady.State != "ready" || csReady.BaselineID != b1y.Meta.ID || csReady.ReportID == "" || csReady.ReportID == wrongRep.ID {
-		t.Fatalf("after background reconcile, card = %+v, want ready with baseline b1y (%s)", csReady, b1y.Meta.ID)
+	if !ok || cs.State != CardNotCompared || cs.ReportID != "" {
+		t.Fatalf("card = %+v, want not_compared", cs)
 	}
 }
 
@@ -314,21 +293,15 @@ func TestRC4_ChainBaselineMigrationAndOrphanDrop(t *testing.T) {
 	t.Cleanup(func() { _ = st2.Close() }) // Windows: vr.db must be closed before TempDir cleanup
 	st2.WaitReconcile()
 
-	// Mappable legacy key must migrate to b1y's new ChainKey.
-	wantNewKey := MakeChainKey("DEMO-PROJ", "DEMO-BATCH1", "正式版本", "DEMO", "G-APP", "Y")
+	// 0.9.4: a person picks the baseline each time; the kept ones retire.
 	st2.mu.RLock()
-	gotID := st2.state.ChainBaselines[wantNewKey]
-	_, oldStillThere := st2.state.ChainBaselines["DEMO-PROJ|DEMO-BATCH1|正式版本|DEMO"]
-	_, orphanStillThere := st2.state.ChainBaselines["DEMO-PROJ|OLD-BATCH|正式版本|OLD"]
+	left := len(st2.state.ChainBaselines)
 	st2.mu.RUnlock()
-	if gotID != b1y.Meta.ID {
-		t.Fatalf("migrated ChainBaselines[%q] = %q, want %q", wantNewKey, gotID, b1y.Meta.ID)
-	}
-	if oldStillThere || orphanStillThere {
-		t.Fatalf("legacy/orphan keys should not remain: old=%v orphan=%v", oldStillThere, orphanStillThere)
+	if left != 0 {
+		t.Fatalf("%d manual baselines left", left)
 	}
 	dropped := st2.TakeDroppedBaselines()
-	if len(dropped) != 1 || dropped[0].OldKey != "DEMO-PROJ|OLD-BATCH|正式版本|OLD" || dropped[0].BaselineID != "missing-snap-id" {
-		t.Fatalf("dropped baselines = %+v, want 1 orphan record", dropped)
+	if len(dropped) != 2 {
+		t.Fatalf("dropped baselines = %+v, want both, for the audit log", dropped)
 	}
 }

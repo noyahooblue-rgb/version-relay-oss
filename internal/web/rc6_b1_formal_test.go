@@ -2,7 +2,7 @@ package web
 
 // rc6 batch 1: 功能版本 are not captured or compared and cannot be
 // marked 已上生产 (409); manual comparisons are 正式版本 of one
-// sub-version only (409); the cards API gives a 正式版本 two lines.
+// sub-version only (409).
 
 import (
 	"encoding/json"
@@ -95,20 +95,6 @@ func TestRC6B1ProductionAndManualRules(t *testing.T) {
 		t.Fatalf("compare Y60 vs Y61 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// A refused baseline request changes nothing (review P1-1).
-	chain, _ := st.MetaByID(o44)
-	rec = doAuthPOST(t, srv, "/api/diff/baseline", fmt.Sprintf(`{"chain_key":%q,"baseline_id":%q,"target_id":%q}`, chain.ChainKey, y43, o44), ck, csrf)
-	if rec.Code != http.StatusConflict || codeOf(rec.Body.String()) != "diff_formal_only" {
-		t.Fatalf("baseline Y60 for O61 = %d %s, want 409 diff_formal_only", rec.Code, rec.Body.String())
-	}
-	if got := st.ChainBaseline(chain.ChainKey); got != "" {
-		t.Fatal("refused baseline request still saved the chain baseline")
-	}
-	rec = doAuthPOST(t, srv, "/api/diff/baseline", fmt.Sprintf(`{"chain_key":%q,"baseline_id":%q}`, chain.ChainKey, feat), ck, csrf)
-	if rec.Code != http.StatusConflict || codeOf(rec.Body.String()) != "diff_formal_only" {
-		t.Fatalf("feature as chain baseline = %d %s, want 409 diff_formal_only", rec.Code, rec.Body.String())
-	}
-
 	// The snapshot list no longer offers 功能版本.
 	var list struct {
 		Snapshots []struct {
@@ -123,21 +109,24 @@ func TestRC6B1ProductionAndManualRules(t *testing.T) {
 	}
 }
 
-// The cards API gives the second 正式版本 of a batch both lines; a
-// viewer without the SQL list sees them without SQL counts.
-func TestRC6B1CardsAPITwoLines(t *testing.T) {
+// The cards API says who compared a version with what; 功能版本 have none.
+func TestRC6B1CardsAPI(t *testing.T) {
 	srv, root, _ := newM2Server(t, "")
 	ck, _ := loginAdminForTest(t, srv)
-	prev := rc6Ver(t, root, "DEMO-PROJ/DEMO-B60/正式版本/DEMO-G-APP_V01.1Y_B60", "60")
-	a := rc6Ver(t, root, "DEMO-PROJ/DEMO-B61/正式版本/DEMO-G-APP_V01.1Y_B61", "61a")
-	b := rc6Ver(t, root, "DEMO-PROJ/DEMO-B61/正式版本/DEMO-G-APP_V01.1Y_B61.02", "61b")
-	for _, v := range []string{prev, a, b} {
-		srv.captureAndDiffVersionFolder(v, filepath.Join(root, filepath.FromSlash(v)))
-		waitForCardReady(t, srv, v)
-		time.Sleep(2 * time.Millisecond)
+	a := b3cVer(t, root, "DEMO-PROJ/DEMO-B61/正式版本/DEMO-G-APP_V01.1Y_B61", "61a")
+	b := b3cVer(t, root, "DEMO-PROJ/DEMO-B61/正式版本/DEMO-G-APP_V01.1Y_B61.02", "61b")
+	for _, v := range []string{a, b} {
+		srv.captureVersionFolder(v, filepath.Join(root, filepath.FromSlash(v)), "")
 	}
-	body := doAuthGET(t, srv, "/api/diff/cards?layer="+"DEMO-PROJ/DEMO-B61/正式版本", ck, "").Body.String()
-	for _, want := range []string{"比本批次上一次（DEMO-G-APP_V01.1Y_B61）：", "比上批次 DEMO-B60："} {
+	cards := func() string {
+		return doAuthGET(t, srv, "/api/diff/cards?layer="+"DEMO-PROJ/DEMO-B61/正式版本", ck, "").Body.String()
+	}
+	if body := cards(); strings.Count(body, `"state":"not_compared"`) != 2 {
+		t.Fatalf("nobody compared yet: %.400s", body)
+	}
+	captureAndCompare(t, srv, b, filepath.Join(root, filepath.FromSlash(b)))
+	body := cards()
+	for _, want := range []string{"比 DEMO-G-APP_V01.1Y_B61：新增 0、修改 1、删除 0 个文件", `"compared_by":"` + m2User + `"`, `"state":"not_compared"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("cards API lacks %q: %.400s", want, body)
 		}

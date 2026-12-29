@@ -89,6 +89,9 @@ func ReadFile(path string) (data []byte, err error) {
 	return data, err
 }
 
+// IsBusy: another program holds the file, so the same call may work later.
+func IsBusy(err error) bool { return err != nil && transientFn(err) }
+
 func retry(f func() error) error {
 	err := f()
 	for i := 0; err != nil && transientFn(err) && i < len(retryDelays); i++ {

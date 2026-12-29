@@ -64,7 +64,20 @@ type ChainLatestSummary struct {
 	Permalink   string   `json:"permalink"`
 	TopFiles    []string `json:"top_files,omitempty"`
 	ModTime     int64    `json:"mod_time"`
+	// Recent (0.9.4) are the 正式版本 before the latest one, the newest
+	// first: a chain holds the large batches and the fixes together.
+	Recent []ChainRecent `json:"recent,omitempty"`
 }
+
+// ChainRecent is one earlier 正式版本 on the home page.
+type ChainRecent struct {
+	VersionName string `json:"version_name"`
+	VersionRel  string `json:"version_rel"`
+	Permalink   string `json:"permalink"`
+}
+
+// homeReleases is how many 正式版本 of a sub-version the home page shows.
+const homeReleases = 3
 
 // versionSearchIndex is the rc5 §6.1 search index: kept in memory,
 // one entry per version folder, updated by write events (searchDirty)
@@ -550,17 +563,35 @@ func (s *Server) buildSearchEntry(root, verRel string, modTime int64, snapID str
 	})
 }
 
-// LatestChains computes the latest version per recognized chain (excluding unrecognized versions).
+// LatestChains computes the latest version per recognized chain (excluding
+// unrecognized versions). 正式版本 go by the day their batch goes live
+// (diffstore.OrderReleases), the others by when they were put here.
 func (s *Server) LatestChains() []ChainLatestSummary {
 	entries := s.searchEntries()
 	best := make(map[string]SearchIndexEntry)
+	formal := map[string][]string{}
+	byRel := map[string]SearchIndexEntry{}
+	at := map[string]int64{}
 	for _, e := range entries {
 		if e.Unrecognized || e.ChainKey == "" {
+			continue
+		}
+		if s.diffs != nil && strings.HasSuffix(e.LayerRel, "/"+diffstore.LayerFormal) {
+			formal[e.ChainKey] = append(formal[e.ChainKey], e.VersionRel)
+			byRel[e.VersionRel], at[e.VersionRel] = e, e.ModTime*int64(time.Second)
 			continue
 		}
 		cur, ok := best[e.ChainKey]
 		if !ok || compareVersionOrder(e, cur) > 0 {
 			best[e.ChainKey] = e
+		}
+	}
+	recent := map[string][]ChainRecent{}
+	for ck, rels := range formal {
+		rels = s.diffs.RankVersions(rels, at)
+		best[ck] = byRel[rels[0]]
+		for _, rel := range rels[1:min(len(rels), homeReleases)] {
+			recent[ck] = append(recent[ck], ChainRecent{byRel[rel].VersionName, rel, "/p/" + rel})
 		}
 	}
 	out := make([]ChainLatestSummary, 0, len(best))
@@ -578,6 +609,7 @@ func (s *Server) LatestChains() []ChainLatestSummary {
 			Permalink:   "/p/" + e.VersionRel,
 			TopFiles:    top,
 			ModTime:     e.ModTime,
+			Recent:      recent[ck],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -586,6 +618,22 @@ func (s *Server) LatestChains() []ChainLatestSummary {
 		}
 		return out[i].ChainKey < out[j].ChainKey
 	})
+	return out
+}
+
+// formalOrder lists the version folders of a 正式版本 layer, the newest
+// first, for the pages that sort them into new and old.
+func (s *Server) formalOrder(layerRel string, names []string, modTime map[string]int64) []string {
+	rels := make([]string, len(names))
+	at := map[string]int64{}
+	for i, n := range names {
+		rels[i] = layerRel + "/" + n
+		at[rels[i]] = modTime[n]
+	}
+	out := s.diffs.RankVersions(rels, at)
+	for i, rel := range out {
+		out[i] = strings.TrimPrefix(rel, layerRel+"/")
+	}
 	return out
 }
 

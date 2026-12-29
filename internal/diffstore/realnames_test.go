@@ -68,7 +68,8 @@ func record(s *Snapshot, p string) *FileRecord {
 
 func openTest(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(t.TempDir(), nil)
+	// vr.db lies beside the folder: two stores of one test must not share it.
+	st, err := Open(filepath.Join(t.TempDir(), "diff"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,22 +95,13 @@ func TestSnapshotKeepsEveryEntryUnderItsRealName(t *testing.T) {
 	if len(a.Files) != 5 {
 		t.Errorf("%d 条", len(a.Files))
 	}
-	b := capture(t, st, relB, map[string][]byte{"包.zip": gbkZip(t,
-		"脚本/建表.sql", "select 2;", "a..b.txt", "x", `目录\誠.txt`, "y", "zero.bin", bomb)})
-	rep, err := st.Compare(a.Meta.ID, b.Meta.ID, "manual")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rep.Added)+len(rep.Deleted) != 0 || len(rep.Modified) != 2 {
-		t.Fatalf("新增 %+v\n删除 %+v\n修改 %+v", rep.Added, rep.Deleted, rep.Modified)
-	}
 }
 
 // The snapshot of the version before the upgrade has garbled names.
 func TestGarbledNamesOfOldSnapshotsMatch(t *testing.T) {
 	files := func(sql string) map[string][]byte {
-		return map[string][]byte{"包.zip": gbkZip(t, "脚本/建表.sql", sql, "说明甲.txt", "same", "说明乙.txt", "same too",
-			"配置/app.yml", sql, "配置/其他.yml", "same three")}
+		return map[string][]byte{"包.zip": gbkZip(t, "demo-a/BOOT-INF/classes/脚本/建表.sql", sql, "demo-a/BOOT-INF/classes/说明甲.txt", "same", "demo-a/BOOT-INF/classes/说明乙.txt", "same too",
+			"demo-a/BOOT-INF/classes/配置/app.yml", sql, "demo-a/BOOT-INF/classes/配置/其他.yml", "same three")}
 	}
 	st := openTest(t)
 	old, cur := capture(t, st, relA, files("select 1;")), capture(t, st, relB, files("select 2;"))
@@ -122,27 +114,27 @@ func TestGarbledNamesOfOldSnapshotsMatch(t *testing.T) {
 			old.Files[i].Path = "包.zip!/" + garble(string(in))
 		}
 	}
-	if record(old, "包.zip!/脚本/建表.sql") != nil {
+	if record(old, "包.zip!/demo-a/BOOT-INF/classes/脚本/建表.sql") != nil {
 		t.Fatal("夹具没有变成旧样子")
 	}
-	for _, pair := range [][2]*Snapshot{{old, cur}, {cur, old}} {
-		rep := st.compareSnapshots(pair[0], pair[1], "manual")
+	{
+		rep := savedCompare(t, st, old, cur)
 		var changed []string
 		for _, m := range rep.Modified {
 			changed = append(changed, m.Path)
 		}
 		// 配置/其他.yml proves the folder of app.yml. Nothing proves the
 		// name of the changed 脚本/建表.sql.
-		if !slices.Equal(changed, []string{"包.zip", "包.zip!/配置/app.yml"}) || len(rep.Added) != 1 || len(rep.Deleted) != 1 {
+		if !slices.Equal(changed, []string{"包.zip!/demo-a/BOOT-INF/classes/配置/app.yml"}) || len(rep.Added) != 1 || len(rep.Deleted) != 1 {
 			t.Errorf("新增 %+v\n删除 %+v\n修改 %q", rep.Added, rep.Deleted, changed)
 		}
 	}
 
 	// Two unrelated files whose names garble alike are not one change.
-	x := capture(t, st, relA, map[string][]byte{"p.zip": gbkZip(t, "补丁.sql", "select 1;")})
-	x.Files[slices.IndexFunc(x.Files, func(f FileRecord) bool { return f.Path == "p.zip!/补丁.sql" })].Path = "p.zip!/" + garble("补丁.sql")
-	rep := st.compareSnapshots(x, capture(t, st, relB, map[string][]byte{"p.zip": gbkZip(t, "备份.sql", "drop;")}), "manual")
-	if len(rep.Added) != 1 || len(rep.Deleted) != 1 || len(rep.Modified) != 1 {
+	x := capture(t, st, relA, map[string][]byte{"p.zip": gbkZip(t, "demo-a/BOOT-INF/classes/补丁.sql", "select 1;")})
+	x.Files[slices.IndexFunc(x.Files, func(f FileRecord) bool { return f.Path == "p.zip!/demo-a/BOOT-INF/classes/补丁.sql" })].Path = "p.zip!/demo-a/BOOT-INF/classes/" + garble("补丁.sql")
+	rep := savedCompare(t, st, x, capture(t, st, relB, map[string][]byte{"p.zip": gbkZip(t, "demo-a/BOOT-INF/classes/备份.sql", "drop;")}))
+	if len(rep.Added) != 1 || len(rep.Deleted) != 1 || len(rep.Modified) != 0 {
 		t.Errorf("新增 %+v 删除 %+v 修改 %+v", rep.Added, rep.Deleted, rep.Modified)
 	}
 }
@@ -153,14 +145,14 @@ func TestBaselineSeesChangeInHighlyCompressedFile(t *testing.T) {
 	a, b := make([]byte, 8<<20), make([]byte, 8<<20)
 	b[7] = 1
 	st := openTest(t)
-	base, err := st.CaptureBaselineZip(relA, gbkZip(t, "zero.bin", string(a)))
+	base, err := st.CaptureBaselineZip(relA, gbkZip(t, "demo-a/BOOT-INF/zero.bin", string(a), "说明.txt", "x"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep := st.compareSnapshots(base, capture(t, st, relB, map[string][]byte{"zero.bin": b}), "manual"); len(rep.Modified) != 1 {
+	if rep := savedCompare(t, st, base, capture(t, st, relB, map[string][]byte{"demo-a/BOOT-INF/zero.bin": b})); len(rep.Modified) != 1 {
 		t.Errorf("%+v", rep.Modified)
 	}
-	if rep := st.compareSnapshots(base, capture(t, st, relB, map[string][]byte{"zero.bin": a}), "manual"); len(rep.Modified)+len(rep.Added)+len(rep.Deleted) != 0 {
+	if rep := savedCompare(t, st, base, capture(t, st, relB, map[string][]byte{"demo-a/BOOT-INF/zero.bin": a})); len(rep.Modified)+len(rep.Added)+len(rep.Deleted) != 0 {
 		t.Errorf("%+v", rep)
 	}
 }
@@ -193,7 +185,7 @@ func TestBaselineKeepsLargeFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep := st.compareSnapshots(base, folder, "manual")
+	rep := savedCompare(t, st, base, folder)
 	if len(rep.Added)+len(rep.Deleted)+len(rep.Modified) != 0 || len(base.Files) != 4 {
 		t.Fatalf("%d 条，新增 %+v 删除 %+v 修改 %+v", len(base.Files), rep.Added, rep.Deleted, rep.Modified)
 	}
@@ -250,14 +242,14 @@ func TestGarbledSQLModuleFollowsItsFiles(t *testing.T) {
 	old, now := snap(bad("账务"), "other"), snap("账务", "other")
 	now.Files = append(now.Files, FileRecord{Path: "贷款.jar!/丙.xml", SHA256: "3"})
 	now.SQLEntries = append(now.SQLEntries, SQLEntry{Module: "贷款"})
-	if a, _ := alignLegacyNames(old, now); a.SQLEntries[0].Module != "账务" {
+	if a := withNamesOf(old, now); a.SQLEntries[0].Module != "账务" {
 		t.Errorf("module %q, want 账务", a.SQLEntries[0].Module)
 	}
 	// Nothing proves which package this was.
 	gone := snap(bad("账务"), "other")
 	other := snap("贷款", "other")
 	other.Files[0].SHA256 = "9"
-	if a, _ := alignLegacyNames(gone, other); a.SQLEntries[0].Module == "贷款" {
+	if a := withNamesOf(gone, other); a.SQLEntries[0].Module == "贷款" {
 		t.Error("a module was renamed without proof")
 	}
 }

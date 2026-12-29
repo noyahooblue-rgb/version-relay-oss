@@ -211,7 +211,7 @@
     <h2 id="h-vf" class="sr-only">版本</h2>
     {{/* 三段：每个子版本的最新版（大卡）、深色的发布条（当前该做什么 + 唯一的主按钮 + 四步进度 + 勾选）、旧版本（一行一个）。
          #pv-latest 和 #pv-old 由 jfrog.js 渲染；发布条是固定节点，刷新卡片时不会丢焦点。 */}}
-    <div id="jfrog-detail">
+    <div id="jfrog-detail"{{if .VersionOrder}} data-order="{{.VersionOrder}}"{{end}}>
       <div class="pv-latest" id="pv-latest">
         <article class="vf-card is-latest vf-skel"><div class="skel late" style="width:45%"></div><div class="skel late" style="width:80%"></div></article>
       </div>
@@ -283,7 +283,7 @@
   <section class="section" aria-labelledby="h-vf-anon">
     <h2 id="h-vf-anon" class="sr-only">版本</h2>
     {{/* app.js（VR.groupAnonCards）把每个子版本的最新版排成大卡，其余收进「旧版本」；没有脚本时按原顺序全部显示。 */}}
-    <div class="pv-latest" id="anon-cards">
+    <div class="pv-latest" id="anon-cards"{{if .VersionOrder}} data-order="{{.VersionOrder}}"{{end}}>
       {{range .Entries}}{{if .Dir}}
       <article class="vf-card is-latest" data-name="{{.Name}}">
         <header><span class="pv-label"></span>{{if $.Sealed}}<span class="cap" data-tone="sealed"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>已封版</span>{{end}}</header>
@@ -291,17 +291,25 @@
         {{/* 主要文件（最大的 3 个，名称 + 大小）：0.8.3 第三批 #12 起有此块，数据原走免登录 GET /api/list 逐卡填充；0.8.4 第 3 项改用服务端 preview_files，渲染时内嵌 data-preview-files，app.js 只渲染、不再请求；文件夹没有文件时不带该属性，整块不显示。 */}}
         <ul class="vf-files"{{if .PreviewJSON}} data-preview-files="{{.PreviewJSON}}"{{end}} aria-label="{{.Name}} 的主要文件" hidden></ul>
         {{if and $.DiffEnabled .Diff}}
-          {{/* rc6 B1: a 正式版本 shows the same-batch line (if any) and the cross-batch line. */}}
-          {{if eq .Diff.State "ready"}}
-          {{if .Diff.SameBatchReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="same_batch" data-sql-change="{{if gt .Diff.SameBatchSQL 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.SameBatchReportID}}">{{.Diff.SameBatchSummary}}</a>{{else if .Diff.SameBatchError}}<div class="vf-diff-bar is-error" data-diff-state="failed" data-diff-line="same_batch">比本批次上一次失败：{{.Diff.SameBatchError}}</div>{{end}}
-          {{if .Diff.ReportID}}<a class="vf-diff-bar" data-diff-state="ready" data-diff-line="cross_batch" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比上批次：无变化{{end}}</a>
-          {{else}}<a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">比上批次：无基线，可手动选</a>{{end}}
-          {{else if eq .Diff.State "no_baseline"}}
-          <a class="vf-diff-bar is-nobase" data-diff-state="no_baseline" href="/diff?target={{$.LayerRel}}/{{.Name}}">首个版本，无基线（可在比对页选基线）</a>
-          {{else if eq .Diff.State "pending"}}
-          <div class="vf-diff-bar is-pending" data-diff-state="pending">比对中</div>
+          {{/* 0.9.4：跟谁比由人在比对页选，这里只显示比没比过和最近一次的结果。jfrog.js 的 diffBarHTML 是同一套说法。 */}}
+          {{$pick := printf "/diff?target=%s/%s" $.LayerRel .Name}}
+          {{if eq .Diff.State "pending"}}
+          <div class="vf-diff-bar is-pending" data-diff-state="pending">正在准备比对数据</div>
           {{else if eq .Diff.State "failed"}}
-          <div class="vf-diff-bar is-error" data-diff-state="failed">比对失败：{{.Diff.Error}}</div>
+          <div class="vf-diff-bar is-error" data-diff-state="failed">比对数据没有建成：{{.Diff.Error}}</div>
+          {{else if and (eq .Diff.State "ready") .Diff.ReportID}}
+          <a class="vf-diff-bar" data-diff-state="ready" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比对结果{{end}}</a>
+          {{if eq .Diff.Job "running"}}<a class="vf-diff-bar is-pending" data-diff-note href="{{$pick}}">正在重新比</a>
+          {{else if .Diff.Job}}<a class="vf-diff-bar is-error" data-diff-note href="{{$pick}}">最近一次比对没有完成，上面是以前的结果，请重新比</a>
+          {{else if lt .Diff.Rules 2}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">旧规则的结果，建议重新比</a>
+          {{else if .Diff.Later}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">后来多了 {{.Diff.Later}}，可以重新比</a>
+          {{else if .Diff.RulesChanged}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">比对名单改过，可以重新比</a>{{end}}
+          {{else if eq .Diff.Job "running"}}
+          <a class="vf-diff-bar is-pending" data-diff-state="running" href="{{$pick}}">比对中</a>
+          {{else if .Diff.Job}}
+          <a class="vf-diff-bar is-error" data-diff-state="not_compared" href="{{$pick}}">上次比对没有完成，请重新比</a>
+          {{else}}
+          <a class="vf-diff-bar is-nobase" data-diff-state="not_compared" href="{{$pick}}">未比对</a>
           {{end}}
         {{end}}
         <footer>
@@ -408,7 +416,8 @@
       {{$verRel := .VersionRel}}
       <div class="br-chain-item">
         <span class="br-chain-num" data-build-of="{{.VersionName}}" aria-hidden="true"></span>
-        <div><a class="br-chain-ver" href="{{.Permalink}}">{{.VersionName}}</a><div class="br-chain-label">{{.ChainLabel}}</div></div>
+        <div><a class="br-chain-ver" href="{{.Permalink}}">{{.VersionName}}</a>{{if .Recent}} <span class="cap" data-tone="sealed">最新</span>{{end}}<div class="br-chain-label">{{.ChainLabel}}</div>
+          {{if .Recent}}<div class="br-chain-recent">之前：{{range .Recent}}<a href="{{.Permalink}}" title="{{.VersionName}}" data-build-of="{{.VersionName}}">{{.VersionName}}</a>{{end}}</div>{{end}}</div>
         <div class="br-chain-files">{{range .TopFiles}}<a class="br-chain-file" href="/dl/{{$verRel}}/{{.}}" title="{{.}}">{{.}}</a>{{end}}</div>
         <a class="btn btn-sm" href="{{.LatestURL}}">最新版书签</a>
       </div>

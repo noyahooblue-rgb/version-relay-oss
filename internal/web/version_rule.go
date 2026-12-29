@@ -77,7 +77,7 @@ func readVersionRow(pattern, name string) versionRuleRow {
 // {pattern, names} (sysadmin only). It changes nothing. An empty pattern
 // means the rule in force.
 func (s *Server) handleVersionRulePreview(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardAdmin(w, r); !ok {
+	if _, ok := s.guardAdmin(w, r); !ok || s.configUnread(w) {
 		return
 	}
 	var req versionRuleReq

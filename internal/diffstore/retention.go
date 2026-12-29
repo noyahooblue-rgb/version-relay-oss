@@ -100,7 +100,7 @@ func subKey(m SnapshotMeta) string {
 
 // keepReasonsLocked evaluates the §2.2(3) keep reasons for every live
 // snapshot.
-func (s *Store) keepReasonsLocked() map[string]string {
+func (s *Store) keepReasonsLocked(facts orderFacts) map[string]string {
 	why := map[string]string{}
 	add := func(id, reason string) {
 		if _, ok := why[id]; !ok {
@@ -109,18 +109,37 @@ func (s *Store) keepReasonsLocked() map[string]string {
 	}
 	live := func(m SnapshotMeta) bool { return !m.Superseded && !recycled(m) }
 
-	// 3. production, 4. manual chain baselines.
+	// 3. production.
 	for _, m := range s.state.Snapshots {
 		if m.Production && !recycled(m) {
 			add(m.ID, "已上生产")
 		}
 	}
-	for _, id := range s.state.ChainBaselines {
-		add(id, "手动指定的链基线")
+	// 6. a comparison still running uses it. One that a person started may
+	// use any release of the sub-version: which ones is only known once it
+	// has its turn.
+	busy := map[string]bool{}
+	for rel, c := range s.state.Cards {
+		if c.Job == JobRunning {
+			for _, m := range s.state.Snapshots {
+				if m.VersionRel == rel {
+					busy[subKey(m)] = true
+				}
+			}
+		}
 	}
-	// 6. a comparison still running uses it.
+	for _, m := range s.state.Snapshots {
+		if m.LayerType != LayerFormal || recycled(m) {
+			continue
+		}
+		if busy[subKey(m)] {
+			add(m.ID, "有比对进行中")
+		} else if m.PartsRules == "" && !m.Superseded {
+			add(m.ID, "模块清单还没有算好")
+		}
+	}
 	for _, c := range s.state.Cards {
-		if c.State == "pending" {
+		if c.State == CardPending || c.Job == JobRunning {
 			if c.SnapshotID != "" {
 				add(c.SnapshotID, "有比对进行中")
 			}
@@ -164,6 +183,30 @@ func (s *Store) keepReasonsLocked() map[string]string {
 			add(list[1].ID, "上一批次正式版基线")
 		}
 	}
+	// 0.9.4: the last two releases that shipped a module (its next
+	// baseline, and the one that tells whether a fix got lost), and the
+	// last one that shipped a configuration file.
+	done := map[string]bool{}
+	limit := map[string]int{PartModule: 2, PartConfig: 1}
+	for _, m := range s.state.Snapshots {
+		if !live(m) || m.Unrecognized || m.LayerType != LayerFormal || done[subKey(m)] {
+			continue
+		}
+		done[subKey(m)] = true
+		line := releaseLine(s.state.Snapshots, m, facts)
+		count := map[string]int{}
+		for i := len(line) - 1; i >= 0; i-- {
+			if recycled(line[i]) {
+				continue
+			}
+			for _, p := range line[i].Parts {
+				if count[p.Key] < limit[p.Kind] {
+					count[p.Key]++
+					add(line[i].ID, "有模块最近两次出包在这里")
+				}
+			}
+		}
+	}
 	// 5. the version folder is still there.
 	if s.folderExists != nil {
 		for _, m := range s.state.Snapshots {
@@ -179,6 +222,7 @@ func (s *Store) keepReasonsLocked() map[string]string {
 // grace period, applies the space cap to recyclable snapshots only,
 // and runs blob GC once if anything was recycled.
 func (s *Store) RunRetention() RetentionResult {
+	s.refreshParts(true) // which releases are needed goes by their parts
 	s.retainMu.Lock()
 	defer s.retainMu.Unlock()
 	if s.isDegraded() {
@@ -187,8 +231,9 @@ func (s *Store) RunRetention() RetentionResult {
 	now := s.clock()
 	grace := time.Duration(s.Config().GraceDays) * 24 * time.Hour
 
+	facts := s.orderFacts()
 	s.mu.Lock()
-	why := s.keepReasonsLocked()
+	why := s.keepReasonsLocked(facts)
 	var gone []string
 	changed := false
 	for i := range s.state.Snapshots {

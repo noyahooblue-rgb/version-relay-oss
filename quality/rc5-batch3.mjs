@@ -6,8 +6,8 @@
 //   - no version is captured again (one snapshot per version, API);
 //   - each dropdown lists every version name once, grouped by
 //     batch / type / sub-version (<optgroup>);
-//   - "与…比对" (?target=) puts the target on the right and its default
-//     baseline (v1.6 rules) on the left.
+//   - "与…比对" (?target=) picks the target and suggests the release that
+//     shipped its module last (0.9.4).
 // Usage: BASE_URL=... SMOKE_USER=... SMOKE_PASS=... node quality/rc5-batch3.mjs
 import { chromium } from "playwright";
 
@@ -65,28 +65,26 @@ for (const s of all.snapshots || []) {
 check(Object.keys(perVersion).length === 3, "three versions in DEMO-BATCH2 have snapshots (" + Object.keys(perVersion).length + ")");
 for (const [rel, n] of Object.entries(perVersion)) check(n === 1, `${rel.split("/").pop()}: ${n} snapshot(s) after two unchanged reseals, want 1`);
 
-// Dropdowns: unique option text, grouped.
-await page.goto(base + "/diff", { waitUntil: "networkidle" });
-for (const sel of ["#sel-old-snap", "#sel-new-snap"]) {
+// "与…比对" picks the target. Dropdowns: unique option text, grouped.
+const target = layer + "/DEMO-G-APP_V01.1Y_B44";
+await page.goto(base + "/diff?target=" + encodeURIComponent(target), { waitUntil: "networkidle" });
+await page.locator(".df-plan").first().waitFor({ timeout: 10000 }).catch(() => {});
+for (const [sel, least, groups] of [["#sel-new-snap", 4, 2], ['[data-pick="all"]', 2, 1]]) {
   const r = await page.evaluate(id => {
     const el = document.querySelector(id);
     const texts = Array.from(el.querySelectorAll("option")).map(o => o.textContent);
     return { texts, groups: el.querySelectorAll("optgroup").length };
   }, sel);
   const dup = r.texts.filter((t, i) => r.texts.indexOf(t) !== i);
-  check(r.texts.length >= 4 && dup.length === 0, `${sel}: ${r.texts.length} options, duplicates: ${JSON.stringify(dup)}`);
-  check(r.groups >= 3, `${sel}: grouped into ${r.groups} optgroup(s)`);
+  check(r.texts.length >= least && dup.length === 0, `${sel}: ${r.texts.length} options, duplicates: ${JSON.stringify(dup)}`);
+  check(r.groups >= groups, `${sel}: grouped into ${r.groups} optgroup(s)`);
 }
-
-// "与…比对": target right, its default baseline left.
-const target = layer + "/DEMO-G-APP_V01.1Y_B44";
-await page.goto(base + "/diff?target=" + encodeURIComponent(target), { waitUntil: "networkidle" });
-const picked = await page.evaluate(() => {
-  const t = s => { const o = document.querySelector(s).selectedOptions[0]; return o ? o.textContent : ""; };
-  return { left: t("#sel-old-snap"), right: t("#sel-new-snap") };
-});
-check(picked.right.startsWith("DEMO-G-APP_V01.1Y_B44"), "right side is the target: " + picked.right);
-check(picked.left.startsWith("DEMO-G-APP_V01.1Y_B43"), "left side is its default baseline B43 (previous batch formal): " + picked.left);
+const picked = await page.evaluate(() => ({
+  version: document.querySelector("#sel-new-snap").selectedOptions[0].textContent,
+  modules: Array.from(document.querySelectorAll(".df-plan-table select")).map(s => s.selectedOptions[0].textContent),
+}));
+check(picked.version.startsWith("DEMO-G-APP_V01.1Y_B44"), "the target is picked: " + picked.version);
+check(picked.modules.length === 1 && picked.modules[0] === "DEMO-G-APP_V01.1Y_B43", "its module is compared with B43 (previous batch): " + picked.modules);
 
 await browser.close();
 for (const l of ok) console.log("PASS " + l);

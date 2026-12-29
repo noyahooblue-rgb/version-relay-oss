@@ -1501,9 +1501,9 @@
       var sub = "sub" in g ? g.sub || "" : letter ? letter[0].toUpperCase() : "";
       if (!verRuleDefault || !sub) {
         if (!build) return alone;
-        // 构建号前紧挨着的单个字母一起显示（_B43.1 显示 B43.1）
+        // 构建号前紧挨着的几个字母一起显示（_B43.1 显示 B43.1，_SP33 显示 SP33，_PTF30 显示 PTF30）
         var pos = (r.indices && r.indices.groups) || {}, lead = name.length - name.trimStart().length;
-        var at = pos.build ? lead + pos.build[0] : name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z])$/.exec(name.slice(0, at));
+        var at = pos.build ? lead + pos.build[0] : name.lastIndexOf(build), pre = /(?:^|[^A-Za-z])([A-Za-z]{1,4})$/.exec(name.slice(0, at));
         // 大卡上连版本一起写（2.3.18 B7.10）：没有子版本标签，只写构建号看不出是哪一版
         var from = !ver ? at : pos.ver ? lead + pos.ver[0] : name.lastIndexOf(ver, at - ver.length);
         var app = (g.region ? g.region + "-" : "") + (g.app || "");
@@ -1542,8 +1542,17 @@
     var text = p.full || p.build, pre = p.num ? text.slice(0, text.length - p.num.length) : "";
     return (pre ? "<small>" + VR.esc(pre) + "</small>" : "") + VR.esc(p.num);
   };
-  VR.verGroups = function (names) {
-    var order = [], by = {};
+  // rank：服务端给的先后（新→旧）。正式版本按批次的投产时间排，只看名字里的数字排不出来；
+  // 没有 rank，或名字不在里面（刚传上来的）时，仍按数字排。
+  VR.verGroups = function (names, rank) {
+    var order = [], by = {}, at = {};
+    (rank || []).forEach(function (n, i) { at[n] = i; });
+    function newer(a, b) {
+      var i = at[a.name], j = at[b.name];
+      if (i !== undefined && j !== undefined) return i - j;
+      if (i !== undefined || j !== undefined) return i === undefined ? -1 : 1;
+      return newerFirst(a, b);
+    }
     names.forEach(function (n) {
       var p = VR.verParts(n);
       p.name = n;
@@ -1553,12 +1562,16 @@
     var subs = {};
     order.forEach(function (k) { var s = by[k][0].sub; subs[s] = (subs[s] || 0) + 1; });
     return order.map(function (k) {
-      var l = by[k].sort(newerFirst), p = l[0], label = "";
+      var l = by[k].sort(newer), p = l[0], label = "";
       // 同一层有两个应用用了同一个子版本号时，标签带上完整前缀以免混淆
       if (p.sub) label = subs[p.sub] < 2 ? "子版本 " + p.sub : p.app ? p.app + " 子版本 " + p.sub : k;
       else label = p.app;
       return { key: k, sub: p.sub, label: label, latest: p, older: l.slice(1) };
     });
+  };
+  // 层页面写在 data-order 里的先后
+  VR.verOrder = function (el) {
+    try { return JSON.parse((el && el.getAttribute("data-order")) || "[]"); } catch (e) { return []; }
   };
   VR.groupAnonCards = function () {
     var box = document.getElementById("anon-cards");
@@ -1568,7 +1581,7 @@
     var old = document.createElement("section");
     old.className = "pv-old";
     old.innerHTML = '<div class="section-head"><h2>旧版本</h2></div>';
-    VR.verGroups(Object.keys(cards)).forEach(function (g) {
+    VR.verGroups(Object.keys(cards), VR.verOrder(box)).forEach(function (g) {
       var top = cards[g.latest.name];
       top.querySelector(".pv-label").textContent = g.label;
       top.querySelector(".pv-num").innerHTML = VR.bigBuild(g.latest);
@@ -1594,7 +1607,7 @@
   VR.groupAnonCards();
   document.querySelectorAll("[data-build-of]").forEach(function (el) {
     var p = VR.verParts(el.getAttribute("data-build-of"));
-    el.textContent = p.num ? p.build : "";
+    if (p.num || el.tagName !== "A") el.textContent = p.num ? p.build : "";
   });
 
   // ---------- self-service password change ----------

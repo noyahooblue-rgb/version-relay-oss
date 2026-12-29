@@ -63,14 +63,15 @@ func TestRedesignV2DiffUI(t *testing.T) {
 		t.Fatalf("diff.css must use --fs-* tokens only, found %q", m)
 	}
 
-	// 3. Compiled bundle under 50KB with key structures, postForm (no bad_response swallow), and endpoints.
+	// 3. Compiled bundle under 64KB (50KB before 0.9.4 added choosing
+	// versions, the overview and the list of own jars) with key structures, postForm (no bad_response swallow), and endpoints.
 	jsRec := doAuthGET(t, srv, "/static/dist/diff.js", ck, "")
 	if jsRec.Code != http.StatusOK {
 		t.Fatalf("GET /static/dist/diff.js = %d", jsRec.Code)
 	}
 	js := jsRec.Body.String()
-	if len(js) > 50*1024 {
-		t.Fatalf("diff.js bundle too large: %d bytes (limit 50KB)", len(js))
+	if len(js) > 64*1024 {
+		t.Fatalf("diff.js bundle too large: %d bytes (limit 64KB)", len(js))
 	}
 	for _, want := range []string{
 		`df-main`,
@@ -78,7 +79,9 @@ func TestRedesignV2DiffUI(t *testing.T) {
 		`bad_response`,
 		`撤销已上生产`,
 		`标为已上生产`,
-		`default_baseline_id`,
+		`/api/diff/plan`,
+		`/api/diff/jobs`,
+		`/api/admin/diff/own-modules`,
 		`/api/diff/report`,
 		`/api/diff/snapshots`,
 		`/api/diff/compare`,

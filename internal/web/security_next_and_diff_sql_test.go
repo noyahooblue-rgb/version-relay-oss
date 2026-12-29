@@ -154,8 +154,8 @@ func TestDiffCompareStripsSQLWhenNoPermission(t *testing.T) {
 	writeDemoJar(t, filepath.Join(v1Dir, "demo-order-1.0.jar"), "mapper/OrderMapper.xml", m1)
 	writeDemoJar(t, filepath.Join(v2Dir, "demo-order-1.0.jar"), "mapper/OrderMapper.xml", m2)
 
-	srv.captureAndDiffVersionFolder(v1Rel, v1Dir)
-	srv.captureAndDiffVersionFolder(v2Rel, v2Dir)
+	srv.captureVersionFolder(v1Rel, v1Dir, "")
+	srv.captureVersionFolder(v2Rel, v2Dir, "")
 	snaps := srv.diffs.ListSnapshots("")
 	var oldID, newID string
 	for _, s := range snaps {
@@ -213,43 +213,6 @@ func TestDiffCompareStripsSQLWhenNoPermission(t *testing.T) {
 	}
 	if strings.Contains(parsed.Report.SummaryText, "SQL") {
 		t.Fatalf("POST /api/diff/compare summary_text leaked SQL info: %q", parsed.Report.SummaryText)
-	}
-
-	// POST /api/diff/baseline with pair IDs must also strip SQL fields when FeatureSQLList=false.
-	baseBody := `{"baseline_id":"` + oldID + `","target_id":"` + newID + `"}`
-	baseRec := doAuthPOST(t, srv, "/api/diff/baseline", baseBody, ck, csrf)
-	if baseRec.Code != http.StatusOK {
-		t.Fatalf("POST /api/diff/baseline = %d: %s", baseRec.Code, baseRec.Body.String())
-	}
-	var baseParsed struct {
-		OK     bool `json:"ok"`
-		CanSQL bool `json:"can_sql"`
-		Report struct {
-			SQLChanges    []any  `json:"sql_changes"`
-			SQLGroups     []any  `json:"sql_groups"`
-			SQLDDLChanges []any  `json:"sql_ddl_changes"`
-			SQLModules    []any  `json:"sql_modules"`
-			SQLUnparsable []any  `json:"sql_unparsable"`
-			SQLUnscanned  []any  `json:"sql_unscanned"`
-			SQLPartial    bool   `json:"sql_partial"`
-			SQLLegacy     bool   `json:"sql_legacy"`
-			SummaryText   string `json:"summary_text"`
-		} `json:"report"`
-	}
-	if err := json.Unmarshal(baseRec.Body.Bytes(), &baseParsed); err != nil {
-		t.Fatalf("unmarshal baseline response: %v", err)
-	}
-	if !baseParsed.OK || baseParsed.CanSQL {
-		t.Fatalf("baseline returned ok=%v can_sql=%v when FeatureSQLList=false", baseParsed.OK, baseParsed.CanSQL)
-	}
-	if len(baseParsed.Report.SQLChanges) != 0 || len(baseParsed.Report.SQLGroups) != 0 ||
-		len(baseParsed.Report.SQLDDLChanges) != 0 || len(baseParsed.Report.SQLModules) != 0 ||
-		len(baseParsed.Report.SQLUnparsable) != 0 || len(baseParsed.Report.SQLUnscanned) != 0 ||
-		baseParsed.Report.SQLPartial || baseParsed.Report.SQLLegacy {
-		t.Fatalf("POST /api/diff/baseline leaked SQL fields when FeatureSQLList=false: %+v", baseParsed.Report)
-	}
-	if strings.Contains(baseParsed.Report.SummaryText, "SQL") {
-		t.Fatalf("POST /api/diff/baseline summary_text leaked SQL info: %q", baseParsed.Report.SummaryText)
 	}
 
 	// Re-enable FeatureSQLList: both /api/diff/report and /api/diff/compare itself must preserve sql_changes.

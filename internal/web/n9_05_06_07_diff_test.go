@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -125,6 +126,22 @@ func waitForCardReady(t *testing.T, srv *Server, verRel string) *diffstore.CardS
 	return nil
 }
 
+// captureAndCompare takes a snapshot of a version and compares it as
+// suggested, as a person would on the 比对 page.
+func captureAndCompare(t *testing.T, srv *Server, rel, abs string) {
+	t.Helper()
+	if !srv.DiffStore().HasLiveSnapshot(rel) {
+		srv.captureVersionFolder(rel, abs, "")
+	}
+	m, ok := srv.DiffStore().FindSnapshotByVersionRel(rel)
+	if !ok {
+		t.Fatalf("%s was not captured", rel)
+	}
+	if _, err := srv.runCompare(diffstore.CompareRequest{NewID: m.ID, Pick: diffstore.PickSuggested, By: m2User}, m, m2User, "192.0.2.10"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func loginAdminForTest(t *testing.T, srv *Server) (*http.Cookie, string) {
 	t.Helper()
 	promoteTestAdmin(t, srv)
@@ -184,8 +201,8 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 	// Capture B44.10 first (old), then B44.01 (new) on the same feature chain (v1.6: same batch + same subversion).
 	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
-	srv.captureAndDiffVersionFolder(oldRel, oldDir)
-	srv.captureAndDiffVersionFolder(newRel, newDir)
+	captureAndCompare(t, srv, oldRel, oldDir)
+	captureAndCompare(t, srv, newRel, newDir)
 
 	csNew := waitForCardReady(t, srv, newRel)
 	if csNew.State != "ready" || csNew.ReportID == "" {
@@ -218,6 +235,12 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 		gotModified[i] = f.Path
 	}
 
+	// 0.9.4: a third-party jar has its own list, an opened jar is no change
+	// of its own, and what lies beside the module jars is only counted.
+	beside := func(p string) bool {
+		return strings.Contains(p, "/lib/thirdparty-") || strings.HasSuffix(p, "/demo-util-1.0.jar") || !strings.Contains(p, "!/BOOT-INF/") && !strings.HasSuffix(p, ".yml")
+	}
+	expAdded, expDeleted, expModified = slices.DeleteFunc(expAdded, beside), slices.DeleteFunc(expDeleted, beside), slices.DeleteFunc(expModified, beside)
 	if !reflect.DeepEqual(gotAdded, expAdded) {
 		t.Fatalf("N9-05 ① added mismatch:\ngot = %v\nwant= %v", gotAdded, expAdded)
 	}
@@ -262,7 +285,7 @@ func TestN9_05_1_And_2_SampleDiffMatchesExpectedAndSurvivesFolderDelete(t *testi
 	if err := json.Unmarshal(cmpRec.Body.Bytes(), &cmpResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(cmpResp.Report.Added) != 7 || len(cmpResp.Report.Deleted) != 5 || len(cmpResp.Report.Modified) != 8 {
+	if len(cmpResp.Report.Added) != 2 || len(cmpResp.Report.Deleted) != 1 || len(cmpResp.Report.Modified) != 3 {
 		t.Fatalf("N9-05 ② post-delete diff counts mismatch: +%d ~%d -%d",
 			len(cmpResp.Report.Added), len(cmpResp.Report.Modified), len(cmpResp.Report.Deleted))
 	}
@@ -406,8 +429,8 @@ func TestN9_05_6_UnrecognizedVersionSealsAndManualDiffs(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(v2Abs, "app.yml"), []byte("port: 9090\n"), 0o644)
 
 	// Capture both unrecognized versions: must NOT error, must mark Unrecognized=true.
-	srv.captureAndDiffVersionFolder(v1Rel, v1Abs)
-	srv.captureAndDiffVersionFolder(v2Rel, v2Abs)
+	srv.captureVersionFolder(v1Rel, v1Abs, "")
+	srv.captureVersionFolder(v2Rel, v2Abs, "")
 
 	m1, ok1 := srv.DiffStore().FindSnapshotByVersionRel(v1Rel)
 	m2, ok2 := srv.DiffStore().FindSnapshotByVersionRel(v2Rel)
@@ -441,8 +464,8 @@ func TestN9_06_SQLChangeListAllSourcesAndNormalization(t *testing.T) {
 
 	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
-	srv.captureAndDiffVersionFolder(oldRel, oldDir)
-	srv.captureAndDiffVersionFolder(newRel, newDir)
+	captureAndCompare(t, srv, oldRel, oldDir)
+	captureAndCompare(t, srv, newRel, newDir)
 	cs := waitForCardReady(t, srv, newRel)
 
 	// Query /api/diff/sql?id=<reportID>
@@ -484,16 +507,16 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 
 	oldRel := "DEMO-PROJ/DEMO-BATCH0/正式版本/DEMO-G-APP_V01.1Y_B44.00" // rc6: the earlier batch is the cross-batch baseline
 	newRel := layerRel + "/DEMO-G-APP_V01.1Y_B44.01"
-	srv.captureAndDiffVersionFolder(oldRel, oldDir)
-	srv.captureAndDiffVersionFolder(newRel, newDir)
+	captureAndCompare(t, srv, oldRel, oldDir)
+	captureAndCompare(t, srv, newRel, newDir)
 	cs := waitForCardReady(t, srv, newRel)
 
-	// N9-07 ①: card counts match report exactly (7 added, 8 modified, 5
+	// N9-07 ①: card counts match report exactly (2 added, 3 modified, 1
 	// deleted; rc5 §4.3(3) D-2: 1 SQL change, the new mapper statement).
-	if cs.AddedCount != 7 || cs.ModifiedCount != 8 || cs.DeletedCount != 5 || cs.SQLChangeCount != 1 {
+	if cs.AddedCount != 2 || cs.ModifiedCount != 3 || cs.DeletedCount != 1 || cs.SQLChangeCount != 1 {
 		t.Fatalf("N9-07 ① card counts mismatch: %+v", cs)
 	}
-	wantText := "比上批次 DEMO-BATCH0：新增 7、修改 8、删除 5 个文件；SQL 变化 1 条"
+	wantText := "比 DEMO-G-APP_V01.1Y_B44.00：新增 2、修改 3、删除 1 个文件；SQL 变化 1 条；第三方 JAR 变化 1 个；2 处要留意"
 	if cs.SummaryText != wantText {
 		t.Fatalf("N9-07 ① card text = %q, want %q", cs.SummaryText, wantText)
 	}
@@ -538,7 +561,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 		ModifiedCount:  1,
 		DeletedCount:   0,
 		SQLChangeCount: 0,
-		SummaryText:    diffstore.FormatCardSummary(0, 1, 0, 0),
+		SummaryText:    diffstore.CardLine("", 0, 1, 0, 0, true),
 	})
 	devBrowse2 := doAuthGET(t, srv, "/browse/"+url.PathEscape("DEMO-PROJ")+"/"+url.PathEscape("DEMO-BATCH")+"/"+url.PathEscape("正式版本"), nil, "198.19.5.42:12345")
 	if !strings.Contains(devBrowse2.Body.String(), `data-sql-change="0"`) {

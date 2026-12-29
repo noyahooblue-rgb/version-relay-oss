@@ -125,36 +125,23 @@ func TestRC5B3ChangeOrRulesMeanNewSnapshot(t *testing.T) {
 	}
 }
 
-// rc6 B1 (replaces §2.3-7 build ordering): a 功能版本 has no baseline
-// at all, whatever builds exist in its batch.
-func TestRC6B1FeatureHasNoBaseline(t *testing.T) {
-	s := b3Store(t)
-	feat := "DEMO-PROJ/DEMO-BATCH/功能版本/"
-	for _, v := range []string{"DEMO-G-APP_V01.1Y_B44.9", "DEMO-G-APP_V01.1Y_B44.10"} {
-		snap, err := s.CaptureFolder(feat+v, b3Dir(t, map[string]string{"a.txt": v}), "seal")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if prev, ok := s.FindPreviousInChain(snap.Meta); ok {
-			t.Fatalf("%s has baseline %s, want none", v, prev.VersionName)
-		}
-		if prev, ok := s.FindPrevFormalInBatch(snap.Meta); ok {
-			t.Fatalf("%s has a same-batch baseline %s, want none", v, prev.VersionName)
-		}
-		if cs := s.BuildCard(snap.Meta); cs != nil {
-			t.Fatalf("%s got a card %+v, want none", v, cs)
-		}
-	}
-}
-
-// §2.3-13 / §2.2(5): a version that was NOT deleted and is captured
-// again only because the rules changed keeps the previous version as
-// its baseline, never its own older snapshot.
-func TestRC5B3RuleReshootKeepsVersionBaseline(t *testing.T) {
+// A version captured again only because the rules changed, or uploaded
+// again under its name, is never held against its own older snapshot.
+func TestRC5B3ReshootKeepsVersionBaseline(t *testing.T) {
 	s := b3Store(t)
 	b1, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.01", b3Dir(t, map[string]string{"a.txt": "1"}))
 	d2 := b3Dir(t, map[string]string{"a.txt": "2"})
-	b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.02", d2)
+	first, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.02", d2)
+	check := func(m SnapshotMeta) {
+		t.Helper()
+		p, err := s.Plan(m.ID)
+		if err != nil || len(p.Releases) != 1 || p.Parts[0].Last == nil || p.Parts[0].Last.ID != b1.Meta.ID {
+			t.Fatalf("plan %+v, %v; want only B44.01", p, err)
+		}
+		if got := metaByID(s, m.ID); got.FirstSealedAt != first.Meta.FirstSealedAt {
+			t.Fatalf("first sealed at %d, was %d", got.FirstSealedAt, first.Meta.FirstSealedAt)
+		}
+	}
 	cfg := s.Config()
 	cfg.OwnJarPrefixes = append(cfg.OwnJarPrefixes, "demo-extra-")
 	_ = s.SaveConfig(cfg)
@@ -162,36 +149,10 @@ func TestRC5B3RuleReshootKeepsVersionBaseline(t *testing.T) {
 	if reused {
 		t.Fatal("rule change reused")
 	}
-	// rc6: the previous 正式版本 of the batch is the same-batch line.
-	if prev, ok := s.FindPrevFormalInBatch(re.Meta); !ok || prev.ID != b1.Meta.ID {
-		t.Fatalf("baseline after a rule reshoot = %s, want B44.01", prev.VersionName)
-	}
-}
-
-// §2.3-3: B44.01 deleted and uploaded again with different content is
-// compared with its own earlier upload when no other version exists;
-// with identical content (rule reshoot) there is no baseline.
-func TestRC5B3SameNameReuploadBaseline(t *testing.T) {
-	s := b3Store(t)
-	dir := b3Dir(t, map[string]string{"a.txt": "old"})
-	old, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.01", dir)
-	_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte("new"), 0o644)
-	cur, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.01", dir)
-	prev, ok := s.FindPreviousInChain(cur.Meta)
-	if !ok || prev.ID != old.Meta.ID || prev.VersionRel != cur.Meta.VersionRel {
-		t.Fatalf("same-name re-upload baseline = %+v ok=%v, want the earlier B44.01", prev.ID, ok)
-	}
-
-	s2 := b3Store(t)
-	d := b3Dir(t, map[string]string{"a.txt": "same"})
-	b3Capture(t, s2, "DEMO-G-APP_V01.1Y_B44.01", d)
-	cfg := s2.Config()
-	cfg.OwnJarPrefixes = append(cfg.OwnJarPrefixes, "demo-extra-")
-	_ = s2.SaveConfig(cfg)
-	re, _ := b3Capture(t, s2, "DEMO-G-APP_V01.1Y_B44.01", d)
-	if p, ok := s2.FindPreviousInChain(re.Meta); ok {
-		t.Fatalf("identical content got its own older snapshot %s as baseline", p.ID)
-	}
+	check(re.Meta)
+	_ = os.WriteFile(filepath.Join(d2, "a.txt"), []byte("3"), 0o644)
+	again, _ := b3Capture(t, s, "DEMO-G-APP_V01.1Y_B44.02", d2)
+	check(again.Meta)
 }
 
 // §3.3-3: an upgraded install with duplicate snapshots per version is

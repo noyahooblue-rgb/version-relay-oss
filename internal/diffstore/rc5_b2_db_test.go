@@ -41,7 +41,11 @@ func legacyFixture(t *testing.T) (dataDir, diffDir string, stateRaw []byte) {
 	if err := s.SetCardSummary(&CardSummary{VersionRel: snaps[0].VersionRel, VersionName: snaps[0].VersionName, State: "no_baseline", SnapshotID: snaps[0].ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetChainBaseline(snaps[1].ChainKey, snaps[0].ID); err != nil {
+	s.mu.Lock()
+	s.state.ChainBaselines[snaps[1].ChainKey] = snaps[0].ID
+	err = s.saveStateLocked()
+	s.mu.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Compare(snaps[0].ID, snaps[1].ID, "chain"); err != nil {

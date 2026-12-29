@@ -76,7 +76,7 @@ func b7cCapture(t *testing.T, st *Store, ver string, fat []byte) *Snapshot {
 	if err := os.WriteFile(filepath.Join(dir, "demo-app.jar"), fat, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := st.CaptureFolder("DEMO-PROJ/DEMO-BATCH/功能版本/"+ver, dir, "seal")
+	snap, err := st.CaptureFolder("DEMO-PROJ/DEMO-BATCH/正式版本/"+ver, dir, "seal")
 	if err != nil {
 		t.Fatalf("capture %s: %v", ver, err)
 	}
@@ -160,16 +160,9 @@ func TestRC5B7cThirdPartyEntryChangeDetectedByCRC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mod []string
-	for _, f := range rep.Modified {
-		mod = append(mod, f.Path)
-	}
-	joined := strings.Join(mod, "\n")
-	if !strings.Contains(joined, "thirdparty-tool-1.0.jar!/org/thirdparty/Tool.class") {
-		t.Fatalf("changed third-party entry not reported: %v", mod)
-	}
-	if strings.Contains(joined, "Same.class") {
-		t.Fatalf("unchanged third-party entry reported as modified: %v", mod)
+	// 0.9.4: a jar that is not ours is one row, never a list of files.
+	if n := len(rep.Added) + len(rep.Modified) + len(rep.Deleted); n != 0 {
+		t.Fatalf("%d files of a third-party jar listed", n)
 	}
 	if len(rep.ThirdPartyJars) != 1 || rep.ThirdPartyJars[0].ChangeType != "modified" {
 		t.Fatalf("jar-level row must say modified: %+v", rep.ThirdPartyJars)
@@ -205,7 +198,7 @@ func TestRC5B7cMixedFormatsUnchangedJarIsQuiet(t *testing.T) {
 			old.Files[i].SHA256 = strings.Repeat("a", 64)
 		}
 	}
-	rep := st.compareSnapshots(old, newer, "manual")
+	rep := savedCompare(t, st, old, newer)
 	if len(rep.Modified) != 0 || len(rep.Added) != 0 || len(rep.Deleted) != 0 {
 		t.Fatalf("unchanged jar across formats must be quiet: mod=%+v add=%+v del=%+v", rep.Modified, rep.Added, rep.Deleted)
 	}
@@ -240,7 +233,7 @@ func TestRC5B7cMixedFormatsUnchangedJarNestedArchiveQuiet(t *testing.T) {
 		Size:   12,
 		SHA256: strings.Repeat("b", 64),
 	})
-	rep := st.compareSnapshots(old, newer, "manual")
+	rep := savedCompare(t, st, old, newer)
 	if len(rep.Deleted) != 0 || len(rep.Modified) != 0 || len(rep.Added) != 0 {
 		t.Fatalf("unchanged third-party jar across formats must not report legacy nested entries as deleted: del=%+v mod=%+v add=%+v", rep.Deleted, rep.Modified, rep.Added)
 	}

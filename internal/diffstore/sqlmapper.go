@@ -209,10 +209,10 @@ func (c Config) sqlInScope(fullPath string) bool {
 		}
 	}
 	inner := segs[len(segs)-1]
-	if strings.HasPrefix(inner, "BOOT-INF/classes/") || strings.HasPrefix(inner, "WEB-INF/classes/") {
+	if inClassesDir(inner) {
 		return true
 	}
-	return c.IsOwnJar(segs[len(segs)-2])
+	return c.IsOwnJar(segs[len(segs)-2]) || c.isDeployJar(strings.Join(segs[:len(segs)-1], "!/"))
 }
 
 func (c Config) sqlExcluded(name string) bool {
@@ -548,7 +548,7 @@ func (s *Store) sqlEntriesOf(snap *Snapshot) (entries []SQLEntry, ok bool) {
 	if snap.Meta.SQLVersion >= SQLRulesVersion {
 		return snap.SQLEntries, true
 	}
-	cfg := s.Config()
+	cfg := s.Config().forRelease(snap.Meta.Batch, snap.Meta.VersionName)
 	ok = true
 	var docs []*mapperDoc
 	for _, f := range snap.Files {

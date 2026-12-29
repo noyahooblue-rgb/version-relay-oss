@@ -165,6 +165,20 @@ jobs:
           /tmp/version-relay serve -config /tmp/vr2.yaml > /tmp/vr2.log 2>&1 &
           for i in $(seq 1 30); do curl -sf "http://${IP}:18100/api/health" && break; sleep 1; done
           BASE_URL="http://${IP}:18100" node quality/rc5-batch2.mjs
+      # 正式版本像真包那样组（SP、PTF 交错，每次出的模块不同），人选版本再比对；要一个还没封过版的服务
+      - name: Compare chosen versions
+        env:
+          SMOKE_USER: smokeadmin
+        run: |
+          IP=$(hostname -I | awk '{print $1}')
+          mkdir -p /tmp/vr3-root /tmp/vr3-data
+          python3 quality/compare-seed.py /tmp/vr3-root
+          printf 'server:\n  listen: "%s:18101"\nstorage:\n  root: "/tmp/vr3-root"\n  data_dir: "/tmp/vr3-data"\n' "$IP" > /tmp/vr3.yaml
+          printf '%s\n' "$SMOKE_PASS" | /tmp/version-relay useradd -config /tmp/vr3.yaml --password-stdin smokeadmin
+          /tmp/version-relay user role -config /tmp/vr3.yaml smokeadmin admin
+          /tmp/version-relay serve -config /tmp/vr3.yaml > /tmp/vr3.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf "http://${IP}:18101/api/health" && break; sleep 1; done
+          BASE_URL="http://${IP}:18101" SMOKE_OUT="compare-artifacts" node quality/compare.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -172,6 +186,7 @@ jobs:
           path: |
             smoke-artifacts-candidate/
             rc5-b1-artifacts/
+            compare-artifacts/
           retention-days: 7
   artifactory-speed:
     runs-on: ubuntu-latest

@@ -3,6 +3,7 @@
 用法: python3 docs/manual/tools/seed.py <存储根> <本地待上传目录> <JFrog 桩状态文件>
 """
 import hashlib
+import io
 import json
 import os
 import random
@@ -56,9 +57,35 @@ def app(path, new, sub):
     jar(path, entries)
 
 
+def package(modules):
+    """执行码：每个部署模块一个文件夹，里面是它的 jar，jar 的 lib 里是依赖。"""
+    def pack(entries):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, body in entries.items():
+                z.writestr(zipfile.ZipInfo(n, FIXED), body)
+        return buf.getvalue()
+
+    out = {"说明.txt": "示例\n"}
+    for mod, (rate, common) in modules.items():
+        out["%s/%s.jar" % (mod, mod)] = pack({
+            "BOOT-INF/classes/application.yml": "demo:\n  module: %s\n  rate: %s\n" % (mod, rate),
+            "BOOT-INF/lib/demo-common-1.0.jar": pack({"common.properties": "common.limit=%d\n" % common}),
+            "BOOT-INF/lib/demo-util-1.0.jar": pack({"util.properties": "util.size=1\n"}),
+            "BOOT-INF/lib/thirdparty-json-2.1.jar": pack({"json.txt": "json"}),
+            "BOOT-INF/lib/thirdparty-pool-5.0.jar": pack({"pool.txt": "pool"}),
+        })
+    return out
+
+
 def version(layer, name, new, sub, kb):
     d = os.path.join(root, layer, name)
-    app(os.path.join(d, "lib", "demo-core.jar"), new, sub)
+    formal = layer.endswith("正式版本")
+    app(os.path.join(d, "app", "demo-gateway.jar") if formal else os.path.join(d, "lib", "demo-core.jar"), new, sub)
+    if formal:
+        jar(os.path.join(d, "exe", "tsf_%s.zip" % name), package(
+            {"demo-order": (2, 20), "demo-pay": (2, 20), "demo-notice": (1, 20)} if new else
+            {"demo-order": (1, 10), "demo-pay": (1, 10), "demo-report": (1, 10), "demo-user": (1, 10)}))
     blob(os.path.join(d, "demo-app.zip"), kb)
     text(os.path.join(d, "发布说明.txt"), "示例发布说明\n1. 演示用，内容为虚构。\n")
 

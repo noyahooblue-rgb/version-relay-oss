@@ -338,6 +338,7 @@ func TestRC5B4SizeLimitsNotSilent(t *testing.T) {
 			b4E("m/HugeMapper.xml", b4Mapper("com.demo.huge.H", `<select id="h">SELECT 1</select>`)))})
 	_ = os.WriteFile(filepath.Join(dir, "demo-app.jar"), app, 0o644)
 	s := b3Store(t)
+	s.SetMaxNested(64 << 10) // nor may it be opened from a file
 	snap, err := s.CaptureFolder("DEMO-PROJ/DEMO-B44/正式版本/DEMO-G-APP_V01.1Y_B44.01", dir, "seal")
 	if err != nil {
 		t.Fatal(err)

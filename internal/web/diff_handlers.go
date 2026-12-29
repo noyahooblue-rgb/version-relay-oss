@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"version-relay/internal/access"
@@ -29,14 +30,15 @@ func (s *Server) canReadFeature(r *http.Request, feature string) bool {
 	return dec.Allowed
 }
 
-// triggerSealedLayerDiffs launches asynchronous snapshot capture + chain/feature
-// comparison for every version folder inside a newly sealed type layer (N9-05/06/07).
+// triggerSealedLayerDiffs captures a snapshot of every version folder inside
+// a newly sealed type layer. Since 0.9.4 nothing is compared until a person
+// asks for it (compare_handlers.go).
 // Runs in a background goroutine so sealing latency is not extended (N9-05 ③).
 func (s *Server) triggerSealedLayerDiffs(layerRel string) { s.queueLayerDiffs(layerRel, false) }
 
-// resumePendingDiffs takes up the versions whose card still says 比对中
-// from before a restart: the queue behind them ended with the process.
-// A layer unsealed meanwhile is compared when it is sealed again.
+// resumePendingDiffs takes up the versions whose snapshot was still to be
+// taken from before a restart: the queue behind them ended with the process.
+// A layer unsealed meanwhile is captured when it is sealed again.
 func (s *Server) resumePendingDiffs() {
 	if s.diffs == nil || s.seals == nil {
 		return
@@ -54,7 +56,7 @@ func (s *Server) resumePendingDiffs() {
 	}
 }
 
-// queueLayerDiffs captures and compares the versions of a sealed layer in
+// queueLayerDiffs captures the versions of a sealed layer in
 // the background; onlyPending leaves alone those whose card is settled.
 func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 	if s.diffs == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
@@ -97,7 +99,7 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			verRel := layerRel + "/" + e.Name()
 			cs, ok := s.diffs.GetCardSummary(verRel)
-			pending := ok && cs.State == "pending"
+			pending := ok && cs.WantsCapture()
 			if !pending && (onlyPending || s.diffs.Reusable(verRel, digests[e.Name()])) {
 				continue
 			}
@@ -108,15 +110,8 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 		return
 	}
 
-	// Immediately mark each folder's card as "pending" ("比对中") before spawning async work.
 	for _, name := range folders {
-		verRel := layerRel + "/" + name
-		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
-			VersionRel:  verRel,
-			VersionName: name,
-			State:       "pending",
-			SummaryText: "比对中",
-		})
+		_ = s.diffs.BeginCapture(layerRel + "/" + name)
 	}
 
 	// Close waits for the version being captured, not for the rest: a
@@ -130,42 +125,26 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 					return
 				default:
 				}
-				s.captureAndDiffVersionFolderDigest(layerRel+"/"+name, filepath.Join(abs, name), digests[name])
+				s.captureVersionFolder(layerRel+"/"+name, filepath.Join(abs, name), digests[name])
 			}
 		})
 	})
 }
 
-// captureAndDiffVersionFolder captures a snapshot for one version folder and
-// runs automatic chain comparison (plus formal-vs-last-feature comparison when
-// applicable), updating its N9-07 card summary.
-func (s *Server) captureAndDiffVersionFolder(verRel, verAbs string) {
-	s.captureAndDiffVersionFolderDigest(verRel, verAbs, "")
-}
-
-// captureAndDiffVersionFolderDigest is captureAndDiffVersionFolder with
-// the seal record's folder digest (empty: computed while capturing).
-func (s *Server) captureAndDiffVersionFolderDigest(verRel, verAbs, digest string) {
-	_, _, _, verName := diffstore.ParseLayerFromVersionRel(verRel)
-	// Reuse was ruled out above; capture, keeping the seal digest.
+// captureVersionFolder takes the snapshot of one version folder. digest is
+// the seal record's, or empty to work it out while capturing.
+func (s *Server) captureVersionFolder(verRel, verAbs, digest string) {
 	snap, _, err := s.diffs.CaptureFolderDigest(verRel, verAbs, "seal", digest)
 	if err != nil {
-		_ = s.diffs.SetCardSummary(&diffstore.CardSummary{
-			VersionRel:  verRel,
-			VersionName: verName,
-			State:       "failed",
-			Error:       s.sanitizePublic(err.Error()),
-		})
+		cause := s.captureCause(err)
+		_ = s.diffs.FailCapture(verRel, cause)
+		if s.captureFailed(verRel) {
+			s.auditOp("-", "-", "准备比对数据失败", verRel, cause)
+		}
 		return
 	}
-
-	// rc6 B1: a 正式版本 gets two conclusions (same batch, earlier
-	// batch); BuildCard returns nil for anything else.
-	if cs := s.diffs.BuildCard(snap.Meta); cs != nil {
-		cs.Error = s.sanitizePublic(cs.Error)
-		cs.SameBatchError = s.sanitizePublic(cs.SameBatchError)
-		_ = s.diffs.SetCardSummary(cs)
-	}
+	s.captureDone(verRel)
+	_ = s.diffs.Captured(snap.Meta)
 	// rc5 §6.1: re-index this version now (the seal task runs off the
 	// request path) so its classes come from the new snapshot at once.
 	s.scanSearch(snap.Meta.VersionRel, true, false)
@@ -184,10 +163,12 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 		CanViewSQL    bool
 		CanManageDiff bool
 		DiffPaused    string
+		ConfigUnread  bool
 	}{
 		pageChrome:    ch,
 		ReportID:      reportID,
 		DiffPaused:    s.diffPausedText(),
+		ConfigUnread:  s.diffs.ConfigUnread() != nil,
 		CanViewSQL:    s.canReadFeature(r, access.FeatureSQLList),
 		CanManageDiff: ch.LoggedIn,
 	}
@@ -207,23 +188,36 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 // line_diff content for callers with FeatureDiff remains unchanged.
 func (s *Server) filterDiffReportForCaller(r *http.Request, rep *diffstore.Report) (*diffstore.Report, bool) {
 	canSQL := s.canReadFeature(r, access.FeatureSQLList)
-	if rep == nil || canSQL {
+	if rep == nil {
 		return rep, canSQL
 	}
-	cp := *rep
-	cp.SQLChanges = nil
-	cp.SQLGroups = nil
-	cp.SQLDDLChanges = nil
-	cp.SQLModules = nil
-	cp.SQLUnparsable = nil
-	cp.SQLUnscanned = nil
-	cp.SQLPartial = false
-	cp.SQLLegacy = false
-	cp.SummaryText = diffstore.FormatCardSummaryWithoutSQL(len(cp.Added), len(cp.Modified), len(cp.Deleted))
-	if cp.DecompileTimedOut > 0 {
-		cp.SummaryText += fmt.Sprintf("（%d 个类反编译超时，已退回摘要比对）", cp.DecompileTimedOut)
+	if !canSQL {
+		rep = rep.WithoutSQL()
 	}
-	return &cp, false
+	if _, in := s.currentSession(r); !in && rep.By != "" {
+		cp := *rep
+		cp.By = ""
+		rep = &cp
+	}
+	return rep, canSQL
+}
+
+// cardForCaller is the card as the caller may see it: the SQL list has its
+// own permission, and visitors do not see who compared.
+func (s *Server) cardForCaller(r *http.Request, c *diffstore.CardSummary) *diffstore.CardSummary {
+	if !s.canReadFeature(r, access.FeatureSQLList) {
+		c = c.WithoutSQL()
+	}
+	if _, in := s.currentSession(r); !in {
+		cp := *c
+		cp.ComparedBy, cp.JobBy = "", ""
+		cp.History = slices.Clone(cp.History)
+		for i := range cp.History {
+			cp.History[i].By = ""
+		}
+		c = &cp
+	}
+	return c
 }
 
 // handleDiffReportAPI serves GET /api/diff/report?id=<reportID>.
@@ -248,7 +242,7 @@ func (s *Server) handleDiffReportAPI(w http.ResponseWriter, r *http.Request) {
 		// rc5 §2.2(4): the report stays readable after its snapshots
 		// are recycled, but no new comparison can start from them.
 		"snapshot_recycled": s.diffs.ReportSnapshotsRecycled(rep),
-		"lines":             s.cardLinesFor(rep),
+		"lines":             s.reportLinesFor(r, rep),
 		"sql_count":         len(rep.SQLChanges),
 		"space":             s.diffs.SpaceSummary(),
 	})
@@ -297,19 +291,9 @@ func (s *Server) handleDiffCardsAPI(w http.ResponseWriter, r *http.Request) {
 		cards = map[string]*diffstore.CardSummary{} // rc6 B1: no 功能版本 cards
 	}
 	canSQL := s.canReadFeature(r, access.FeatureSQLList)
-	if !canSQL {
-		for k, cs := range cards {
-			cp := *cs
-			if cp.State == "ready" && cp.ReportID != "" {
-				cp.SummaryText = diffstore.CardLine(cp.BaselineLabel, cp.AddedCount, cp.ModifiedCount, cp.DeletedCount, 0, false)
-			}
-			if cp.SameBatchReportID != "" {
-				cp.SameBatchSummary = diffstore.CardLine(cp.SameBatchLabel, cp.SameBatchAdded, cp.SameBatchModified, cp.SameBatchDeleted, 0, false)
-			}
-			cp.SQLChangeCount = 0
-			cp.SameBatchSQL = 0
-			cards[k] = &cp
-		}
+	s.diffs.CardNotes(cards)
+	for k, cs := range cards {
+		cards[k] = s.cardForCaller(r, cs)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"layer":   layer,
@@ -325,166 +309,17 @@ func (s *Server) handleDiffSnapshotsAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// rc5 §3.2: current snapshots only (one per version); system
-	// administrators may add include_superseded=1 to investigate. Each
-	// entry names its default baseline (v1.6 rules) for "与…比对".
+	// administrators may add include_superseded=1 to investigate.
 	all := r.URL.Query().Get("include_superseded") == "1" && s.chrome(r).IsAdmin
-	type item struct {
-		diffstore.SnapshotMeta
-		DefaultBaselineID string `json:"default_baseline_id,omitempty"`
-	}
-	list := s.diffs.ListSnapshotsAll(chain, all)
-	out := make([]item, 0, len(list))
-	for _, m := range list {
-		if m.LayerType == diffstore.LayerFeature {
-			continue // rc6 B1: old 功能版本 snapshots are no longer shown
+	out := []diffstore.SnapshotMeta{}
+	for _, m := range s.diffs.ListSnapshotsAll(chain, all) {
+		if m.LayerType != diffstore.LayerFeature { // rc6 B1: old ones are no longer shown
+			out = append(out, m.Slim())
 		}
-		it := item{SnapshotMeta: m}
-		if !m.Superseded {
-			// rc6 B1: "与…比对" starts from this batch's previous 正式版本,
-			// else the latest 正式版本 of an earlier batch.
-			if prev, ok := s.diffs.FindPrevFormalInBatch(m); ok {
-				it.DefaultBaselineID = prev.ID
-			} else if prev, ok := s.diffs.FindPreviousInChain(m); ok {
-				it.DefaultBaselineID = prev.ID
-			}
-		}
-		out = append(out, it)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"snapshots": out,
 		"space":     s.diffs.SpaceSummary(),
-	})
-}
-
-// handleDiffCompare serves POST /api/diff/compare (manual comparison of any two snapshots).
-func (s *Server) handleDiffCompare(w http.ResponseWriter, r *http.Request) {
-	ac, ok := s.guardWrite(w, r)
-	if !ok {
-		return
-	}
-	if !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
-		writeJSONError(w, http.StatusForbidden, "版本比对功能已由系统管理员关闭")
-		return
-	}
-	var req struct {
-		OldID string `json:"old_id"`
-		NewID string `json:"new_id"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
-		return
-	}
-	req.OldID = strings.TrimSpace(req.OldID)
-	req.NewID = strings.TrimSpace(req.NewID)
-	if req.OldID == "" || req.NewID == "" || req.OldID == req.NewID {
-		writeJSONError(w, http.StatusBadRequest, "请选择两份不同的快照进行比对")
-		return
-	}
-	if err := s.diffs.CheckManualPair(req.OldID, req.NewID); err != nil {
-		if errors.Is(err, diffstore.ErrSnapshotNotFound) {
-			writeJSONError(w, http.StatusNotFound, "所选快照不存在")
-			return
-		}
-		writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
-		return
-	}
-	rep, err := s.diffs.Compare(req.OldID, req.NewID, "manual")
-	if err != nil {
-		if errors.Is(err, diffstore.ErrSnapshotNotFound) {
-			writeJSONError(w, http.StatusNotFound, "所选快照不存在")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, s.sanitizePublic(err.Error()))
-		return
-	}
-	s.auditOp(ac.User, clientIP(r), "手动比对", rep.NewSnapshot.VersionName,
-		fmt.Sprintf("基准=%s 报告=%s", rep.OldSnapshot.VersionName, rep.ID))
-	rep, canSQL := s.filterDiffReportForCaller(r, rep)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"report_id": rep.ID,
-		"can_sql":   canSQL,
-		"report":    rep,
-	})
-}
-
-// handleDiffBaseline serves POST /api/diff/baseline (select/update chain baseline & re-compare).
-func (s *Server) handleDiffBaseline(w http.ResponseWriter, r *http.Request) {
-	ac, ok := s.guardWrite(w, r)
-	if !ok {
-		return
-	}
-	if !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
-		writeJSONError(w, http.StatusForbidden, "版本比对功能已由系统管理员关闭")
-		return
-	}
-	var req struct {
-		ChainKey   string `json:"chain_key"`
-		BaselineID string `json:"baseline_id"`
-		TargetID   string `json:"target_id"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
-		return
-	}
-	// rc6 B1 (Gemini review P1-1): check the pair BEFORE the baseline
-	// is persisted, so a refused request changes nothing.
-	pair := req.BaselineID != "" && req.TargetID != "" && req.BaselineID != req.TargetID
-	if pair {
-		if err := s.diffs.CheckManualPair(req.BaselineID, req.TargetID); err != nil {
-			if errors.Is(err, diffstore.ErrSnapshotNotFound) {
-				writeJSONError(w, http.StatusNotFound, "所选快照不存在")
-				return
-			}
-			writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
-			return
-		}
-	}
-	if req.ChainKey != "" {
-		if err := s.diffs.SetChainBaseline(req.ChainKey, req.BaselineID); err != nil {
-			if errors.Is(err, diffstore.ErrFeatureNoDiff) {
-				writeCodedError(w, http.StatusConflict, "diff_formal_only", err.Error(), "")
-				return
-			}
-			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
-			return
-		}
-	}
-	var rep *diffstore.Report
-	if pair {
-		r2, err := s.diffs.Compare(req.BaselineID, req.TargetID, "chain")
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, s.sanitizePublic(err.Error()))
-			return
-		}
-		rep = r2
-		// The cross-batch line now names the chosen baseline; the
-		// same-batch line of the card is kept as it was.
-		cs, ok := s.diffs.GetCardSummary(rep.NewSnapshot.VersionRel)
-		if !ok {
-			cs = &diffstore.CardSummary{VersionRel: rep.NewSnapshot.VersionRel}
-		}
-		cs.VersionName = rep.NewSnapshot.VersionName
-		cs.State = "ready"
-		cs.Error = ""
-		cs.SnapshotID = rep.NewSnapshot.ID
-		cs.Unrecognized = rep.NewSnapshot.Unrecognized
-		cs.ReportID = rep.ID
-		cs.BaselineID = rep.OldSnapshot.ID
-		cs.BaselineName = rep.OldSnapshot.VersionName
-		cs.BaselineLabel = "比手动基线 " + rep.OldSnapshot.VersionName
-		cs.AddedCount = len(rep.Added)
-		cs.ModifiedCount = len(rep.Modified)
-		cs.DeletedCount = len(rep.Deleted)
-		cs.SQLChangeCount = len(rep.SQLChanges)
-		cs.SummaryText = diffstore.CardLine(cs.BaselineLabel, cs.AddedCount, cs.ModifiedCount, cs.DeletedCount, cs.SQLChangeCount, true)
-		_ = s.diffs.SetCardSummary(cs)
-	}
-	s.auditOp(ac.User, clientIP(r), "设置比对基线", req.ChainKey, "baseline="+req.BaselineID)
-	rep, canSQL := s.filterDiffReportForCaller(r, rep)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"can_sql": canSQL,
-		"report":  rep,
 	})
 }
 
@@ -526,7 +361,7 @@ func (s *Server) handleDiffProduction(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditOp(ac.User, clientIP(r), action, meta.VersionRel, "snapshot="+meta.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"snapshot": meta,
+		"snapshot": meta.Slim(),
 		"space":    s.diffs.SpaceSummary(),
 	})
 }
@@ -577,14 +412,24 @@ func (s *Server) handleDiffBaselineUpload(w http.ResponseWriter, r *http.Request
 	}
 	s.auditOp(ac.User, clientIP(r), "上传基线快照", snap.Meta.VersionRel, "snapshot="+snap.Meta.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"snapshot": snap.Meta,
+		"snapshot": snap.Meta.Slim(),
 		"space":    s.diffs.SpaceSummary(),
 	})
 }
 
+// configUnread refuses to show or change settings that could not be read:
+// the form would show the defaults and save them over the real ones.
+func (s *Server) configUnread(w http.ResponseWriter) bool {
+	err := s.diffs.ConfigUnread()
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, s.sanitizePublic(err.Error()))
+	}
+	return err != nil
+}
+
 // handleAdminDiffConfigGet serves POST /api/admin/diff/config/get (sysadmin only).
 func (s *Server) handleAdminDiffConfigGet(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardAdmin(w, r); !ok {
+	if _, ok := s.guardAdmin(w, r); !ok || s.configUnread(w) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -596,12 +441,13 @@ func (s *Server) handleAdminDiffConfigGet(w http.ResponseWriter, r *http.Request
 // handleAdminDiffConfigSet serves POST /api/admin/diff/config/set (sysadmin only).
 func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardAdmin(w, r)
-	if !ok {
+	if !ok || s.configUnread(w) {
 		return
 	}
 	cfg := s.diffs.Config() // fields the form does not send keep their value
+	oldCfg := s.diffs.Config()
 	oldRule := strings.TrimSpace(cfg.VersionPattern)
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&cfg); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&cfg); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
@@ -620,9 +466,15 @@ func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request
 	if ruleChanged {
 		s.applyNewVersionRule(ac.User, clientIP(r), oldRule, cfg.VersionPattern)
 	}
+	if now := s.diffs.Config(); !slices.Equal(now.OwnModules, oldCfg.OwnModules) ||
+		(now.OwnModules == nil) != (oldCfg.OwnModules == nil) ||
+		now.OwnModules == nil && !slices.Equal(now.OwnJarPrefixes, oldCfg.OwnJarPrefixes) {
+		s.ownJarsChanged()
+	}
 	s.diffs.RunRetention()
+	cfg = s.diffs.Config()
 	s.auditOp(ac.User, clientIP(r), "比对规则设置", "diff-config",
-		fmt.Sprintf("prefixes=%s max_bytes=%d grace_days=%d sql_exclude=%s", strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays, strings.Join(cfg.SQLExcludePackages, ",")))
+		fmt.Sprintf("own_modules=%s prefixes=%s max_bytes=%d grace_days=%d sql_exclude=%s", strings.Join(cfg.OwnModules, ","), strings.Join(cfg.OwnJarPrefixes, ","), cfg.MaxSpaceBytes, cfg.GraceDays, strings.Join(cfg.SQLExcludePackages, ",")))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config": s.diffs.Config(),
 		"space":  s.diffs.SpaceSummary(),
@@ -680,7 +532,7 @@ func (s *Server) auditDiffMigration() {
 			fmt.Sprintf("同一版本的重复快照 %d 份已标为“已被替代”（文件未删除，按保留规则回收）", n))
 	}
 	for _, layer := range s.diffs.TakePausedLayers() {
-		s.auditOp("system", "-", "比对数据补拍", layer, "迁移暂停期间封版的类型层，补拍快照并比对")
+		s.auditOp("system", "-", "比对数据补拍", layer, "迁移暂停期间封版的类型层，补拍快照")
 		s.triggerSealedLayerDiffs(layer)
 	}
 }
@@ -695,37 +547,9 @@ func (s *Server) handleDiffMigrateRetry(w http.ResponseWriter, r *http.Request) 
 	s.auditOp(ac.User, clientIP(r), "比对数据迁移重试", "vr.db", map[bool]string{true: "成功", false: "失败"}[err == nil])
 	s.auditDiffMigration()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "重试迁移失败："+s.sanitizePublic(err.Error()))
+		writeJSONError(w, http.StatusInternalServerError, "重试失败："+s.sanitizePublic(err.Error()))
 		return
 	}
+	s.comparisonResumed()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-// cardLine is one conclusion of a 正式版本 card offered on its report
-// page (rc6 B1: switch between the same-batch and cross-batch lines).
-type cardLine struct {
-	Kind     string `json:"kind"` // same_batch | cross_batch
-	Label    string `json:"label"`
-	ReportID string `json:"report_id"`
-}
-
-// cardLinesFor lists the card lines of the report's new version when
-// the report is one of them; otherwise (a manual report) none.
-func (s *Server) cardLinesFor(rep *diffstore.Report) []cardLine {
-	cs, ok := s.diffs.GetCardSummary(rep.NewSnapshot.VersionRel)
-	if !ok || (cs.ReportID != rep.ID && cs.SameBatchReportID != rep.ID) {
-		return []cardLine{}
-	}
-	out := []cardLine{}
-	if cs.SameBatchReportID != "" {
-		out = append(out, cardLine{Kind: "same_batch", Label: cs.SameBatchLabel, ReportID: cs.SameBatchReportID})
-	}
-	if cs.ReportID != "" {
-		label := cs.BaselineLabel
-		if label == "" {
-			label = "比上批次"
-		}
-		out = append(out, cardLine{Kind: "cross_batch", Label: label, ReportID: cs.ReportID})
-	}
-	return out
 }

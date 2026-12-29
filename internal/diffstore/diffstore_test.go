@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -118,6 +119,15 @@ func TestSampleB44ToB4401MatchesExpectedDiffAndSQL(t *testing.T) {
 		gotModified[i] = f.Path
 	}
 
+	// 0.9.4: a third-party jar has its own list, an opened jar is
+	// no change of its own, and what lies beside the
+	// module jars is only counted.
+	beside := func(p string) bool {
+		return strings.Contains(p, "/lib/thirdparty-") || strings.HasSuffix(p, "/demo-util-1.0.jar") || !strings.Contains(p, "!/BOOT-INF/") && !strings.HasSuffix(p, ".yml")
+	}
+	expAdded = slices.DeleteFunc(expAdded, beside)
+	expDeleted = slices.DeleteFunc(expDeleted, beside)
+	expModified = slices.DeleteFunc(expModified, beside)
 	if !reflect.DeepEqual(gotAdded, expAdded) {
 		t.Fatalf("added mismatch:\ngot = %v\nwant= %v", gotAdded, expAdded)
 	}

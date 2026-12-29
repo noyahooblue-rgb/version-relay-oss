@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -26,13 +27,19 @@ const (
 type Config struct {
 	VersionPattern string   `json:"version_pattern"`
 	OwnJarPrefixes []string `json:"own_jar_prefixes"`
-	MaxSpaceBytes  int64    `json:"max_space_bytes"`
+	// OwnModules lists our own jars by name, without version (0.9.4). Once
+	// saved it replaces OwnJarPrefixes: nil means it never was, an empty
+	// list means that no jar under lib is ours.
+	OwnModules    []string `json:"own_modules"`
+	MaxSpaceBytes int64    `json:"max_space_bytes"`
 	// GraceDays: days a snapshot no baseline needs is kept before it is
 	// recycled (rc5 §2.2(4); 0 recycles at the next pass).
 	GraceDays int `json:"grace_days"`
 	// SQLExcludePackages: package-name patterns (path.Match, case
 	// insensitive) left out of the SQL list (rc5 §4.3(1)).
 	SQLExcludePackages []string `json:"sql_exclude_packages"`
+
+	names *namer // set by forRelease
 }
 
 // DefaultConfig returns N9-05 default settings (G3 compliant: demo- prefix).
@@ -178,11 +185,23 @@ func MakeChainKey(project, batch, layerType, region, app, subVersion string) str
 	return strings.Join([]string{project, batch, layerType, region, app, subVersion}, "|")
 }
 
-// IsOwnJar reports whether a jar filename matches any configured self-developed prefix.
+// IsOwnJar reports whether a jar is one of our own: its name is on the
+// list, or, as long as no list was saved, starts with one of the prefixes.
 func (c Config) IsOwnJar(jarName string) bool {
-	base := strings.ToLower(path.Base(strings.ReplaceAll(jarName, "\\", "/")))
+	file := path.Base(strings.ReplaceAll(jarName, "\\", "/"))
+	base := strings.ToLower(file)
 	if !strings.HasSuffix(base, ".jar") {
 		return false
+	}
+	if c.OwnModules != nil {
+		name, _ := ParseJarNameVersion(base)
+		short := name
+		if c.names != nil { // the release's own name may be in it
+			short = c.names.artifact(file)
+		}
+		return slices.ContainsFunc(c.OwnModules, func(m string) bool {
+			return strings.EqualFold(m, name) || strings.EqualFold(m, short)
+		})
 	}
 	for _, p := range c.OwnJarPrefixes {
 		p = strings.ToLower(strings.TrimSpace(p))
@@ -191,4 +210,44 @@ func (c Config) IsOwnJar(jarName string) bool {
 		}
 	}
 	return false
+}
+
+// isDeployJar reports a jar that is no dependency: it does not sit in a
+// lib folder. With a list of our own jars the names of the deployed
+// modules are not on it, yet what is in them is ours.
+func (c Config) isDeployJar(fullPath string) bool {
+	if c.OwnModules == nil || underLib(fullPath) {
+		return false
+	}
+	low := strings.ToLower(fullPath)
+	return strings.HasSuffix(low, ".jar") || strings.HasSuffix(low, ".war")
+}
+
+// underLib reports whether the last archive of the path lies in a lib folder.
+func underLib(fullPath string) bool {
+	p := strings.ReplaceAll(fullPath, "\\", "/")
+	if i := strings.LastIndex(p, "!/"); i >= 0 {
+		p = p[i+2:]
+	}
+	return strings.HasPrefix(p, "lib/") || strings.Contains(p, "/lib/")
+}
+
+// cleanOwnModules drops versions, blanks and repeats from a list of jar names.
+func cleanOwnModules(list []string) []string {
+	if list == nil {
+		return nil
+	}
+	out := []string{}
+	for _, n := range list {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		n, _ = ParseJarNameVersion(n)
+		if !slices.ContainsFunc(out, func(m string) bool { return strings.EqualFold(m, n) }) {
+			out = append(out, n)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return out
 }

@@ -9,3 +9,17 @@ export function fmtBytes(n: number): string {
 export function encRel(rel: string): string {
   return encodeURIComponent(rel).replace(/%2F/g, "/");
 }
+
+/** A moment in seconds since 1970, in the reader's own time zone: 2027-01-23 09:05. */
+export function fmtWhen(sec: number): string {
+  const d = new Date(sec * 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** Where a changed file lies: "own jar › path in it", or its path in the module. */
+export function placeOf(jar: string | undefined, rel: string): string {
+  if (!jar || jar === rel) return rel;
+  const at = rel.lastIndexOf("!/");
+  return jar + " › " + (at < 0 ? rel : rel.slice(at + 2));
+}

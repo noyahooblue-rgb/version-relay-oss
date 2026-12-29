@@ -23,7 +23,7 @@ import (
 const SQLRulesVersion = 3
 
 // RulesHash fingerprints the settings that change what a snapshot
-// holds: the own-jar prefixes and the version-name rule (§3.2
+// holds: our own jars (the list, or the prefixes) and the version-name rule (§3.2
 // sql_config_hash; batch 4 adds the SQL exclusion rules).
 func (c Config) RulesHash() string {
 	pre := make([]string, 0, len(c.OwnJarPrefixes))
@@ -40,7 +40,11 @@ func (c Config) RulesHash() string {
 		}
 	}
 	sort.Strings(ex)
-	sum := sha256.Sum256([]byte("pattern=" + strings.TrimSpace(c.VersionPattern) + "\nown=" + strings.Join(pre, "\x00") +
+	own := "\nown=" + strings.Join(pre, "\x00")
+	if c.OwnModules != nil {
+		own = "\nmodules=" + strings.ToLower(strings.Join(cleanOwnModules(c.OwnModules), "\x00"))
+	}
+	sum := sha256.Sum256([]byte("pattern=" + strings.TrimSpace(c.VersionPattern) + own +
 		"\nsqlexclude=" + strings.Join(ex, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
@@ -106,6 +110,14 @@ func (s *Store) Reusable(versionRel, digest string) bool {
 }
 
 func (s *Store) reusable(versionRel, digest string) (SnapshotMeta, bool) {
+	m, ok := s.reusableMeta(versionRel, digest)
+	if ok && s.NeedsCapture(m, false) {
+		return SnapshotMeta{}, false
+	}
+	return m, ok
+}
+
+func (s *Store) reusableMeta(versionRel, digest string) (SnapshotMeta, bool) {
 	if digest == "" {
 		return SnapshotMeta{}, false
 	}
@@ -210,47 +222,3 @@ func (s *Store) ListSnapshotsAll(chainKey string, includeSuperseded bool) []Snap
 }
 
 var buildNums = regexp.MustCompile(`\d+`)
-
-// sameNameBaselineLocked is the §2.2(5) fallback: the earlier upload of
-// the same version name, only if that upload was deleted or replaced
-// AND its content differs from snap's.
-func (s *Store) sameNameBaselineLocked(snap SnapshotMeta) (SnapshotMeta, bool) {
-	var best SnapshotMeta
-	found := false
-	for _, m := range s.state.Snapshots {
-		if m.VersionRel != snap.VersionRel || m.ID == snap.ID || m.Seq > snap.Seq {
-			continue
-		}
-		if (m.SourceDeletedAt == 0 && !m.Superseded) || recycled(m) {
-			continue
-		}
-		if !found || m.Seq > best.Seq {
-			best, found = m, true
-		}
-	}
-	if !found || s.sameContent(best, snap) {
-		return SnapshotMeta{}, false
-	}
-	return best, true
-}
-
-// sameContent compares folder digests, deriving a missing (rc4) one
-// from the snapshot file.
-func (s *Store) sameContent(a, b SnapshotMeta) bool {
-	da, db := a.ContentDigest, b.ContentDigest
-	if da == "" {
-		da = s.digestFromFile(a.ID)
-	}
-	if db == "" {
-		db = s.digestFromFile(b.ID)
-	}
-	return da != "" && da == db
-}
-
-func (s *Store) digestFromFile(id string) string {
-	snap, err := s.LoadSnapshot(id)
-	if err != nil {
-		return ""
-	}
-	return digestOfRecords(snap.Files)
-}

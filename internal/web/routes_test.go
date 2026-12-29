@@ -216,6 +216,7 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 	// signed-in help edition (7). Any change to
 	// the count must be a deliberate page addition or removal,
 	// never a silent registry edit.
+	// 0.9.4 added GET /api/diff/plan and /api/diff/jobs (feature read 14).
 	// N9-13 ③: assert /api/v1/* has ZERO DELETE method and ZERO delete/unseal/overwrite routes.
 	for _, e := range entries {
 		if strings.HasPrefix(e.Pattern, "/api/v1/") {
@@ -234,9 +235,9 @@ func TestRouteRegistryGuardMatrix(t *testing.T) {
 		}
 	}
 	// nAPIToken: 6 open-API routes + GET /api/v1/status + POST .../claim (phase 1).
-	if nUser < 20 || nAdmin < 9 || nSessionGET != 7 || nFeatureRead != 12 || nAPIToken != 8 || nSelfGuarded != 2 {
-		t.Fatalf("guard coverage shrank: user=%d admin=%d sessionGET=%d selfGuarded=%d publicGET=%d",
-			nUser, nAdmin, nSessionGET, nSelfGuarded, nPublic)
+	if nUser < 20 || nAdmin < 9 || nSessionGET != 7 || nFeatureRead != 14 || nAPIToken != 8 || nSelfGuarded != 2 {
+		t.Fatalf("guard coverage shrank: user=%d admin=%d sessionGET=%d featureRead=%d selfGuarded=%d publicGET=%d",
+			nUser, nAdmin, nSessionGET, nFeatureRead, nSelfGuarded, nPublic)
 	}
 	t.Logf("registry: %d routes — %d guarded user POSTs, %d sysadmin POSTs, %d public GET/HEAD, %d session GET, %d self-guarded POSTs",
 		len(entries), nUser, nAdmin, nPublic, nSessionGET, nSelfGuarded)
