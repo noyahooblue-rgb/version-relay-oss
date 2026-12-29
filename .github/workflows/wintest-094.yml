@@ -1,0 +1,62 @@
+name: wintest-094
+# Temporary: hands-on checks of 0.9.4 (acd3fa8) on real Windows. Not for main.
+on:
+  push:
+    branches: [claude/project-thread-r1ttug]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { ref: acd3fa84e19631bc5e803e00c4db71a2ab89b3d3, path: new, fetch-depth: 0 }
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version-file: new/go.mod, cache: false }
+      - shell: bash
+        run: |
+          set -e
+          export CGO_ENABLED=0
+          mkdir bin
+          cd new
+          git worktree add ../old 0539b4a
+          git log -1 --format='testing %H'
+          go build -trimpath -buildvcs=false -ldflags "-X main.Version=0.9.4" -o ../bin/new.exe .
+          go build -o ../bin/jfrog.exe ./internal/jfrog/testdata/jfrogstub
+          cd ../old
+          git log -1 --format='upgrading from %H'
+          go build -trimpath -buildvcs=false -ldflags "-X main.Version=0.9.2" -o ../bin/old.exe .
+          sha256sum ../bin/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: bin, path: bin }
+  run:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [big, disks, holds]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: bin }
+      - if: contains(fromJSON('["browser","listing","occupied","killed","holds"]'), matrix.what)
+        shell: bash
+        run: npm i --no-save --no-audit --no-fund playwright@1.66.1 && npx playwright install chromium
+      # Not from Git Bash: programs started there can read files held by others.
+      - shell: cmd
+        run: |
+          reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 0 /f
+          whoami /priv
+          python wintest/drv.py ${{ matrix.what }} bin work
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: out-${{ matrix.what }}
+          path: |
+            work/**/*.png
+            work/**/serve.log
