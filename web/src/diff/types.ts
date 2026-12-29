@@ -65,6 +65,8 @@ export type DiffReportPart = {
   deleted: number;
   jars: number;
   sql: number;
+  unsure?: number;
+  sql_note?: string;
   build_info?: number;
   same?: boolean;
   between?: string[];
@@ -92,6 +94,7 @@ export type DiffPlanPart = {
   before?: DiffBase;
   outside?: DiffBase;
   unknown?: boolean;
+  lost?: string[];
   in?: string[];
 };
 
@@ -191,6 +194,7 @@ export type DiffReport = {
   jar_splits?: DiffJarSplit[];
   scripts?: DiffScript[];
   unopened?: string[];
+  unsure?: string[];
 };
 
 export type DiffLineSwitch = {

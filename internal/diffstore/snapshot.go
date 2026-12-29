@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -57,6 +58,8 @@ type FileRecord struct {
 	// rc5 §11.3: an entry of a third-party jar is taken from the zip
 	// central directory only (never decompressed). SHA256 then holds
 	// "crc32:<hex>" so older readers still see a change as a change.
+	// 0.9.4: a file read in full whose content is not kept has its CRC32
+	// too, to be held against such an entry.
 	CDOnly bool   `json:"cd_only,omitempty"`
 	CRC32  uint32 `json:"crc32,omitempty"`
 }
@@ -170,6 +173,7 @@ type CardSummary struct {
 	Reverted    int               `json:"reverted,omitempty"` // files that went back to older content
 	Warnings    int               `json:"warnings,omitempty"`
 	SQLWarnings int               `json:"sql_warnings,omitempty"` // those of them about database scripts
+	Tally       Tally             `json:"tally"`                  // what else the conclusion says
 	Suggested   map[string]string `json:"suggested,omitempty"`    // module -> release suggested then
 	// RulesChanged: our own jars were chosen anew after the comparison.
 	RulesChanged bool `json:"rules_changed,omitempty"`
@@ -544,6 +548,17 @@ func (s *Store) CaptureFolder(versionRel, absDir, source string) (*Snapshot, err
 // record), is stored as the content digest instead of the one computed
 // from the captured files.
 func (s *Store) captureFolder(versionRel, absDir, source, digest string) (*Snapshot, error) {
+	for try := 1; ; try++ {
+		snap, err := s.captureFolderOnce(versionRel, absDir, source, digest)
+		// The rules may have changed while the files were read. Whoever
+		// changed them did not see this snapshot, so it is taken anew here.
+		if err != nil || try == 3 || snap.Meta.SQLConfigHash == s.Config().RulesHash() {
+			return snap, err
+		}
+	}
+}
+
+func (s *Store) captureFolderOnce(versionRel, absDir, source, digest string) (*Snapshot, error) {
 	if s.isDegraded() {
 		return nil, ErrDiffPaused
 	}
@@ -560,7 +575,7 @@ func (s *Store) captureFolder(versionRel, absDir, source, digest string) (*Snaps
 
 	c := &snapCapturer{
 		store:      s,
-		cfg:        cfg,
+		cfg:        cfg.forRelease(batch, versionName),
 		fromFolder: true,
 		digest:     digest,
 	}
@@ -615,7 +630,7 @@ func (s *Store) CaptureBaselineZip(versionRel string, zipBytes []byte) (*Snapsho
 
 	c := &snapCapturer{
 		store:     s,
-		cfg:       cfg,
+		cfg:       cfg.forRelease(batch, versionName),
 		readLimit: maxBaselineRead,
 	}
 	defer c.unpinAll()
@@ -884,8 +899,8 @@ func cutLast(s, sep string) (before, after string, ok bool) {
 }
 
 func (c *snapCapturer) isThirdPartyJarPath(fullPath string) bool {
-	base := strings.ToLower(path.Base(strings.ReplaceAll(fullPath, "\\", "/")))
-	if !strings.HasSuffix(base, ".jar") {
+	base := path.Base(strings.ReplaceAll(fullPath, "\\", "/"))
+	if !strings.HasSuffix(strings.ToLower(base), ".jar") {
 		return false
 	}
 	if !strings.Contains(fullPath, "/lib/") {
@@ -976,6 +991,9 @@ func (c *snapCapturer) addMemoryFile(fullPath string, data []byte, depth int) {
 			c.deltaBytes += written
 			c.blobRefs++
 		}
+	}
+	if !rec.HasBlob {
+		rec.CRC32 = crc32.ChecksumIEEE(data)
 	}
 	if isText {
 		// A mapper over the blob cap is still scanned (rc5 §4.3(2)).
@@ -1215,6 +1233,7 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 			SHA256:          hex.EncodeToString(h.Sum(nil)),
 			IsContainer:     isZip,
 			IsThirdPartyJar: is3pJar,
+			CRC32:           zf.CRC32,
 		})
 	}
 }
@@ -1396,13 +1415,17 @@ func (s *Store) ReconcileLegacyChains() {
 // RefreshParts works out the parts of every snapshot that has none, or
 // has them under other settings. Those whose file is gone keep what they
 // have.
-func (s *Store) RefreshParts() {
+func (s *Store) RefreshParts() { s.refreshParts(false) }
+
+// refreshParts: with onlyMissing, parts worked out under other settings
+// will do. Those say which modules a release shipped just as well.
+func (s *Store) refreshParts(onlyMissing bool) {
 	s.partsMu.Lock()
 	defer s.partsMu.Unlock()
 	cfg := s.Config()
 	rules := cfg.partsRules()
 	for _, m := range s.metas() {
-		if m.PartsRules == rules || m.LayerType != LayerFormal || recycled(m) || m.Superseded || s.isDegraded() {
+		if m.PartsRules == rules || onlyMissing && m.PartsRules != "" || m.LayerType != LayerFormal || recycled(m) || m.Superseded || s.isDegraded() {
 			continue
 		}
 		s.maybeYield()

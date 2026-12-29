@@ -516,7 +516,7 @@ func New(cfg *config.Config, version string) (*Server, error) {
 	s.sweepRestores()
 	s.recoverFeatureCleanups()
 	s.resumePendingDiffs()
-	s.recaptureFormal(false)
+	s.recaptureFormal()
 	go s.cleanupLoop()
 	go s.searchLoop()
 	go s.pendingLoop()

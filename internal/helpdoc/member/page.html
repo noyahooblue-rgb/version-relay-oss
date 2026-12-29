@@ -138,7 +138,8 @@
 <figure><img src="/help/member/diff-report.webp" alt="比对报告" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>比对报告</figcaption></figure>
 <ol><li>顶部是新增、修改、删除的文件数量和 SQL 变化数量。</li><li>“概览”先列要留意的，再列每个模块跟哪个版本比、改了多少。其他标签页是文件差异、第三方 JAR 和 SQL 变更清单。</li></ol>
 <p>概览里可能出现这些提醒：</p>
-<div class="help-table"><table><thead><tr><th>提醒</th><th>意思</th></tr></thead><tbody><tr><td>可能退回了 N 处</td><td>内容和上一次之前的一样，上一次的修改可能漏带了，请找开发确认</td></tr><tr><td>同一个公共 JAR，各模块带的内容不一样</td><td>这次出的模块里，有的带了新的公共 JAR，有的还是旧的</td></tr><tr><td>名字和版本没变，内容变了的 JAR</td><td>名单外的 JAR 换了内容却没换版本号</td></tr><tr><td>数据库脚本“以前出过”</td><td>同名脚本在以前的正式版本里出过，重复执行可能出错</td></tr></tbody></table></div>
+<div class="help-table"><table><thead><tr><th>提醒</th><th>意思</th></tr></thead><tbody><tr><td>可能退回了 N 处</td><td>内容和上一次之前的一样，上一次的修改可能漏带了，请找开发确认</td></tr><tr><td>同一个公共 JAR，各模块带的内容不一样</td><td>这次出的模块里，有的带了新的公共 JAR，有的还是旧的</td></tr><tr><td>名字和版本没变，内容变了的 JAR</td><td>名单外的 JAR 换了内容却没换版本号</td></tr><tr><td>数据库脚本“以前出过”</td><td>同名脚本在以前的正式版本里出过，重复执行可能出错</td></tr><tr><td>无法确认、没比、记录已清理</td><td>旧版本的记录不够用，平台不知道有没有变，请找开发确认</td></tr></tbody></table></div>
+<p>结论里写“无变化”，表示每一项都比过，而且内容都一样。有没比到的，结论里会写有几项。</p>
 <figure><img src="/help/member/diff-sql.webp" alt="SQL 变更清单" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>SQL 变更清单</figcaption></figure>
 <p>SQL 清单只包含 mapper 文件里的语句。写在 Java 代码或注解里的 SQL 不在清单里，要到文件差异里看。</p>
 <p>卡片上如果写着“旧规则的结果”“后来多了 X”或“比对名单改过”，点它重新比一次就行，以前的报告都还能打开。</p>

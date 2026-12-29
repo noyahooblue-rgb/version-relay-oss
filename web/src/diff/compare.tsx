@@ -61,14 +61,16 @@ function baseFor(plan: DiffPlan, p: DiffPlanPart, pick: string, own: string): { 
     if (p.unknown) return { name: "不比", why: "更早的记录已清理，无法确认" };
     return { name: "不比", why: p.last ? "本批次之前没有出过" : "首次出现" };
   }
-  const why = b.recycled
+  let why = b.recycled
     ? "明细已清理，只能说内容是否相同"
     : b.unsure
       ? "同月，先后请核对"
       : b.same_batch
         ? "本批次上一次"
         : "上一次出过它的版本";
-  return { name: b.version_name, why, hot: Boolean(b.recycled || b.unsure) };
+  const lost = pick === SUGGESTED ? p.lost || [] : [];
+  if (lost.length) why += `；中间的 ${lost.join("、")} 记录已清理，可能也出过`;
+  return { name: b.version_name, why, hot: Boolean(b.recycled || b.unsure || lost.length) };
 }
 
 /** The choices for one version. */

@@ -35,6 +35,9 @@ type PlanPart struct {
 	// Unknown: no release that is still on record had the part, but there
 	// are older ones whose record is gone.
 	Unknown bool `json:"unknown,omitempty"`
+	// Lost names the releases after Last of which no record is left: they
+	// may have shipped the part too.
+	Lost []string `json:"lost,omitempty"`
 	// In lists the releases that shipped the part, by ID.
 	In []string `json:"in,omitempty"`
 }
@@ -61,6 +64,20 @@ type Plan struct {
 	Releases []PlanRelease `json:"releases"`
 	Parts    []PlanPart    `json:"parts"`
 	Absent   []Absent      `json:"absent,omitempty"`
+
+	line []SnapshotMeta // the earlier releases, the oldest first
+}
+
+// lostAfter names the releases between id and the target that may have
+// shipped anything: they were recycled before 0.9.4 kept their parts.
+func (p *Plan) lostAfter(id string) []string {
+	var out []string
+	for i := slices.IndexFunc(p.line, func(m SnapshotMeta) bool { return m.ID == id }) + 1; i > 0 && i < len(p.line); i++ {
+		if m := p.line[i]; m.PartsRules == "" && recycled(m) {
+			out = append(out, m.VersionName)
+		}
+	}
+	return out
 }
 
 // SetPushTimes tells the store when each version was first pushed to
@@ -159,7 +176,7 @@ func (s *Store) Plan(id string) (*Plan, error) {
 func makePlan(all []SnapshotMeta, target SnapshotMeta, facts orderFacts) *Plan {
 	line := releaseLine(all, target, facts)
 	at := slices.IndexFunc(line, func(m SnapshotMeta) bool { return m.VersionRel == target.VersionRel })
-	p := &Plan{Target: target.Slim()}
+	p := &Plan{Target: target.Slim(), line: line[:at]}
 	lost := false // an earlier release of which nothing is known
 	for i, m := range line {
 		if i == at {
@@ -210,6 +227,9 @@ func makePlan(all []SnapshotMeta, target SnapshotMeta, facts orderFacts) *Plan {
 			}
 		}
 		pp.Unknown = pp.Last == nil && lost
+		if pp.Last != nil && (q.Kind == PartModule || q.Kind == PartConfig) {
+			pp.Lost = p.lostAfter(pp.Last.ID)
+		}
 		p.Parts = append(p.Parts, pp)
 	}
 	seen := map[string]bool{}

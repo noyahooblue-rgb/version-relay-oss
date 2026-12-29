@@ -548,7 +548,7 @@ func (s *Store) sqlEntriesOf(snap *Snapshot) (entries []SQLEntry, ok bool) {
 	if snap.Meta.SQLVersion >= SQLRulesVersion {
 		return snap.SQLEntries, true
 	}
-	cfg := s.Config()
+	cfg := s.Config().forRelease(snap.Meta.Batch, snap.Meta.VersionName)
 	ok = true
 	var docs []*mapperDoc
 	for _, f := range snap.Files {

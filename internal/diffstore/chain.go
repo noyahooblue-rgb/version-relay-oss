@@ -38,6 +38,8 @@ type Config struct {
 	// SQLExcludePackages: package-name patterns (path.Match, case
 	// insensitive) left out of the SQL list (rc5 §4.3(1)).
 	SQLExcludePackages []string `json:"sql_exclude_packages"`
+
+	names *namer // set by forRelease
 }
 
 // DefaultConfig returns N9-05 default settings (G3 compliant: demo- prefix).
@@ -186,13 +188,20 @@ func MakeChainKey(project, batch, layerType, region, app, subVersion string) str
 // IsOwnJar reports whether a jar is one of our own: its name is on the
 // list, or, as long as no list was saved, starts with one of the prefixes.
 func (c Config) IsOwnJar(jarName string) bool {
-	base := strings.ToLower(path.Base(strings.ReplaceAll(jarName, "\\", "/")))
+	file := path.Base(strings.ReplaceAll(jarName, "\\", "/"))
+	base := strings.ToLower(file)
 	if !strings.HasSuffix(base, ".jar") {
 		return false
 	}
 	if c.OwnModules != nil {
 		name, _ := ParseJarNameVersion(base)
-		return slices.ContainsFunc(c.OwnModules, func(m string) bool { return strings.EqualFold(m, name) })
+		short := name
+		if c.names != nil { // the release's own name may be in it
+			short = c.names.artifact(file)
+		}
+		return slices.ContainsFunc(c.OwnModules, func(m string) bool {
+			return strings.EqualFold(m, name) || strings.EqualFold(m, short)
+		})
 	}
 	for _, p := range c.OwnJarPrefixes {
 		p = strings.ToLower(strings.TrimSpace(p))

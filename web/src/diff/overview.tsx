@@ -49,6 +49,7 @@ function partResult(p: DiffReportPart, canSql: boolean): string {
   if (p.deleted) n.push(`删除 ${p.deleted}`);
   if (p.jars) n.push(`第三方 JAR ${p.jars}`);
   if (canSql && p.sql) n.push(`SQL ${p.sql}`);
+  if (p.unsure) n.push(`无法确认 ${p.unsure}`);
   return n.join("，") || "没有变化";
 }
 
@@ -69,6 +70,7 @@ function PartsTable({ parts, canSql, onModule }: { parts: DiffReportPart[]; canS
             const notes = [];
             if (p.between?.length) notes.push(`中间还出过 ${p.between.join("、")}`);
             if (p.note && p.status !== "first") notes.push(p.note);
+            if (canSql && p.sql_note) notes.push(p.sql_note);
             return (
               <tr key={p.key}>
                 <td class="mono df-wrap">{p.name}</td>
@@ -183,7 +185,7 @@ export function Overview({ report, canSql, onModule }: { report: DiffReport; can
           </div>
         </Box>
       )}
-      {(absent.length > 0 || behind.length > 0 || others.length > 0 || (report.unopened || []).length > 0) && (
+      {(absent.length > 0 || behind.length > 0 || others.length > 0 || (report.unopened || []).length > 0 || (report.unsure || []).length > 0) && (
         <Box title="其他说明" id="df-notes">
           <ul class="df-list">
             {absent.length > 0 && (
@@ -211,6 +213,12 @@ export function Overview({ report, canSql, onModule }: { report: DiffReport; can
               <li key={u}>
                 <span class="mono df-wrap">{u}</span>
                 <span>没有打开，只比了整个包</span>
+              </li>
+            ))}
+            {(report.unsure || []).map((u) => (
+              <li key={u}>
+                <span class="mono df-wrap">{u}</span>
+                <span>大小没变，旧版本没有留下内容，无法确认变没变</span>
               </li>
             ))}
           </ul>

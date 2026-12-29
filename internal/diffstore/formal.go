@@ -129,15 +129,22 @@ func (c *CardSummary) remember(old *CardSummary) {
 	}
 }
 
-// WithoutSQL is the card for someone who may not see the SQL list.
+// WithoutSQL is the card for someone who may not see the SQL list. The
+// result stays on the card in every state, so the state does not matter.
 func (c CardSummary) WithoutSQL() *CardSummary {
-	if c.State == CardReady {
-		c.SummaryText = resultLine(c.BaselineLabel, c.AddedCount, c.ModifiedCount, c.DeletedCount, 0, c.Reverted, c.Warnings-c.SQLWarnings, false)
-		if c.SameBatchReportID != "" {
-			c.SameBatchSummary = CardLine(c.SameBatchLabel, c.SameBatchAdded, c.SameBatchModified, c.SameBatchDeleted, 0, false)
+	c.Warnings -= c.SQLWarnings
+	c.Reverted -= c.Tally.SQLReverted
+	c.SQLChangeCount, c.SameBatchSQL, c.SQLWarnings, c.Tally.SQLReverted = 0, 0, 0, 0
+	if c.SummaryText != "" {
+		t := c.Tally
+		if c.Rules < cardRules { // it did not count the parts
+			t.Compared = 1
 		}
+		c.SummaryText = resultLine(c.BaselineLabel, c.AddedCount, c.ModifiedCount, c.DeletedCount, 0, c.Reverted, c.Warnings, t, false)
 	}
-	c.SQLChangeCount, c.SameBatchSQL, c.SQLWarnings = 0, 0, 0
+	if c.SameBatchSummary != "" {
+		c.SameBatchSummary = CardLine(c.SameBatchLabel, c.SameBatchAdded, c.SameBatchModified, c.SameBatchDeleted, 0, false)
+	}
 	return &c
 }
 
@@ -169,9 +176,13 @@ func (s *Store) BeginCapture(rel string) error {
 	})
 }
 
-// FailCapture shows that no snapshot could be taken.
+// FailCapture shows that no snapshot could be taken. When it was only to
+// be taken anew, the one there is and its result stay.
 func (s *Store) FailCapture(rel, cause string) error {
 	return s.changeCard(rel, func(c *CardSummary) {
+		if cur, ok := s.currentLocked(rel); ok && !recycled(cur) && c.SnapshotID == cur.ID {
+			return
+		}
 		_, _, _, c.VersionName = ParseLayerFromVersionRel(rel)
 		c.State, c.Error = CardFailed, cause
 	})
@@ -183,11 +194,14 @@ func (s *Store) Captured(m SnapshotMeta) error {
 	if m.LayerType != LayerFormal {
 		return nil
 	}
-	metas := s.metas()
 	return s.changeCard(m.VersionRel, func(c *CardSummary) {
+		metas := s.state.Snapshots
+		if cur, ok := s.currentLocked(m.VersionRel); ok {
+			m = cur // two captures may end in either order
+		}
 		id := cmp.Or(c.OldSnapshotID, c.SnapshotID)
 		i := slices.IndexFunc(metas, func(o SnapshotMeta) bool { return o.ID == id })
-		if c.ReportID != "" && i >= 0 && metas[i].ContentDigest != "" && metas[i].ContentDigest == m.ContentDigest {
+		if c.ReportID != "" && i >= 0 && sameContent(metas[i], m) {
 			c.RulesChanged = c.RulesChanged || metas[i].SQLConfigHash != m.SQLConfigHash
 			c.State, c.SnapshotID, c.OldSnapshotID, c.Error = CardReady, m.ID, "", ""
 			return
@@ -196,6 +210,11 @@ func (s *Store) Captured(m SnapshotMeta) error {
 		*c = *NewCard(m)
 		c.remember(&old)
 	})
+}
+
+// sameContent: two snapshots of the very same files.
+func sameContent(a, b SnapshotMeta) bool {
+	return a.ID == b.ID || a.ContentDigest != "" && a.ContentDigest == b.ContentDigest
 }
 
 // MarkRulesChanged notes on every result that our own jars were chosen
@@ -237,14 +256,13 @@ func (s *Store) EndCompare(m SnapshotMeta, rep *Report, cause string) error {
 			suggested = p.lastBases()
 		}
 	}
-	metas := s.metas()
 	return s.changeCard(m.VersionRel, func(c *CardSummary) {
 		if rep == nil {
 			c.Job, c.JobError = JobFailed, cause
 			return
 		}
-		if i := slices.IndexFunc(metas, func(o SnapshotMeta) bool { return o.VersionRel == m.VersionRel && !o.Superseded }); i >= 0 &&
-			metas[i].ID != m.ID && metas[i].ContentDigest != m.ContentDigest {
+		cur, ok := s.currentLocked(m.VersionRel)
+		if ok && !sameContent(cur, m) {
 			// Sealed again with other content while this ran.
 			c.Job = ""
 			c.History = append([]ReportRef{{ReportID: rep.ID, Label: rep.Label, By: rep.By, At: rep.CreatedAt}}, c.History...)
@@ -252,6 +270,10 @@ func (s *Store) EndCompare(m SnapshotMeta, rep *Report, cause string) error {
 		}
 		old := *c
 		*c = *NewCard(rep.NewSnapshot)
+		if ok {
+			c.SnapshotID = cur.ID // captured again while this ran
+		}
+		c.RulesChanged = rep.RulesHash != s.cfg.RulesHash()
 		c.remember(&old)
 		c.State, c.Rules = CardReady, cardRules
 		c.ReportID, c.ComparedBy, c.ComparedAt = rep.ID, rep.By, rep.CreatedAt
@@ -260,6 +282,7 @@ func (s *Store) EndCompare(m SnapshotMeta, rep *Report, cause string) error {
 		c.SQLChangeCount, c.Reverted = len(rep.SQLChanges), len(rep.Reverted)
 		c.Warnings = rep.warnings(true)
 		c.SQLWarnings = c.Warnings - rep.warnings(false)
+		c.Tally = rep.tally()
 		c.SummaryText, c.Suggested = rep.SummaryText, suggested
 	})
 }

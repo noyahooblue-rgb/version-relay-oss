@@ -78,12 +78,35 @@ type ReportPart struct {
 	Deleted   int    `json:"deleted"`
 	Jars      int    `json:"jars"` // third-party jars that changed
 	SQL       int    `json:"sql"`
+	Unsure    int    `json:"unsure,omitempty"`     // files nobody can tell about any more
 	BuildInfo int    `json:"build_info,omitempty"` // files the build writes anew each time
 	// Same says, for a recycled baseline, whether the content is the same.
 	Same *bool `json:"same,omitempty"`
 	// Between: releases after the chosen baseline that shipped it too.
 	Between []string `json:"between,omitempty"`
 	Note    string   `json:"note,omitempty"`
+	SQLNote string   `json:"sql_note,omitempty"` // whose statements were not compared
+}
+
+func (p *ReportPart) addNote(n string) {
+	if p.Note != "" {
+		p.Note += "；"
+	}
+	p.Note += n
+}
+
+// Tally is what a conclusion says besides the changed files. A part is a
+// module or a configuration file.
+type Tally struct {
+	Compared    int `json:"compared,omitempty"`     // parts held against a baseline
+	First       int `json:"first,omitempty"`        // modules that never shipped before
+	NotInBase   int `json:"not_in_base,omitempty"`  // the chosen release does not have the part
+	NoRecord    int `json:"no_record,omitempty"`    // nothing is left to compare with
+	Differ      int `json:"differ,omitempty"`       // not the same, more is not known
+	Unsure      int `json:"unsure,omitempty"`       // files nobody can tell about any more
+	Jars        int `json:"jars,omitempty"`         // third-party jars that changed
+	NewJars     int `json:"new_jars,omitempty"`     // those of them that are new
+	SQLReverted int `json:"sql_reverted,omitempty"` // reverted files that are SQL scripts
 }
 
 // Reverted is a file that is as it was before the last release that
@@ -147,7 +170,9 @@ type Report struct {
 	Reverted  []Reverted    `json:"reverted,omitempty"`
 	JarSplits []JarSplit    `json:"jar_splits,omitempty"`
 	Scripts   []ScriptCheck `json:"scripts,omitempty"`
-	Unopened  []string      `json:"unopened,omitempty"` // packages compared as a whole only
+	Unopened  []string      `json:"unopened,omitempty"`   // packages compared as a whole only
+	Unsure    []string      `json:"unsure,omitempty"`     // same size, content not on record
+	RulesHash string        `json:"rules_hash,omitempty"` // Config.RulesHash it was made under
 }
 
 func (s *Store) saveReport(rep *Report) error {

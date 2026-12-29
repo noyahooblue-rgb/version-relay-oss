@@ -1,6 +1,8 @@
 package web
 
 import (
+	"compress/gzip"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"version-relay/internal/access"
 	"version-relay/internal/diffstore"
 )
 
@@ -208,5 +211,112 @@ func TestHomeListsRecentReleases(t *testing.T) {
 	}
 	if !strings.Contains(body, "DEMO-G-APP_V01.1Y_B53.01") {
 		t.Error("the 功能版本 is gone")
+	}
+}
+
+// The service stops before the versions were captured again: after the
+// list was saved, or after an update from a version that left out large
+// modules. The next start sees to it.
+func TestRestartCapturesWhatIsOutdated(t *testing.T) {
+	root, data := b10Dirs(t)
+	srv := b10ServerOn(t, root, data, "", "")
+	seal := func(batch, body string) string {
+		layer := "DEMO-PROJ/" + batch + "/正式版本"
+		rel := layer + "/DEMO-G-APP_V01.1Y_B" + batch[6:]
+		b3cVer(t, root, rel, body)
+		if _, _, err := srv.Seals().SealLayer(layer, m2User); err != nil {
+			t.Fatal(err)
+		}
+		srv.triggerSealedLayerDiffs(layer)
+		waitForCardReady(t, srv, rel)
+		return rel
+	}
+	rel := seal("20261220", "one")
+	restart := func(why string, before func(m diffstore.SnapshotMeta)) {
+		t.Helper()
+		m, _ := srv.DiffStore().FindSnapshotByVersionRel(rel)
+		before(m)
+		srv = b10ServerOn(t, root, data, "", "")
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if now, _ := srv.DiffStore().FindSnapshotByVersionRel(rel); now.ID != m.ID {
+				if srv.DiffStore().NeedsCapture(now, true) {
+					t.Errorf("%s: captured under the old rules again", why)
+				}
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%s: not captured again", why)
+			}
+		}
+	}
+	restart("list saved", func(diffstore.SnapshotMeta) {
+		c := srv.DiffStore().Config()
+		c.OwnModules = []string{"demo-core"}
+		if err := srv.DiffStore().SaveConfig(c); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+	})
+	restart("large module left out", func(m diffstore.SnapshotMeta) {
+		snap, err := srv.DiffStore().LoadSnapshot(m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		snap.SQLUnscanned = []diffstore.SQLSkip{{Location: "demo-a.jar", Reason: "嵌套包超过 64 MB，未展开扫描"}}
+		f, err := os.Create(filepath.Join(data, "diff", "snapshots", m.ID+".json.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := gzip.NewWriter(f)
+		if err := json.NewEncoder(zw).Encode(snap); err != nil {
+			t.Fatal(err)
+		}
+		_ = zw.Close()
+		_ = f.Close()
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "vr.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("UPDATE snapshots SET meta = json_remove(meta, '$.capture_version') WHERE id = ?", m.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Whoever may not see the SQL list learns nothing of it from the cards and
+// the plan either, in whatever state the version is.
+func TestPlanAndCardsWithoutSQL(t *testing.T) {
+	srv, root, _ := newM2Server(t, "")
+	ck, _ := loginAdminForTest(t, srv)
+	st := srv.DiffStore()
+	var rel string
+	for i, batch := range []string{"20261205", "20261220"} {
+		rel = "DEMO-PROJ/" + batch + "/正式版本/DEMO-G-APP_V01.1Y_B" + batch[6:]
+		abs := filepath.Join(root, filepath.FromSlash(b3cVer(t, root, rel, batch)))
+		if err := os.WriteFile(filepath.Join(abs, "demo.sql"), []byte(fmt.Sprint("select ", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		captureAndCompare(t, srv, rel, abs)
+	}
+	m, _ := st.FindSnapshotByVersionRel(rel)
+	urls := []string{"/api/diff/cards?layer=DEMO-PROJ/20261220/正式版本", "/api/diff/plan?id=" + m.ID}
+	if body := doAuthGET(t, srv, urls[1], ck, "").Body.String(); !strings.Contains(body, `"kind":"sql"`) || !strings.Contains(body, "SQL 变化") {
+		t.Fatal(body)
+	}
+	pol := srv.AccessPolicy().Policy()
+	pol.Features[access.FeatureSQLList] = false
+	if _, err := srv.AccessPolicy().Set(pol); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func(){func() {}, func() { _ = st.BeginCapture(rel) }, func() { _ = st.FailCapture(rel, "x") }} {
+		step()
+		for _, u := range urls {
+			body := doAuthGET(t, srv, u, ck, "").Body.String()
+			if strings.Contains(body, "SQL 变化") || strings.Contains(body, `"kind":"sql"`) || !strings.Contains(body, "修改 1") {
+				t.Errorf("%s: %s", u, body)
+			}
+		}
 	}
 }

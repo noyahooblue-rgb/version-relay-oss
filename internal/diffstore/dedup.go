@@ -110,6 +110,14 @@ func (s *Store) Reusable(versionRel, digest string) bool {
 }
 
 func (s *Store) reusable(versionRel, digest string) (SnapshotMeta, bool) {
+	m, ok := s.reusableMeta(versionRel, digest)
+	if ok && s.NeedsCapture(m, false) {
+		return SnapshotMeta{}, false
+	}
+	return m, ok
+}
+
+func (s *Store) reusableMeta(versionRel, digest string) (SnapshotMeta, bool) {
 	if digest == "" {
 		return SnapshotMeta{}, false
 	}

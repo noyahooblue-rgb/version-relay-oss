@@ -115,7 +115,29 @@ func (s *Store) keepReasonsLocked(facts orderFacts) map[string]string {
 			add(m.ID, "已上生产")
 		}
 	}
-	// 6. a comparison still running uses it.
+	// 6. a comparison still running uses it. One that a person started may
+	// use any release of the sub-version: which ones is only known once it
+	// has its turn.
+	busy := map[string]bool{}
+	for rel, c := range s.state.Cards {
+		if c.Job == JobRunning {
+			for _, m := range s.state.Snapshots {
+				if m.VersionRel == rel {
+					busy[subKey(m)] = true
+				}
+			}
+		}
+	}
+	for _, m := range s.state.Snapshots {
+		if m.LayerType != LayerFormal || recycled(m) {
+			continue
+		}
+		if busy[subKey(m)] {
+			add(m.ID, "有比对进行中")
+		} else if m.PartsRules == "" && !m.Superseded {
+			add(m.ID, "模块清单还没有算好")
+		}
+	}
 	for _, c := range s.state.Cards {
 		if c.State == CardPending || c.Job == JobRunning {
 			if c.SnapshotID != "" {
@@ -200,6 +222,7 @@ func (s *Store) keepReasonsLocked(facts orderFacts) map[string]string {
 // grace period, applies the space cap to recyclable snapshots only,
 // and runs blob GC once if anything was recycled.
 func (s *Store) RunRetention() RetentionResult {
+	s.refreshParts(true) // which releases are needed goes by their parts
 	s.retainMu.Lock()
 	defer s.retainMu.Unlock()
 	if s.isDegraded() {

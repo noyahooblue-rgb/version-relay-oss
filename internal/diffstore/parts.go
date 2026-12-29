@@ -32,7 +32,8 @@ type PartInfo struct {
 	Key    string `json:"key"`
 	Kind   string `json:"kind"`
 	Name   string `json:"name"`
-	Dir    string `json:"dir,omitempty"` // module: the folder its jar lies in
+	Dir    string `json:"dir,omitempty"`  // module: the folder its jar lies in
+	Sole   bool   `json:"sole,omitempty"` // module: alone in a folder of a package
 	Digest string `json:"digest,omitempty"`
 	Files  int    `json:"files"`
 	// Own: content digest of each of our own jars in a module.
@@ -87,7 +88,33 @@ const versionMark = "{版本}"
 type namer struct {
 	pattern string
 	version string // the release's own name
+	batch   string
 	cache   map[string]string
+}
+
+// forRelease is the configuration for reading the files of one release,
+// whose names may contain the release's own. Not for use by several
+// goroutines at once.
+func (c Config) forRelease(batch, version string) Config {
+	c.names = &namer{pattern: c.VersionPattern, version: version, batch: batch, cache: map[string]string{}}
+	return c
+}
+
+// unbatch replaces the name of the release's batch wherever it stands by
+// itself in s.
+func (n *namer) unbatch(s string) string {
+	if len(n.batch) < 4 || !hasDigit(n.batch) {
+		return s
+	}
+	alnum := func(b byte) bool { return b >= '0' && b <= '9' || b|0x20 >= 'a' && b|0x20 <= 'z' || b >= 0x80 }
+	for i := 0; i+len(n.batch) <= len(s); i++ {
+		end := i + len(n.batch)
+		if strings.EqualFold(s[i:end], n.batch) && (i == 0 || !alnum(s[i-1])) && (end == len(s) || !alnum(s[end])) {
+			s = s[:i] + versionMark + s[end:]
+			i += len(versionMark) - 1
+		}
+	}
+	return s
 }
 
 func hasDigit(s string) bool { return strings.ContainsAny(s, "0123456789") }
@@ -101,6 +128,8 @@ func (n *namer) unversion(base string) string {
 	if v, ok := n.cache[base]; ok {
 		return v
 	}
+	key := base
+	base = n.unbatch(base)
 	out := base
 	starts := func(s string) []int { // whole name first, then after each separator
 		at := []int{0}
@@ -131,7 +160,7 @@ func (n *namer) unversion(base string) string {
 			}
 		}
 	}()
-	n.cache[base] = out
+	n.cache[key] = out
 	return out
 }
 
@@ -143,10 +172,13 @@ func (n *namer) artifact(file string) string {
 	}
 	base = n.unversion(base)
 	base, _ = ParseJarNameVersion(base)
-	if short := strings.TrimRight(strings.TrimSuffix(base, versionMark), "-_"); short != "" {
-		return short
+	for {
+		short := strings.TrimRight(strings.TrimSuffix(base, versionMark), "-_")
+		if short == "" || short == base {
+			return base
+		}
+		base = short
 	}
-	return base
 }
 
 // outside is the stable name of a path that lies in no module.
@@ -229,7 +261,8 @@ func parentDir(p string) string {
 
 // splitParts sorts the files of a snapshot into parts under cfg.
 func splitParts(cfg Config, snap *Snapshot) *partSet {
-	n := &namer{pattern: cfg.VersionPattern, version: snap.Meta.VersionName, cache: map[string]string{}}
+	cfg = cfg.forRelease(snap.Meta.Batch, snap.Meta.VersionName)
+	n := cfg.names
 	opened := map[string]bool{}
 	roots := map[string]bool{}
 	for _, f := range snap.Files {
@@ -408,14 +441,19 @@ func splitParts(cfg Config, snap *Snapshot) *partSet {
 
 	// Names of the modules: two of one name are told apart by their folder.
 	names := map[string]int{}
+	inDir := map[string]int{}
 	for _, p := range ps.parts {
 		names[strings.ToLower(p.info.Name)]++
+		inDir[parentDir(p.root)]++
 	}
 	for _, p := range ps.parts {
 		if names[strings.ToLower(p.info.Name)] > 1 {
 			p.info.Name = strings.TrimPrefix(p.info.Dir+"/", "/") + p.info.Name
 		}
 		p.info.Key = PartModule + ":" + strings.ToLower(p.info.Name)
+		dir := parentDir(p.root)
+		_, inner, ok := cutLast(dir, "!/")
+		p.info.Sole = ok && inner != "" && inDir[dir] == 1
 	}
 
 	// Everything outside the modules.
@@ -562,6 +600,17 @@ func findPart(list []PartInfo, p PartInfo) (PartInfo, bool) {
 	// folder tells which.
 	for _, q := range list {
 		if q.Kind == PartModule && q.Dir == p.Dir && strings.EqualFold(path.Base(q.Name), path.Base(p.Name)) {
+			return q, true
+		}
+	}
+	// Something in the jar's name changes that no rule knows. Each module
+	// has its folder in the package, named like the module.
+	like := func(m PartInfo) bool {
+		name, dir := strings.ToLower(path.Base(m.Name)), strings.ToLower(path.Base(m.Dir))
+		return strings.Contains(name, dir) || strings.Contains(dir, name)
+	}
+	for _, q := range list {
+		if q.Sole && p.Sole && q.Dir == p.Dir && like(p) && like(q) {
 			return q, true
 		}
 	}

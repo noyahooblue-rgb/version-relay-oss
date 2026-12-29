@@ -68,7 +68,8 @@ func record(s *Snapshot, p string) *FileRecord {
 
 func openTest(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(t.TempDir(), nil)
+	// vr.db lies beside the folder: two stores of one test must not share it.
+	st, err := Open(filepath.Join(t.TempDir(), "diff"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

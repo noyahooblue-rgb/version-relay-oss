@@ -136,7 +136,9 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 func (s *Server) captureVersionFolder(verRel, verAbs, digest string) {
 	snap, _, err := s.diffs.CaptureFolderDigest(verRel, verAbs, "seal", digest)
 	if err != nil {
-		_ = s.diffs.FailCapture(verRel, s.sanitizePublic(err.Error()))
+		cause := s.sanitizePublic(err.Error())
+		_ = s.diffs.FailCapture(verRel, cause)
+		s.auditOp("-", "-", "准备比对数据失败", verRel, cause)
 		return
 	}
 	_ = s.diffs.Captured(snap.Meta)

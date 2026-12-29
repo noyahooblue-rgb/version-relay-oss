@@ -221,6 +221,9 @@ func (s *Server) handleDiffPlan(w http.ResponseWriter, r *http.Request) {
 		s.compareRefusal(w, err)
 		return
 	}
+	if !s.canReadFeature(r, access.FeatureSQLList) {
+		plan.Parts = slices.DeleteFunc(plan.Parts, func(p diffstore.PlanPart) bool { return p.Kind == diffstore.PartSQL })
+	}
 	resp := map[string]any{"plan": plan}
 	if c, ok := s.diffs.GetCardSummary(plan.Target.VersionRel); ok {
 		s.diffs.CardNotes(map[string]*diffstore.CardSummary{c.VersionRel: c})
@@ -277,13 +280,14 @@ func (s *Server) handleOwnCandidates(w http.ResponseWriter, r *http.Request) {
 // say so, and what they rest on is worked out again in the background.
 func (s *Server) ownJarsChanged() {
 	_ = s.diffs.MarkRulesChanged()
-	s.recaptureFormal(true)
+	s.recaptureFormal()
 }
 
 // recaptureFormal takes new snapshots of the sealed 正式版本 whose snapshot
-// was made by an older program that left out large modules or, with rules,
-// under other settings. Nothing is compared.
-func (s *Server) recaptureFormal(rules bool) {
+// was made by an older program that left out large modules, or under other
+// settings. It also runs at the start: the service may have been stopped
+// before it was through. Nothing is compared.
+func (s *Server) recaptureFormal() {
 	if s.diffs == nil || s.seals == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
 		return
 	}
@@ -298,7 +302,7 @@ func (s *Server) recaptureFormal(rules bool) {
 					return
 				default:
 				}
-				if m.LayerType != diffstore.LayerFormal || !s.diffs.NeedsCapture(m, rules) {
+				if m.LayerType != diffstore.LayerFormal || !s.diffs.NeedsCapture(m, true) {
 					continue
 				}
 				layer, ok := seal.GoverningLayer(m.VersionRel)

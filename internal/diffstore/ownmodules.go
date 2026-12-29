@@ -47,7 +47,7 @@ func (s *Store) OwnCandidates() []OwnCandidate {
 		if err != nil {
 			continue
 		}
-		n := &namer{pattern: cfg.VersionPattern, version: m.VersionName, cache: map[string]string{}}
+		n := cfg.forRelease(m.Batch, m.VersionName).names
 		for _, f := range snap.Files {
 			root, ok := moduleRoot(f.Path)
 			if !ok {
@@ -72,7 +72,8 @@ func (s *Store) OwnCandidates() []OwnCandidate {
 			if !underLib(jar) || !strings.HasSuffix(strings.ToLower(jar), ".jar") {
 				continue
 			}
-			name, version := ParseJarNameVersion(jar)
+			_, version := ParseJarNameVersion(jar)
+			name := n.artifact(jar)
 			j := jars[strings.ToLower(name)]
 			if j == nil {
 				j = &found{OwnCandidate: OwnCandidate{Name: name}, mods: map[string]bool{}, vers: map[string]bool{}, roots: map[string]bool{}, groups: map[string]bool{}}

@@ -70,7 +70,7 @@ func (s *Store) Compare(oldID, newID, by string) (*Report, error) {
 type loaded struct {
 	snap  *Snapshot
 	parts *partSet
-	sql   map[*part][]SQLEntry
+	sql   map[*part][]SQLEntry // Module is "module" or "module/own jar"
 	sqlOK bool
 }
 
@@ -183,7 +183,7 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 	}
 
 	rep := &Report{
-		ID: newShortID(), Kind: "release", CreatedAt: time.Now().Unix(), Rules: cardRules, By: req.By,
+		ID: newShortID(), Kind: "release", CreatedAt: time.Now().Unix(), Rules: cardRules, By: req.By, RulesHash: cfg.RulesHash(),
 		NewSnapshot: target.Slim(), Absent: plan.Absent, Unopened: now.parts.shut,
 		SQLUnparsable: now.snap.SQLUnparsable, SQLUnscanned: now.snap.SQLUnscanned,
 		SQLLegacy: !now.sqlOK, SQLPartial: len(now.snap.SQLUnscanned) > 0,
@@ -200,11 +200,17 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 			j.out.Status = PartListed
 			continue
 		}
-		s.pickBase(req, byID, target, j)
+		s.pickBase(req, byID, target, plan, j)
 		if j.out.Status == PartCompared {
 			need[j.baseID] = append(need[j.baseID], func(l *loaded) {
 				if j.base = l.find(p.info); j.base != nil {
 					j.baseSQL = l.sql[j.base]
+					if was := j.base.info.Name; was != p.info.Name {
+						j.baseSQL = slices.Clone(j.baseSQL)
+						for i := range j.baseSQL {
+							j.baseSQL[i].Module = p.info.Name + strings.TrimPrefix(j.baseSQL[i].Module, was)
+						}
+					}
 				}
 				rep.SQLLegacy = rep.SQLLegacy || !l.sqlOK
 				rep.SQLPartial = rep.SQLPartial || len(l.snap.SQLUnscanned) > 0
@@ -242,17 +248,19 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 	}
 
 	// 3. Compare.
-	c := &comparer{s: s, rep: rep, files: map[string]*FileDiff{}, jars: map[string]*JarDiff{}, recs: map[*FileDiff][2]*FileRecord{}}
+	c := &comparer{s: s, rep: rep, files: map[string]*FileDiff{}, jars: map[string]*JarDiff{}, recs: map[*FileDiff][2]*FileRecord{}, open: map[string]bool{}}
 	var oldSQL, newSQL []SQLEntry
-	bases := map[string]SnapshotMeta{}
+	bases := map[string]map[string]SnapshotMeta{PartModule: {}, PartConfig: {}} // by kind of part
 	for _, j := range jobs {
 		s.maybeYield()
+		if j.base != nil || j.out.Same != nil {
+			bases[j.p.info.Kind][j.out.Base.ID] = byID[j.out.Base.ID]
+		}
 		if j.base != nil {
-			c.part(j)
+			noSQL := c.part(j)
 			if j.p.info.Kind == PartModule {
-				oldSQL = append(oldSQL, j.baseSQL...)
-				newSQL = append(newSQL, now.sql[j.p]...)
-				bases[j.baseID] = byID[j.baseID]
+				oldSQL = append(oldSQL, noSQL.drop(j.baseSQL)...)
+				newSQL = append(newSQL, noSQL.drop(now.sql[j.p])...)
 			}
 		} else if j.out.Status == PartFirst && j.p.info.Kind == PartConfig {
 			f := j.p.files[""]
@@ -283,14 +291,18 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 	rep.JarSplits = jarSplits(all, target, plan, cfg.partsRules())
 	rep.Scripts = checkScripts(all, target, s.orderFacts())
 
+	used := bases[PartModule]
+	if len(used) == 0 {
+		used = bases[PartConfig]
+	}
 	switch {
 	case req.Pick == PickRelease && len(req.Parts) == 0:
 		rep.OldSnapshot = byID[req.BaseID].Slim()
-	case len(bases) == 1:
-		for _, m := range bases {
+	case len(used) == 1:
+		for _, m := range used {
 			rep.OldSnapshot = m.Slim()
 		}
-	case len(bases) > 1:
+	case len(used) > 1:
 		rep.OldSnapshot = SnapshotMeta{VersionName: "按模块各自的上一版"}
 	default:
 		rep.OldSnapshot = SnapshotMeta{VersionName: "没有更早的版本"}
@@ -298,7 +310,7 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 	rep.Label = "比 " + rep.OldSnapshot.VersionName
 	if rep.OldSnapshot.ID == "" {
 		rep.Label = rep.OldSnapshot.VersionName
-		if len(bases) > 1 {
+		if len(used) > 1 {
 			rep.Label = "按模块比上一版"
 		}
 	}
@@ -310,7 +322,7 @@ func (s *Store) CompareRelease(req CompareRequest) (*Report, error) {
 }
 
 // pickBase settles what a part is compared with.
-func (s *Store) pickBase(req CompareRequest, byID map[string]SnapshotMeta, target SnapshotMeta, j *job) {
+func (s *Store) pickBase(req CompareRequest, byID map[string]SnapshotMeta, target SnapshotMeta, plan *Plan, j *job) {
 	p, id, chosen := j.p.info, "", false
 	switch req.Pick {
 	case PickSuggested:
@@ -354,6 +366,9 @@ func (s *Store) pickBase(req CompareRequest, byID map[string]SnapshotMeta, targe
 	default:
 		j.out.Status, j.baseID = PartCompared, id
 	}
+	if lost := plan.lostAfter(id); len(lost) > 0 && j.out.Status != PartNotInBase {
+		j.out.addNote("中间的 " + strings.Join(lost, "、") + " 记录已清理，可能也出过")
+	}
 	if chosen && p.Kind == PartModule && has {
 		for _, in := range j.plan.In { // the newest first
 			if in == id {
@@ -383,64 +398,118 @@ type comparer struct {
 	jars  map[string]*JarDiff
 	jarOr []*JarDiff
 	recs  map[*FileDiff][2]*FileRecord
+	open  map[string]bool // noted by unsure
 }
 
-// same reports whether two records have the same content. A jar that was
-// taken from the archive's directory only knows sizes and CRCs.
-func (s *Store) same(a, b FileRecord) bool {
+// verdict is what two records tell about the content of a file.
+type verdict int
+
+const (
+	differs verdict = iota
+	same
+	unsure // the same size, and nothing else to go by
+)
+
+// compareRecords tells whether two records have the same content. An entry taken
+// from the archive's directory only has its size and CRC.
+func (s *Store) compareRecords(a, b FileRecord) verdict {
+	is := func(ok bool) verdict {
+		if ok {
+			return same
+		}
+		return differs
+	}
 	if a.CDOnly == b.CDOnly {
-		return a.SHA256 == b.SHA256 && a.Size == b.Size
+		return is(a.SHA256 == b.SHA256 && a.Size == b.Size)
 	}
 	if a.Size != b.Size {
-		return false
+		return differs
 	}
 	if a.CDOnly {
 		a, b = b, a
 	}
+	if a.CRC32 != 0 || a.Size == 0 {
+		return is(a.CRC32 == b.CRC32)
+	}
 	if a.HasBlob {
 		if raw, err := s.ReadBlob(a.SHA256); err == nil {
-			return crc32.ChecksumIEEE(raw) == b.CRC32
+			return is(crc32.ChecksumIEEE(raw) == b.CRC32)
 		}
 	}
-	return true // nothing says otherwise
+	return unsure
 }
 
-// level makes both sides comparable: a package that only one side could
-// open is compared as a whole. It returns the packages this happened to.
-func level(a, b *part) (af, bf map[string]partFile, whole []string) {
-	af, bf = a.files, b.files
-	side := func(x, y *part, yf map[string]partFile) map[string]partFile {
-		out := yf
+// level makes the same part of several releases comparable: a package that
+// one of them could not open is compared as a whole. It returns the
+// packages this happened to.
+func level(parts ...*part) (out []map[string]partFile, whole []string) {
+	for _, p := range parts {
+		out = append(out, p.files)
+	}
+	seen := map[string]bool{}
+	for _, x := range parts {
 		for rel, f := range x.files {
-			if !f.shut {
+			if !f.shut || seen[rel] {
 				continue
 			}
-			pkg, ok := y.pkgs[rel]
-			if _, shut := y.files[rel]; !ok || shut {
-				continue
-			}
-			whole = append(whole, rel)
-			next := map[string]partFile{}
-			for r, v := range out {
-				if rel != "" && !strings.HasPrefix(r, rel+"!/") {
-					next[r] = v
+			seen[rel] = true
+			for i, y := range parts {
+				pkg, ok := y.pkgs[rel]
+				if _, shut := y.files[rel]; !ok || shut {
+					continue
 				}
+				if !slices.Contains(whole, rel) {
+					whole = append(whole, rel)
+				}
+				next := map[string]partFile{}
+				for r, v := range out[i] {
+					if rel != "" && !strings.HasPrefix(r, rel+"!/") {
+						next[r] = v
+					}
+				}
+				next[rel] = partFile{rec: pkg, jar: f.jar, shut: true}
+				out[i] = next
 			}
-			next[rel] = partFile{rec: pkg, jar: f.jar, shut: true}
-			out = next
 		}
-		return out
 	}
-	bf = side(a, b, bf)
-	af = side(b, a, af)
-	return af, bf, whole
+	return out, whole
 }
 
-func (c *comparer) part(j *job) {
+// withoutSQL names the modules, as SQLEntry.Module has them, whose
+// statements one of the two releases does not have on record.
+type withoutSQL struct {
+	module string
+	all    bool
+	jars   map[string]bool
+}
+
+func (w withoutSQL) drop(list []SQLEntry) []SQLEntry {
+	if !w.all && len(w.jars) == 0 {
+		return list
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(e SQLEntry) bool {
+		return w.all || w.jars[strings.TrimPrefix(e.Module, w.module+"/")]
+	})
+}
+
+func (c *comparer) part(j *job) withoutSQL {
 	j.out.Status = PartCompared
-	of, nf, whole := level(j.base, j.p)
+	sides, whole := level(j.base, j.p)
+	of, nf := sides[0], sides[1]
+	noSQL := withoutSQL{module: j.p.info.Name, jars: map[string]bool{}}
+	var sqlOpen []string // whose statements may have changed unseen
 	if len(whole) > 0 {
-		j.out.Note = "有的包没展开，只能比整包"
+		j.out.addNote("有的包没展开，只能比整包")
+	}
+	for _, rel := range whole {
+		if rel == "" {
+			noSQL.all = true
+		} else if jar := nf[rel].jar; jar != "" {
+			noSQL.jars[jar] = true
+		}
+	}
+	isXML := func(rel string, f partFile) bool {
+		return f.rec.CDOnly && f.jar != "" && !f.build && strings.HasSuffix(strings.ToLower(rel), ".xml")
 	}
 	var ojars, njars []FileRecord
 	full := map[string]string{}
@@ -472,11 +541,26 @@ func (c *comparer) part(j *job) {
 		if o.third || n.third {
 			continue
 		}
-		if was && is && c.s.same(o.rec, n.rec) {
+		listed := isXML(rel, o) || isXML(rel, n)
+		if listed { // from the directory only: no statements were read
+			noSQL.jars[cmp.Or(n.jar, o.jar)] = true
+		}
+		v := differs
+		if was && is {
+			v = c.s.compareRecords(o.rec, n.rec)
+		}
+		if v == same {
 			continue
+		}
+		if jar := cmp.Or(n.jar, o.jar); (listed || n.shut && jar != "" && slices.Contains(whole, rel)) && !slices.Contains(sqlOpen, jar) {
+			sqlOpen = append(sqlOpen, jar)
 		}
 		if o.build || n.build {
 			j.out.BuildInfo++
+			continue
+		}
+		if v == unsure {
+			c.unsure(j, rel, n.rec.Path, n.jar)
 			continue
 		}
 		jar := n.jar
@@ -498,8 +582,14 @@ func (c *comparer) part(j *job) {
 			c.rep.Unopened = append(c.rep.Unopened, n.rec.Path)
 		}
 	}
+	if noSQL.all && len(j.baseSQL)+j.out.Modified > 0 {
+		j.out.SQLNote, c.rep.SQLPartial = "有一个版本没展开，SQL 没比", true
+	} else if len(sqlOpen) > 0 {
+		j.out.SQLNote, c.rep.SQLPartial = "有一个版本的记录里没有 "+strings.Join(sqlOpen, "、")+" 的 SQL，这部分没比", true
+	}
 	for _, d := range DiffThirdPartyJars(ojars, njars) {
 		if d.ChangeType == "modified" && !comparableTokens(d.OldSHA256, d.NewSHA256) && d.OldSize == d.NewSize {
+			c.unsure(j, d.Path, full[d.Path], "")
 			continue
 		}
 		j.out.Jars++
@@ -511,6 +601,20 @@ func (c *comparer) part(j *job) {
 		d.Path, d.OldPath, d.Project, d.Modules = full[d.Path], full[d.OldPath], j.p.info.Name, []string{j.p.info.Name}
 		c.jars[k] = &d
 		c.jarOr = append(c.jarOr, &d)
+	}
+	return noSQL
+}
+
+// unsure notes a file of which nobody can tell whether it changed.
+func (c *comparer) unsure(j *job, rel, full, jar string) {
+	j.out.Unsure++
+	k := full
+	if jar != "" { // the same jar in several modules
+		k = jarRel(jar, rel)
+	}
+	if !c.open[k] {
+		c.open[k] = true
+		c.rep.Unsure = append(c.rep.Unsure, full)
 	}
 }
 
@@ -701,10 +805,10 @@ func (c *comparer) reverted(jobs []*job) []Reverted {
 			c.revertedWhole(j, note)
 			continue
 		}
-		view := func(p *part) map[string]partFile { // third-party jars by name, whatever their version
+		view := func(files map[string]partFile) map[string]partFile { // third-party jars by name, whatever their version
 			out := map[string]partFile{}
 			twice := map[string]bool{}
-			for rel, f := range p.files {
+			for rel, f := range files {
 				if f.build {
 					continue
 				}
@@ -723,7 +827,8 @@ func (c *comparer) reverted(jobs []*job) []Reverted {
 			}
 			return out
 		}
-		n, l, b := view(j.p), view(j.last), view(j.before)
+		sides, _ := level(j.p, j.last, j.before)
+		n, l, b := view(sides[0]), view(sides[1]), view(sides[2])
 		rels := map[string]bool{}
 		for _, m := range []map[string]partFile{n, l, b} {
 			for rel := range m {
@@ -735,12 +840,20 @@ func (c *comparer) reverted(jobs []*job) []Reverted {
 			fl, hl := l[rel]
 			fb, hb := b[rel]
 			jar := cmp.Or(fn.jar, fl.jar, fb.jar)
-			eq := func(x, y partFile, hx, hy bool) bool { return hx == hy && (!hx || c.s.same(x.rec, y.rec)) }
-			if eq(fn, fl, hn, hl) || eq(fl, fb, hl, hb) {
+			eq := func(x, y partFile, hx, hy bool) verdict {
+				if hx && hy {
+					return c.s.compareRecords(x.rec, y.rec)
+				}
+				if hx == hy {
+					return same
+				}
+				return differs
+			}
+			if eq(fn, fl, hn, hl) != differs || eq(fl, fb, hl, hb) != differs {
 				continue
 			}
-			if !eq(fn, fb, hn, hb) {
-				if hn && hl && hb && fn.rec.IsOwnClass && fn.rec.HasBlob && fl.rec.HasBlob && fb.rec.HasBlob {
+			if v := eq(fn, fb, hn, hb); v != same {
+				if v == differs && hn && hl && hb && fn.rec.IsOwnClass && fn.rec.HasBlob && fl.rec.HasBlob && fb.rec.HasBlob {
 					classes = append(classes, maybe{j, rel, jar, fn.rec, fl.rec, fb.rec})
 				}
 				continue
@@ -945,9 +1058,50 @@ func (r *Report) warnings(withSQL bool) int {
 	return n
 }
 
+// tally counts what was and was not compared.
+func (r *Report) tally() Tally {
+	t := Tally{Jars: len(r.ThirdPartyJars), Unsure: len(r.Unsure)}
+	for _, j := range r.ThirdPartyJars {
+		if j.ChangeType == "added" {
+			t.NewJars++
+		}
+	}
+	for _, v := range r.Reverted {
+		if isScript(v.Rel) {
+			t.SQLReverted++
+		}
+	}
+	for _, p := range r.Parts {
+		switch p.Status {
+		case PartCompared:
+			t.Compared++
+		case PartFirst:
+			if p.Kind == PartModule { // a configuration file is among the added ones
+				t.First++
+			}
+		case PartNotInBase:
+			t.NotInBase++
+		case PartUnknown:
+			t.NoRecord++
+		case PartRecycled:
+			switch {
+			case p.Same == nil:
+				t.NoRecord++
+			case *p.Same:
+				t.Compared++
+			default:
+				t.Differ++
+			}
+		}
+	}
+	return t
+}
+
+func isScript(rel string) bool { return strings.HasSuffix(strings.ToLower(rel), ".sql") }
+
 // summary is the one-line conclusion.
 func (r *Report) summary(withSQL bool) string {
-	t := resultLine(r.Label, len(r.Added), len(r.Modified), len(r.Deleted), len(r.SQLChanges), len(r.Reverted), r.warnings(withSQL), withSQL)
+	t := resultLine(r.Label, len(r.Added), len(r.Modified), len(r.Deleted), len(r.SQLChanges), len(r.Reverted), r.warnings(withSQL), r.tally(), withSQL)
 	if withSQL && (r.SQLPartial || r.SQLLegacy) {
 		t += "（SQL 部分未扫描）"
 	}
@@ -957,15 +1111,40 @@ func (r *Report) summary(withSQL bool) string {
 	return t
 }
 
-func resultLine(label string, added, modified, deleted, sql, reverted, warnings int, withSQL bool) string {
-	t := CardLine(label, added, modified, deleted, sql, withSQL)
-	if reverted > 0 {
-		t += fmt.Sprintf("；%d 处可能退回", reverted)
+// resultLine says "无变化" only when everything was compared and is the
+// same.
+func resultLine(label string, added, modified, deleted, sql, reverted, warnings int, t Tally, withSQL bool) string {
+	var more []string
+	add := func(n int, format string) {
+		if n > 0 {
+			more = append(more, fmt.Sprintf(format, n))
+		}
 	}
-	if warnings > 0 {
-		t += fmt.Sprintf("；%d 处要留意", warnings)
+	add(t.Jars, "第三方 JAR 变化 %d 个")
+	if t.NewJars > 0 {
+		more[0] += fmt.Sprintf("（新引入 %d 个）", t.NewJars)
 	}
-	return t
+	add(t.Differ, "%d 项内容不同，明细已清理")
+	add(t.NotInBase, "%d 项所选版本没出，没比")
+	add(t.NoRecord, "%d 项旧记录已清理，没法比")
+	add(t.First, "%d 个模块首次出现")
+	add(t.Unsure, "%d 个文件无法确认变没变")
+	line := CardLine(label, added, modified, deleted, sql, withSQL)
+	if added+modified+deleted == 0 && (sql == 0 || !withSQL) {
+		switch {
+		case t.Compared == 0 && len(more) == 0:
+			line = label + "：没有可比的内容"
+		case t.Compared == 0:
+			line, more = label+"："+more[0], more[1:]
+		case len(more) > 0:
+			line = label + "：没有发现文件变化"
+		}
+	}
+	if reverted > 0 { // what matters most
+		more = slices.Insert(more, 0, fmt.Sprintf("%d 处可能退回", reverted))
+	}
+	add(warnings, "%d 处要留意")
+	return strings.Join(append([]string{line}, more...), "；")
 }
 
 // WithoutSQL is the report for someone who may not see the SQL list.
@@ -979,10 +1158,10 @@ func (r *Report) WithoutSQL() *Report {
 		if p.Kind == PartSQL {
 			continue
 		}
-		p.SQL = 0
+		p.SQL, p.SQLNote = 0, ""
 		cp.Parts = append(cp.Parts, p)
 	}
-	cp.Reverted = slices.DeleteFunc(slices.Clone(r.Reverted), func(v Reverted) bool { return strings.HasSuffix(strings.ToLower(v.Rel), ".sql") })
+	cp.Reverted = slices.DeleteFunc(slices.Clone(r.Reverted), func(v Reverted) bool { return isScript(v.Rel) })
 	cp.SummaryText = cp.summary(false)
 	return &cp
 }

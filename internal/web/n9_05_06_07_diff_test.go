@@ -516,7 +516,7 @@ func TestN9_07_VersionCardSummaryAndN916AccessControl(t *testing.T) {
 	if cs.AddedCount != 2 || cs.ModifiedCount != 3 || cs.DeletedCount != 1 || cs.SQLChangeCount != 1 {
 		t.Fatalf("N9-07 ① card counts mismatch: %+v", cs)
 	}
-	wantText := "比 DEMO-G-APP_V01.1Y_B44.00：新增 2、修改 3、删除 1 个文件；SQL 变化 1 条；2 处要留意"
+	wantText := "比 DEMO-G-APP_V01.1Y_B44.00：新增 2、修改 3、删除 1 个文件；SQL 变化 1 条；第三方 JAR 变化 1 个；2 处要留意"
 	if cs.SummaryText != wantText {
 		t.Fatalf("N9-07 ① card text = %q, want %q", cs.SummaryText, wantText)
 	}
