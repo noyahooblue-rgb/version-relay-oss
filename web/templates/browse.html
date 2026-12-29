@@ -299,7 +299,9 @@
           <div class="vf-diff-bar is-error" data-diff-state="failed">比对数据没有建成：{{.Diff.Error}}</div>
           {{else if and (eq .Diff.State "ready") .Diff.ReportID}}
           <a class="vf-diff-bar" data-diff-state="ready" data-sql-change="{{if gt .Diff.SQLChangeCount 0}}1{{else}}0{{end}}" href="/diff/{{.Diff.ReportID}}">{{if .Diff.SummaryText}}{{.Diff.SummaryText}}{{else}}比对结果{{end}}</a>
-          {{if lt .Diff.Rules 2}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">旧规则的结果，建议重新比</a>
+          {{if eq .Diff.Job "running"}}<a class="vf-diff-bar is-pending" data-diff-note href="{{$pick}}">正在重新比</a>
+          {{else if .Diff.Job}}<a class="vf-diff-bar is-error" data-diff-note href="{{$pick}}">最近一次比对没有完成，上面是以前的结果，请重新比</a>
+          {{else if lt .Diff.Rules 2}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">旧规则的结果，建议重新比</a>
           {{else if .Diff.Later}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">后来多了 {{.Diff.Later}}，可以重新比</a>
           {{else if .Diff.RulesChanged}}<a class="vf-diff-bar is-nobase" data-diff-note href="{{$pick}}">比对名单改过，可以重新比</a>{{end}}
           {{else if eq .Diff.Job "running"}}

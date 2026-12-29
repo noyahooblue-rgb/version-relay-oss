@@ -147,6 +147,9 @@ func (s *Server) featureFoldersOnDisk(layer string) ([]string, error) {
 // cleanableIn maps each cleanable folder of the layer to the newer
 // folder that supersedes it.
 func (s *Server) cleanableIn(layer string) (map[string]string, error) {
+	if err := s.diffs.ConfigUnread(); err != nil {
+		return nil, err // which one is older goes by the naming rule
+	}
 	names, err := s.featureFoldersOnDisk(layer)
 	if err != nil {
 		return nil, err
@@ -172,6 +175,9 @@ func (s *Server) handleFeatureCleanupPreview(w http.ResponseWriter, r *http.Requ
 	}
 	if seal.TypeNameOf(layer) != seal.TypeFeature {
 		writeCodedError(w, http.StatusConflict, "not_feature", errNotFeatureLayer.Error(), "")
+		return
+	}
+	if s.configUnread(w) {
 		return
 	}
 	m, err := s.cleanableIn(layer)
@@ -230,6 +236,9 @@ func (s *Server) handleFeatureCleanup(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		writeCodedError(w, http.StatusBadRequest, "reason_required", "清理旧功能版必须填写原因", "")
+		return
+	}
+	if s.configUnread(w) {
 		return
 	}
 	cleanable, err := s.cleanableIn(layer)

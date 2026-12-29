@@ -17,7 +17,6 @@ import (
 	"version-relay/internal/access"
 	"version-relay/internal/diffstore"
 	"version-relay/internal/ioprio"
-	"version-relay/internal/seal"
 )
 
 // compareJobs holds the comparisons of this run of the service, by the
@@ -293,6 +292,9 @@ func (s *Server) recaptureFormal() {
 	if s.diffs == nil || s.seals == nil || !s.accessPolicy.FeatureEnabled(access.FeatureDiff) {
 		return
 	}
+	if paused, _ := s.diffs.Degraded(); paused {
+		return // the settings may be the wrong ones; it runs after the retry
+	}
 	s.goBackground(func() {
 		s.recapture.Lock()
 		defer s.recapture.Unlock()
@@ -307,20 +309,9 @@ func (s *Server) recaptureFormal() {
 				if m.LayerType != diffstore.LayerFormal || !s.diffs.NeedsCapture(m, true) {
 					continue
 				}
-				layer, ok := seal.GoverningLayer(m.VersionRel)
-				if !ok {
-					continue
+				if abs, digest, ok := s.sealedVersion(m.VersionRel); ok && digest == m.ContentDigest {
+					s.captureVersionFolder(m.VersionRel, abs, digest)
 				}
-				rec := s.seals.LayerStatus(layer).Record
-				if rec == nil || rec.State != seal.StateSealed {
-					continue // captured when it is sealed
-				}
-				i := slices.IndexFunc(rec.Folders, func(f seal.FolderDigest) bool { return f.Name == m.VersionName })
-				abs, fi, _, err := s.resolveRel(m.VersionRel)
-				if err != nil || !fi.IsDir() || i < 0 || rec.Folders[i].Digest != m.ContentDigest {
-					continue
-				}
-				s.captureVersionFolder(m.VersionRel, abs, m.ContentDigest)
 			}
 		})
 	})

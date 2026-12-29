@@ -99,7 +99,7 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			verRel := layerRel + "/" + e.Name()
 			cs, ok := s.diffs.GetCardSummary(verRel)
-			pending := ok && cs.State == "pending"
+			pending := ok && cs.WantsCapture()
 			if !pending && (onlyPending || s.diffs.Reusable(verRel, digests[e.Name()])) {
 				continue
 			}
@@ -136,11 +136,14 @@ func (s *Server) queueLayerDiffs(layerRel string, onlyPending bool) {
 func (s *Server) captureVersionFolder(verRel, verAbs, digest string) {
 	snap, _, err := s.diffs.CaptureFolderDigest(verRel, verAbs, "seal", digest)
 	if err != nil {
-		cause := s.sanitizePublic(err.Error())
+		cause := s.captureCause(err)
 		_ = s.diffs.FailCapture(verRel, cause)
-		s.auditOp("-", "-", "准备比对数据失败", verRel, cause)
+		if s.captureFailed(verRel) {
+			s.auditOp("-", "-", "准备比对数据失败", verRel, cause)
+		}
 		return
 	}
+	s.captureDone(verRel)
 	_ = s.diffs.Captured(snap.Meta)
 	// rc5 §6.1: re-index this version now (the seal task runs off the
 	// request path) so its classes come from the new snapshot at once.
@@ -160,10 +163,12 @@ func (s *Server) handleDiffPage(w http.ResponseWriter, r *http.Request) {
 		CanViewSQL    bool
 		CanManageDiff bool
 		DiffPaused    string
+		ConfigUnread  bool
 	}{
 		pageChrome:    ch,
 		ReportID:      reportID,
 		DiffPaused:    s.diffPausedText(),
+		ConfigUnread:  s.diffs.ConfigUnread() != nil,
 		CanViewSQL:    s.canReadFeature(r, access.FeatureSQLList),
 		CanManageDiff: ch.LoggedIn,
 	}
@@ -412,9 +417,19 @@ func (s *Server) handleDiffBaselineUpload(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// configUnread refuses to show or change settings that could not be read:
+// the form would show the defaults and save them over the real ones.
+func (s *Server) configUnread(w http.ResponseWriter) bool {
+	err := s.diffs.ConfigUnread()
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, s.sanitizePublic(err.Error()))
+	}
+	return err != nil
+}
+
 // handleAdminDiffConfigGet serves POST /api/admin/diff/config/get (sysadmin only).
 func (s *Server) handleAdminDiffConfigGet(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.guardAdmin(w, r); !ok {
+	if _, ok := s.guardAdmin(w, r); !ok || s.configUnread(w) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -426,7 +441,7 @@ func (s *Server) handleAdminDiffConfigGet(w http.ResponseWriter, r *http.Request
 // handleAdminDiffConfigSet serves POST /api/admin/diff/config/set (sysadmin only).
 func (s *Server) handleAdminDiffConfigSet(w http.ResponseWriter, r *http.Request) {
 	ac, ok := s.guardAdmin(w, r)
-	if !ok {
+	if !ok || s.configUnread(w) {
 		return
 	}
 	cfg := s.diffs.Config() // fields the form does not send keep their value
@@ -532,8 +547,9 @@ func (s *Server) handleDiffMigrateRetry(w http.ResponseWriter, r *http.Request) 
 	s.auditOp(ac.User, clientIP(r), "比对数据迁移重试", "vr.db", map[bool]string{true: "成功", false: "失败"}[err == nil])
 	s.auditDiffMigration()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "重试迁移失败："+s.sanitizePublic(err.Error()))
+		writeJSONError(w, http.StatusInternalServerError, "重试失败："+s.sanitizePublic(err.Error()))
 		return
 	}
+	s.comparisonResumed()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

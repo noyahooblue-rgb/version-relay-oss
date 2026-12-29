@@ -287,6 +287,7 @@ type Store struct {
 	legacyJSON    bool
 	degraded      bool
 	degradeReason string
+	cfgErr        error // config.json is there but could not be read; the store is degraded
 	migEvent      *MigrationEvent
 	decompiler    *Decompiler // rc6 B5: optional Vineflower decompiler
 }
@@ -328,11 +329,16 @@ func openStore(dir string, shouldYield func() bool, reconcileHook func(), opts .
 	for _, o := range opts {
 		s.legacyJSON = s.legacyJSON || o.legacyJSON
 	}
-	s.loadConfig()
+	s.cfgErr = s.loadConfig()
 	if s.legacyJSON {
 		s.loadState()
 	} else {
 		s.openBackend()
+	}
+	if s.cfgErr != nil {
+		// Without the settings every release would be filed under the wrong
+		// rule. What there is stays readable.
+		s.degrade(s.cfgErr.Error())
 	}
 	if !s.degraded {
 		s.mergeDuplicates()
@@ -372,15 +378,39 @@ func (s *Store) maybeYield() {
 func (s *Store) configPath() string { return filepath.Join(s.dir, "config.json") }
 func (s *Store) statePath() string  { return filepath.Join(s.dir, "state.json") }
 
-func (s *Store) loadConfig() {
-	raw, err := os.ReadFile(s.configPath())
+// ErrConfigUnread: config.json is there, but what it says is unknown.
+var ErrConfigUnread = errors.New("比对设置文件 diff/config.json 读不出来，新比对已暂停，原来的设置没有改动")
+
+// loadConfig reads the settings. Only a missing file means the defaults:
+// taking them for a file that is held or damaged would lose the naming rule
+// with the next save.
+func (s *Store) loadConfig() error {
+	raw, err := atomicfile.ReadFile(s.configPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if atomicfile.IsBusy(err) {
+		return fmt.Errorf("%w。它正被别的程序占用，放开后系统会自动恢复", ErrConfigUnread)
+	}
 	if err != nil {
-		return
+		return fmt.Errorf("%w（%w）", ErrConfigUnread, err)
 	}
 	c := DefaultConfig() // fields an older config.json lacks keep their defaults
-	if err := json.Unmarshal(raw, &c); err == nil && c.Validate() == nil {
-		s.cfg = c
+	if err = json.Unmarshal(raw, &c); err == nil {
+		err = c.Validate()
 	}
+	if err != nil {
+		return fmt.Errorf("%w。文件内容不对（%w），请用备份换回这个文件；没有备份就把它移走，按默认设置重新开始", ErrConfigUnread, err)
+	}
+	s.cfg = c
+	return nil
+}
+
+// ConfigUnread tells why the settings are unknown; nil when they are not.
+func (s *Store) ConfigUnread() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfgErr
 }
 
 func (s *Store) loadState() {
@@ -438,6 +468,9 @@ func (s *Store) Config() Config {
 
 // SaveConfig validates and atomically persists updated N9-05 settings.
 func (s *Store) SaveConfig(c Config) error {
+	if err := s.ConfigUnread(); err != nil {
+		return err
+	}
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -597,7 +630,7 @@ func (s *Store) captureFolderOnce(versionRel, absDir, source, digest string) (*S
 			return err
 		}
 		rel := filepath.ToSlash(relFromVer)
-		return c.addDiskFile(rel, p, 1)
+		return cmp.Or(c.addDiskFile(rel, p, 1), c.err)
 	})
 	if err != nil {
 		return nil, err
@@ -719,6 +752,9 @@ func readEntry(f *zip.File, limit int64) ([]byte, error) {
 }
 
 func (s *Store) finalizeSnapshot(c *snapCapturer, versionRel, versionName, project, batch, layerType string, parsed ParsedVersion, chainKey, source string) (*Snapshot, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
 	sort.Slice(c.files, func(i, j int) bool {
 		return c.files[i].Path < c.files[j].Path
 	})
@@ -823,6 +859,7 @@ type snapCapturer struct {
 	fromFolder    bool     // captured from a version folder on disk
 	digest        string   // seal-record folder digest, if known
 	pinned        []string // blobs pinned until the metadata is saved
+	err           error    // why this snapshot must not be kept
 	inBig         bool     // holds store.bigMu
 	readLimit     uint64   // bytes that may be unpacked in all; 0 = no limit (version folders)
 	read          uint64   // bytes unpacked so far, counted only under readLimit
@@ -909,8 +946,29 @@ func (c *snapCapturer) isThirdPartyJarPath(fullPath string) bool {
 	return !c.cfg.IsOwnJar(base)
 }
 
+// Seams for tests.
+var (
+	busyWaits  = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, 1500 * time.Millisecond}
+	isBusyFile = atomicfile.IsBusy
+	createTemp = os.CreateTemp
+)
+
+// openPatiently waits up to 3 seconds for a file that another program, a
+// virus scanner as a rule, holds.
+func openPatiently(p string) (*os.File, error) {
+	f, err := fsopen.Open(p)
+	for _, d := range busyWaits {
+		if !isBusyFile(err) {
+			break
+		}
+		time.Sleep(d)
+		f, err = fsopen.Open(p)
+	}
+	return f, err
+}
+
 func (c *snapCapturer) addDiskFile(rel, absPath string, depth int) error {
-	f, err := fsopen.Open(absPath)
+	f, err := openPatiently(absPath)
 	if err != nil {
 		return err
 	}
@@ -1111,7 +1169,7 @@ func (c *snapCapturer) addHashed(fullPath string, zf *zip.File) {
 // addViaTemp records an entry too large for memory the way a file in a
 // version folder is recorded.
 func (c *snapCapturer) addViaTemp(fullPath string, zf *zip.File, depth int) error {
-	tmp, err := os.CreateTemp(c.store.dir, baselineTemp)
+	tmp, err := createTemp(c.store.dir, baselineTemp)
 	if err != nil {
 		return err
 	}
@@ -1178,8 +1236,11 @@ func (c *snapCapturer) walkZipReader(ra io.ReaderAt, size int64, prefix string, 
 			if err == nil {
 				continue
 			}
-			c.sqlUnscanned = append(c.sqlUnscanned, SQLSkip{Location: fullPath, Reason: "临时存放失败，未展开"})
-			big = false
+			// The disk is full or the file is held. A snapshot without this
+			// module would stay that way, so none is taken; the caller tries
+			// again later.
+			c.err = err
+			return
 		}
 
 		// If we need content (nested zip, text blob, or own class), read into memory up to cap.
@@ -1580,13 +1641,13 @@ func (s *Store) GetCardSummary(versionRel string) (*CardSummary, bool) {
 }
 
 // UncapturedPendingCards lists the versions whose card waits for a
-// snapshot. Cards that have one are taken up again by Open itself.
+// snapshot, or could not get one. Cards that have one are taken up again by Open itself.
 func (s *Store) UncapturedPendingCards() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []string
 	for rel, cs := range s.state.Cards {
-		if cs != nil && cs.State == "pending" && cs.SnapshotID == "" {
+		if cs != nil && cs.WantsCapture() {
 			out = append(out, rel)
 		}
 	}

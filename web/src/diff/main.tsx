@@ -349,7 +349,7 @@ function DiffApp(props: AppProps) {
         })
         .catch((e) => {
           retryBtn.disabled = false;
-          toast(errorMessage(e) || "重试迁移失败", { error: true });
+          toast(errorMessage(e) || "重试失败", { error: true });
         });
     };
     retryBtn.addEventListener("click", onClick);

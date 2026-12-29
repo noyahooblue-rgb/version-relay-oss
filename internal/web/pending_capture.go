@@ -191,6 +191,8 @@ func (s *Server) pendingLoop() {
 	for {
 		if !pendingManual.Load() {
 			ioprio.Background("recapture", s.processPendingCaptures)
+			s.recoverConfig()
+			s.retryCaptures(time.Now())
 		}
 		select {
 		case <-s.stopCleanup:
@@ -217,6 +219,7 @@ func (s *Server) captureRestored(rel, abs string) {
 		}
 		s.searchDirty(v.rel) // rc5 §6.1: class names come from the new snapshot
 		if err != nil {
+			s.captureFailed(v.rel)
 			s.auditOp("-", "-", "恢复后补拍失败", v.rel, s.sanitizePublic(err.Error()))
 		}
 	}

@@ -146,6 +146,7 @@ type PublishHooks struct {
 type publishStore struct {
 	mu                 sync.Mutex
 	cfg                PublishConfig
+	cfgUnread          bool // publish_config.json is there but could not be read
 	pipelines          map[string]*PublishPipeline
 	activeByLayer      map[string]string
 	recheckCancels     map[string]context.CancelFunc
@@ -206,7 +207,13 @@ func (m *Manager) SetPublishConfig(cfg PublishConfig) error {
 	ps := m.pub()
 	ps.mu.Lock()
 	ps.cfg = cfg
+	unread := ps.cfgUnread
 	ps.mu.Unlock()
+	if unread {
+		// The start applies its defaults here; they must not replace what
+		// the held file says.
+		return errors.New("设置只在这次运行中有效，没有存下来：启动时 publish_config.json 读不出来，可能正被别的程序占用。请放开后重启服务再设")
+	}
 	if m.dir != "" {
 		return writeJSONAtomic(filepath.Join(m.dir, "publish_config.json"), cfg)
 	}
@@ -217,8 +224,12 @@ func (m *Manager) loadPublishConfig() {
 	if m.dir == "" {
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(m.dir, "publish_config.json"))
+	data, err := atomicfile.ReadFile(filepath.Join(m.dir, "publish_config.json"))
 	if err != nil {
+		ps := m.pub()
+		ps.mu.Lock()
+		ps.cfgUnread = !os.IsNotExist(err)
+		ps.mu.Unlock()
 		return
 	}
 	var cfg PublishConfig

@@ -34,7 +34,9 @@ import (
 )
 
 // ErrDiffPaused is returned by every write while the store is degraded.
-var ErrDiffPaused = errors.New("比对数据迁移失败，新比对已暂停，请系统管理员重试迁移")
+var ErrDiffPaused = errors.New("新比对已暂停，请系统管理员打开“版本比对”页，看原因并重试")
+
+const migrateFailed = "比对数据迁移失败，新比对已暂停，请系统管理员重试迁移"
 
 // testMigrateFail injects a failure at a migration stage (tests only).
 var testMigrateFail func(stage string) error
@@ -80,14 +82,14 @@ func (s *Store) openBackend() {
 		s.migEvent = ev
 		if err != nil {
 			s.loadState()
-			s.degrade(ErrDiffPaused.Error() + "（" + err.Error() + "）")
+			s.degrade(migrateFailed + "（" + err.Error() + "）")
 			return
 		}
 		st, err := loadStateDB(db)
 		if err != nil {
 			db.Close()
 			s.loadState()
-			s.degrade(ErrDiffPaused.Error() + "（" + err.Error() + "）")
+			s.degrade(migrateFailed + "（" + err.Error() + "）")
 			return
 		}
 		s.db, s.state = db, st
@@ -170,11 +172,20 @@ func (s *Store) retryBackend() (bool, error) {
 	if !s.degraded {
 		return false, nil
 	}
+	if s.cfgErr != nil {
+		if s.cfgErr = s.loadConfig(); s.cfgErr != nil {
+			s.degradeReason = s.cfgErr.Error()
+			return false, s.cfgErr
+		}
+	}
 	var (
-		db  *sql.DB
+		db  = s.db // open when only the settings were missing
 		err error
 	)
 	switch {
+	case db != nil:
+		s.degraded, s.degradeReason = false, ""
+		return true, nil
 	case fileExists(dbPathFor(s.dir)):
 		db, err = vrdb.Open(dbPathFor(s.dir))
 	case fileExists(s.statePath()):

@@ -1238,6 +1238,10 @@
     if (cs.state === "ready" && cs.report_id) {
       var html = '<a class="vf-diff-bar" data-diff-state="ready" data-sql-change="' + (cs.sql_change_count > 0 ? "1" : "0") + '" href="/diff/' + esc(cs.report_id) + '">' +
         esc(cs.summary_text || "比对结果") + (cs.compared_at ? "（" + (cs.compared_by ? esc(cs.compared_by) + "，" : "") + esc(C.fmtTimeCard(new Date(cs.compared_at * 1000).toISOString())) + "）" : "") + "</a>";
+      // The result above is an earlier one while a new comparison runs or
+      // when it came to nothing.
+      if (cs.job === "running") return html + link("is-pending", "", "正在重新比");
+      if (cs.job) return html + link("is-error", "", "最近一次比对没有完成，上面是以前的结果，请重新比");
       if (!(cs.rules >= 2)) return html + link("is-nobase", "", "旧规则的结果，建议重新比");
       if (cs.later) return html + link("is-nobase", "", "后来多了 " + cs.later + "，可以重新比");
       if (cs.rules_changed) return html + link("is-nobase", "", "比对名单改过，可以重新比");

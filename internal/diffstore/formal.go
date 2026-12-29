@@ -30,7 +30,7 @@ var (
 	// ErrPreparing and ErrNotPrepared refuse to compare a version that was
 	// sealed again: the snapshot there is shows it as it was before.
 	ErrPreparing   = errors.New("正在准备比对数据，稍后再比")
-	ErrNotPrepared = errors.New("重新封版后的比对数据没有建成，请解除封版再封一次，然后再比")
+	ErrNotPrepared = errors.New("重新封版后的比对数据还没有建成，系统会自动再试，请稍后再比")
 )
 
 // IsFeatureVersionRel reports whether rel lies in a 功能版本 layer.
@@ -167,6 +167,12 @@ func (s *Store) changeCard(rel string, f func(c *CardSummary)) error {
 	c.UpdatedAt = time.Now().Unix()
 	s.state.Cards[rel] = &c
 	return s.saveStateLocked()
+}
+
+// WantsCapture: there is no snapshot of what is sealed now, and nobody is
+// known to be taking one after a restart.
+func (c *CardSummary) WantsCapture() bool {
+	return c.SnapshotID == "" && (c.State == CardPending || c.State == CardFailed)
 }
 
 // BeginCapture shows that a snapshot of the version is being taken.

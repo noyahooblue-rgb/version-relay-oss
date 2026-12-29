@@ -113,7 +113,13 @@ function PlanBox({ resp, busy, onItem }: { resp: DiffPlanResp; busy: boolean; on
           <p class="muted t13">
             上次结果：<a href={"/diff/" + encodeURIComponent(card.report_id)}>{card.summary_text || "打开报告"}</a>
             {card.compared_at ? `（${card.compared_by ? card.compared_by + "，" : ""}${fmtWhen(card.compared_at)}）` : ""}
-            {stale && <span class="df-hot"> {stale}</span>}
+            {card.job === "running" ? (
+              <span class="df-hot"> 正在重新比</span>
+            ) : card.job ? (
+              <span class="df-hot"> 最近一次比对没有完成{card.job_error ? `：${card.job_error}` : ""}，这是以前的结果，请重新比</span>
+            ) : (
+              stale && <span class="df-hot"> {stale}</span>
+            )}
           </p>
         ) : (
           <p class="muted t13">还没有比对过{card?.job_error ? `，上次没有完成：${card.job_error}` : ""}</p>

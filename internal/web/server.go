@@ -154,6 +154,8 @@ type Server struct {
 
 	compares  compareJobs
 	recapture sync.Mutex // one recaptureFormal at a time
+	retryMu   sync.Mutex
+	retries   map[string]*captureRetry // version -> its failed capture (retryCaptures)
 	// bgClosed (guarded by bgMu) refuses goBackground once Close waits.
 	bgMu     sync.Mutex
 	bgClosed bool
